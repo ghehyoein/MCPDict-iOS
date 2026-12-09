@@ -70,6 +70,8 @@ struct ToolsComparisonMap: View {
     @State private var showIslands = true
     @State private var hiddenLegend = Set<String>()
     var filterableLegend = false
+    var allowsRotation = false
+    @State private var rotationError: String?
     private var flagFiltered: [DialectPoint] {
         var flags = LanguageFlags()
         flags.historyMode = showHistory ? .show : .hide
@@ -120,11 +122,42 @@ struct ToolsComparisonMap: View {
                 NativeDialectMap(points: visible, fit: 1, mapStyle: style) { id in selected = points.first { $0.id == id } }
                 }
                 .navigationTitle(ui(title))
-                .toolbar { Button(ui("完成")) { dismiss() } }
+                .toolbar {
+                    if allowsRotation {
+                        ToolbarItem(placement: .topBarLeading) {
+                            MapOrientationButton { rotationError = $0.localizedDescription }
+                                .frame(width: 44, height: 44)
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) { Button(ui("完成")) { dismiss() } }
+                }
+                .alert(ui("提示"), isPresented: Binding(get: { rotationError != nil }, set: { if !$0 { rotationError = nil } })) {
+                    Button(ui("好")) { rotationError = nil }
+                } message: { Text(rotationError ?? "") }
                 .sheet(item: $selected) { point in
                     NavigationStack { ScrollView { SystemText(point.copyText ?? "").padding() }.navigationTitle(point.name) }
                         .presentationDetents([.medium, .large])
                 }
         }
+    }
+}
+
+// The button belongs to the map's actual UIWindowScene, including on multi-window iPad.
+private struct MapOrientationButton: UIViewRepresentable {
+    let onError: (Error) -> Void
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setImage(UIImage(systemName: "rotate.right"), for: .normal)
+        button.addAction(UIAction { [weak button] _ in
+            guard let scene = button?.window?.windowScene else { return }
+            let orientation: UIInterfaceOrientationMask = scene.interfaceOrientation.isLandscape ? .portrait : .landscape
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: orientation), errorHandler: onError)
+        }, for: .touchUpInside)
+        return button
+    }
+    func updateUIView(_ button: UIButton, context: Context) {
+        button.accessibilityLabel = ui("切換地圖方向")
+        button.tintColor = AppTheme.accent
     }
 }

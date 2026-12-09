@@ -1542,3 +1542,6 @@ Rime
 
 [重紐]
 Chongniu class
+
+[切換地圖方向]
+Rotate map view

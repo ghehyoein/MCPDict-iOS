@@ -28,6 +28,7 @@ struct EvolutionGroup: Decodable, Identifiable {
     let readings: [String]
     let positions: [String]
     let subtypes: [String]
+    var examples: [String: [String]]? = nil
     var id: String { oldValue + "\u{0}" + modernValue }
 }
 struct ComparisonGroup: Decodable, Identifiable {

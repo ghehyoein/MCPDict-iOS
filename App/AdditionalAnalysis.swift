@@ -49,6 +49,9 @@ struct AdditionalAnalysisView: View {
     @State private var exportName = "MCPDict-analysis"
     @State private var resultLanguages = [String]()
     @State private var resultMode = ""
+    @State private var resultModeKey = ""
+    @State private var resultIgnoresMultiple = false
+    @State private var resultTables = [TablePackage]()
     @State private var resultCharacters = [String]()
     @State private var hasResult = false
     private var tables: [TablePackage] { model.installed?.tables ?? [] }
@@ -148,13 +151,16 @@ struct AdditionalAnalysisView: View {
                 choices = CharacterResults.characters(input).filter { $0.first.map(GuessLogic.isCharacter) ?? false }.prefix(1).flatMap(CharacterVariants.expand)
                 characters = Set(choices.prefix(1))
             }
-            .sheet(item: $map) { ToolsComparisonMap(points: $0.points, title: title, legend: $0.legend) }
+            .sheet(item: $map) { ToolsComparisonMap(points: $0.points, allowsRotation: true, title: title, legend: $0.legend) }
             .sheet(item: $detail) { link in
                 NavigationStack {
                     List {
                         SystemText(languagePair(link))
                         SystemText(link.left + " → " + link.right)
-                        ForEach(link.chars, id: \.self) { char in AnalysisCharacterRow(character: char) }
+                        if resultTables.indices.contains(link.stage + 1) {
+                            LinkExamples(link: link, tables: Array(resultTables[link.stage...link.stage + 1]),
+                                         mode: resultModeKey, ignoreMultiple: resultIgnoresMultiple)
+                        }
                     }.appPageStyle().navigationTitle(ui("例字")).toolbar { Button(ui("完成")) { detail = nil } }
                 }
             }
@@ -230,6 +236,9 @@ struct AdditionalAnalysisView: View {
                 selected = Set(groups.map(\.value))
                 for (i, group) in groups.enumerated() where colors[group.value] == nil { colors[group.value] = palette[i % palette.count] }
             }
+            resultTables = chosenTables
+            resultModeKey = mode
+            resultIgnoresMultiple = ignoreMultiple
             resultLanguages = chosenTables.map(\.fullName)
             resultMode = ui(["initial":"聲母", "final":"韻母", "tone":"聲調", "notone":"忽略聲調", "full":"完整讀音"][mode] ?? mode)
             resultCharacters = characters.sorted()
@@ -248,6 +257,55 @@ struct AdditionalAnalysisView: View {
         }
         if points.isEmpty { error = ui("當前結果沒有可用的地圖座標。") }
         else { map = ToolMapResult(points: points, legend: groups.filter { selected.contains($0.value) }.map { AnalysisLegend(title: $0.value, color: colors[$0.value] ?? palette[0], names: Set($0.names)) }) }
+    }
+}
+
+private struct LinkExamples: View {
+    let link: CorrespondenceLink
+    let tables: [TablePackage]
+    let mode: String
+    let ignoreMultiple: Bool
+    @EnvironmentObject private var model: AppModel
+    @State private var readings = [String: [String]]()
+    @State private var error: String?
+
+    var body: some View {
+        Group {
+            if let error { Text(error).foregroundStyle(.red) }
+            ForEach(link.chars, id: \.self) { char in
+                NavigationLink {
+                    ScrollView { AnalysisCharacterRow(character: char).padding() }
+                } label: {
+                    VStack(alignment: .leading) {
+                        Text(char).font(.headline)
+                        if let values = readings[char] {
+                            ForEach(tables.indices, id: \.self) { i in
+                                Text(tables[i].fullName + "  " + values[i]).textSelection(.enabled)
+                            }
+                        }
+                    }
+                }
+            }
+        }.task(id: link.id) {
+            do {
+                // Keep the common all-links case compact. Load full readings only for the opened link.
+                let languages = tables.map(\.name)
+                var examples = [String: [String]]()
+                for start in stride(from: 0, to: link.chars.count, by: 64) {
+                    try Task.checkCancellation()
+                    let batch = link.chars[start..<min(start + 64, link.chars.count)].joined()
+                    let rows = try await model.repository.searchAllCharacters(batch, language: "", languages: languages)
+                    let input: [String: Any] = ["kind":"linkExamples", "mode":mode, "ignoreMultiple":ignoreMultiple,
+                        "values":[link.left, link.right], "dialects":tables.map {
+                            ["label":$0.name, "formatKey":ReadingFormatEngine.key(for: $0.name) ?? "", "toneConfig":$0.metadata?["聲調"] ?? ""]
+                        }, "rows":rows.map { ["language":$0.language, "characters":$0.characters, "reading":$0.pronunciation] }]
+                    let data = try await NativeAnalysisEngine.run(JSONSerialization.data(withJSONObject: input))
+                    let match = try JSONDecoder().decode([String: [String]].self, from: data)
+                    for char in batch.map(String.init) { examples[char] = match[char] }
+                }
+                if !Task.isCancelled { readings = examples }
+            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
     }
 }
 
@@ -270,7 +328,7 @@ struct AnalysisCharacterRow: View {
                 } catch { model.error = error.localizedDescription }
             }
         }).sheet(item: $page) { CharacterReferenceDetail(page: $0) }
-            .sheet(item: $map) { ToolsComparisonMap(points: $0.points, title: character) }
+            .sheet(item: $map) { ToolsComparisonMap(points: $0.points, allowsRotation: true, title: character) }
     }
 }
 

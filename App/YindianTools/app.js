@@ -1443,6 +1443,27 @@
   // Native iOS presentation calls the same parsing, grouping and comparison functions.
   globalThis.nativeAnalysis = (input) => {
     const dialects = (input.dialects || []).map(parseDialectRow);
+    if (input.kind === 'linkExamples') {
+      const details = new Map();
+      const sources = new Map(dialects.map((d, i) => [d.shortName, [d, input.values[i]]]));
+      for (const row of input.rows) {
+        const [dialect, expected] = sources.get(row.language);
+        for (const reading of row.reading.split('\t')) {
+          const parts = analysisParts(reading, dialect);
+          if (!parts.length || (input.ignoreMultiple && parts.length > 1)) continue;
+          if (dimensionValue(parts, input.mode, dialect) !== expected) continue;
+          const full = dimensionValue(parts, 'full', dialect);
+          for (const char of Array.from(row.characters).filter(c => /\p{Script=Han}/u.test(c))) {
+            if (!details.has(char)) details.set(char, new Map());
+            const names = details.get(char);
+            if (!names.has(row.language)) names.set(row.language, new Set());
+            names.get(row.language).add(full);
+          }
+        }
+      }
+      return Object.fromEntries([...details].map(([char, names]) =>
+        [char, dialects.map(d => [...(names.get(d.shortName) || [])].sort().join(' / '))]));
+    }
     if (input.kind === 'correspondence' || input.kind === 'soundClasses') {
       const byLanguage = new Map(), dialectIndex = new Map(dialects.map(d=>[d.shortName,d]));
       for (const row of input.rows || []) {
@@ -1564,16 +1585,28 @@
       const rows = modernByChar.get(char);
       if (!rows || !matchesMiddleFilters(middle,input.filters || {})) continue;
       const oldValue = getMiddleDimensionValue(middle,input.dimension);
-      for (const row of rows) for (const [i, phonetic] of String(row['音標']).split('\t').entries()) {
-        const label = row.display?.split('\t')[i] || phonetic;
-        const modernValue = dimensionValue(analysisParts(phonetic, dialect, input.glides), input.mode, dialect);
-        if (!oldValue || !modernValue) continue;
-        const key=oldValue+'\u0000'+modernValue;
-        if (!grouped.has(key)) grouped.set(key,{oldValue,modernValue,chars:new Set(),readings:new Set(),positions:new Set(),subtypes:new Set()});
-        const g=grouped.get(key);g.chars.add(char);g.readings.add(label);g.positions.add(middle.position);g.subtypes.add(formatMiddleSubtype(middle));
+      for (const row of rows) {
+        // Legacy bridge rows have slash-separated IPA. Native rows carry raw
+        // tab-separated source records (slashes can separate reconstruction fields).
+        const rawValues = row.display == null ? expandPhonetics(row['音標']) : String(row['音標']).split('\t');
+        const labels = row.display?.split('\t') || rawValues;
+        for (const [i, phonetic] of rawValues.entries()) {
+          const modernValue = dimensionValue(analysisParts(phonetic, dialect, input.glides), input.mode, dialect);
+          if (!oldValue || !modernValue) continue;
+          const key = oldValue + '\u0000' + modernValue;
+          if (!grouped.has(key)) grouped.set(key, {oldValue, modernValue, chars: new Set(), readings: new Set(),
+            positions: new Set(), subtypes: new Set(), examples: new Map()});
+          const g = grouped.get(key), label = labels[i] || phonetic;
+          g.chars.add(char);
+          g.readings.add(label);
+          g.positions.add(middle.position);
+          g.subtypes.add(formatMiddleSubtype(middle));
+          if (!g.examples.has(char)) g.examples.set(char, new Set());
+          g.examples.get(char).add(label + ' · ' + middle.position);
+        }
       }
     }
     return [...grouped.values()].sort((a,b)=>compareMiddleValues(a.oldValue,b.oldValue,input.dimension)||b.chars.size-a.chars.size||a.modernValue.localeCompare(b.modernValue,'zh-CN'))
-      .map(g=>({...g,chars:[...g.chars],readings:[...g.readings],positions:[...g.positions],subtypes:[...g.subtypes]}));
+      .map(g=>({...g,chars:[...g.chars],readings:[...g.readings],positions:[...g.positions],subtypes:[...g.subtypes],examples:Object.fromEntries([...g.examples].map(([char, lines]) => [char, [...lines]]))}));
   };
 })();

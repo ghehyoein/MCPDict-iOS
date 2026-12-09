@@ -110,7 +110,18 @@ struct YindianToolsView: View {
                     List {
                         Section(ui("音韻地位")) { ForEach(group.subtypes.sorted(), id: \.self) { SystemText($0) } }
                         Section(ui("發音")) { ForEach(group.readings.sorted(), id: \.self) { SystemText($0) } }
-                        Section(ui("例字")) { SystemText(group.chars.joined(separator: " ")) }
+                        Section(ui("例字")) {
+                            ForEach(group.chars, id: \.self) { char in
+                                NavigationLink {
+                                    ScrollView { AnalysisCharacterRow(character: char).padding() }
+                                } label: {
+                                    VStack(alignment: .leading) {
+                                        Text(char).font(.headline)
+                                        SystemText(group.examples?[char]?.joined(separator: "\n") ?? "")
+                                    }
+                                }
+                            }
+                        }
                     }.appPageStyle().navigationTitle(reverse ? group.modernValue + " → " + group.oldValue : group.oldValue + " → " + group.modernValue)
                         .navigationBarTitleDisplayMode(.inline).toolbar { Button(ui("完成")) { detail = nil } }
                 }
@@ -143,7 +154,7 @@ struct YindianToolsView: View {
                 }
             }
             .navigationDestination(item: $editingComparisonColor) { ComparisonColorEditor(status: $0, storage: $comparisonColors) }
-            .sheet(item: $map) { ToolsComparisonMap(points: $0.points, filterableLegend: true, legend: $0.legend) }
+            .sheet(item: $map) { ToolsComparisonMap(points: $0.points, filterableLegend: true, allowsRotation: true, legend: $0.legend) }
             .exportShareSheet(isPresented: $exporting, filename: "MCPDict-correspondences.csv", data: { Data(evolutionCSV.utf8) }, onError: { error = $0.localizedDescription })
     }
     private var evolutionFilters: some View {
