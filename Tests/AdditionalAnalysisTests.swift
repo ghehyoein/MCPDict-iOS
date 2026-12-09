@@ -8,6 +8,23 @@ final class AdditionalAnalysisTests: XCTestCase {
         input.merge(extra) { _, new in new }
         return try await NativeAnalysisEngine.run(JSONSerialization.data(withJSONObject: input))
     }
+    func testExtendedNucleiAndSyllabicConsonants() async throws {
+        for (reading, onset, rime) in [("k𐞎2a", "k", "𐞎"), ("kʰɰʌ1", "kʰ", "ɰʌ"), ("tn̩1", "t", "n̩"), ("꜀ʑʯ", "ʑ", "ʯ")] {
+            let rows = [["language":"a","characters":"中","reading":reading], ["language":"b","characters":"中","reading":"ba"]]
+            for (mode, expected) in [("initial", onset), ("final", rime)] {
+                let data = try await run(["mode":mode], rows: rows)
+                XCTAssertEqual(try JSONDecoder().decode([CorrespondenceLink].self, from: data).first?.left, expected)
+            }
+        }
+    }
+
+    func testNodeThresholdAfterNeighbourRemoval() async throws {
+        let rows = [["language":"a","characters":"甲乙","reading":"a"], ["language":"a","characters":"丙","reading":"b"],
+                    ["language":"b","characters":"甲","reading":"x"], ["language":"b","characters":"乙丙","reading":"y"]]
+        let data = try await run(["mode":"full", "minimumNode":2], rows: rows)
+        XCTAssertTrue(try JSONDecoder().decode([CorrespondenceLink].self, from: data).isEmpty)
+    }
+
     func testDistinctCharactersPolyphonyAndToneCodes() async throws {
         let rows = [
             ["language":"a","characters":"中 忠","reading":"a2a\ta2b"],

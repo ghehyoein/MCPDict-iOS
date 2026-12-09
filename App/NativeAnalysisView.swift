@@ -143,7 +143,7 @@ struct YindianToolsView: View {
                 }
             }
             .navigationDestination(item: $editingComparisonColor) { ComparisonColorEditor(status: $0, storage: $comparisonColors) }
-            .sheet(item: $map) { ToolsComparisonMap(points: $0.points, legend: $0.legend) }
+            .sheet(item: $map) { ToolsComparisonMap(points: $0.points, filterableLegend: true, legend: $0.legend) }
             .exportShareSheet(isPresented: $exporting, filename: "MCPDict-correspondences.csv", data: { Data(evolutionCSV.utf8) }, onError: { error = $0.localizedDescription })
     }
     private var evolutionFilters: some View {
@@ -245,15 +245,15 @@ struct YindianToolsView: View {
             let text = ui(row.title) + "\n" + resultChars.enumerated().map { line(row, index: $0.offset, char: $0.element) }.joined(separator: "\n")
             return DialectPoint(id: row.name, name: table.fullName, longitude: location.longitude, latitude: location.latitude, color: ComparisonPalette(comparisonColors).color(row.status), reading: "", copyText: text)
         }
-        if points.isEmpty { error = ui("當前結果沒有可用的地圖座標。") } else { map = ToolMapResult(points: points, legend: ["same", "partial", "different", "missing"].compactMap { status in
+        if points.isEmpty { error = ui("當前結果沒有可用的地圖座標。") } else { map = ToolMapResult(points: points, legend: ["different", "same", "partial", "missing"].compactMap { status in
             let members = shownComparisons.filter { $0.status == status }
-            guard let sample = members.first else { return nil }
+            guard let sample = members.first, showMissing || status != "missing" else { return nil }
             return AnalysisLegend(title: ui(sample.title), color: ComparisonPalette(comparisonColors).color(status), names: Set(members.map(\.name)))
         }) }
     }
     private func rerun() { if !busy && (!comparison.isEmpty || !evolution.isEmpty) { Task { await run() } } }
     private func dialect(_ table: TablePackage) -> [String: Any] {
-        ["label":table.name,"language":table.fullName,"toneConfig":table.metadata?["聲調"] ?? ""]
+        ["label":table.name,"language":table.fullName,"toneConfig":table.metadata?["聲調"] ?? "", "formatKey":ReadingFormatEngine.key(for: table.name) ?? ""]
     }
     private func display(_ row: Reading) -> String {
         row.pronunciation.components(separatedBy: "\t").map {
@@ -305,7 +305,7 @@ struct YindianToolsView: View {
             if tool == .evolution {
                 guard let table = tables.first(where: { $0.name == language }) else { throw DictionaryFailure(message: ui("請先選擇一種語言。")) }
                 let rows = try await model.repository.toolLanguageRows(language)
-                let input: [String: Any] = ["kind":"evolution","dialects":[dialect(table)],"guangyun":try await middleRows(),"rows":rows.map { ["漢字":$0.characters,"音標":display($0)] },"dimension":dimension,"mode":mode,"glides":glides,"filters":filters.mapValues { Array($0) }]
+                let input: [String: Any] = ["kind":"evolution","dialects":[dialect(table)],"guangyun":try await middleRows(),"rows":rows.map { ["漢字":$0.characters,"音標":$0.pronunciation,"display":display($0)] },"dimension":dimension,"mode":mode,"glides":glides,"filters":filters.mapValues { Array($0) }]
                 let data = try await NativeAnalysisEngine.run(JSONSerialization.data(withJSONObject: input))
                 evolution = try JSONDecoder().decode([EvolutionGroup].self, from: data)
                 if reverse { evolution.sort { ($0.modernValue, $0.oldValue) < ($1.modernValue, $1.oldValue) } }
@@ -320,7 +320,7 @@ struct YindianToolsView: View {
                 var seen = Set<String>()
                 let chars = groups.flatMap { $0 }.filter { seen.insert($0).inserted }
                 let rows = try await model.repository.searchAllCharacters(chars.joined(), language: "")
-                let input: [String: Any] = ["kind":"compare","chars":chars,"units":groups,"mode":mode,"glides":glides,"dialects":tables.map(dialect),"rows":rows.map { ["字組":$0.characters,"語言":$0.language,"讀音":display($0)] }]
+                let input: [String: Any] = ["kind":"compare","chars":chars,"units":groups,"mode":mode,"glides":glides,"dialects":tables.map(dialect),"rows":rows.map { ["字組":$0.characters,"語言":$0.language,"讀音":$0.pronunciation,"display":display($0)] }]
                 let data = try await NativeAnalysisEngine.run(JSONSerialization.data(withJSONObject: input))
                 let firstResult = comparison.isEmpty
                 comparison = try JSONDecoder().decode([ComparisonGroup].self, from: data); resultChars = groups.map { $0.joined(separator: "＋") }

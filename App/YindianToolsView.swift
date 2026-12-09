@@ -1,21 +1,50 @@
 import SwiftUI
 
 struct ToolsHomeView: View {
+    @ScaledMetric(relativeTo: .subheadline) private var tileWidth: CGFloat = 104
+
     var body: some View {
         NavigationStack {
-            List {
-                NavigationLink(ui("猜方言")) { GuessGameView(kind: .language) }
-                NavigationLink(ui("猜字")) { GuessGameView(kind: .character) }
-                NavigationLink(ui("長文注音")) { LongTextView() }
-                NavigationLink(ui("廣韻總覽")) { GuangyunOverview() }
-                NavigationLink(ui("古今演化")) { YindianToolsView(tool: .evolution) }
-                NavigationLink(ui("方言→中古")) { YindianToolsView(reverse: true) }
-                NavigationLink(ui("多地對應")) { AdditionalAnalysisView(kind: .correspondence) }
-                NavigationLink(ui("單字音類")) { AdditionalAnalysisView(kind: .soundClasses) }
-                NavigationLink(ui("字音比較")) { YindianToolsView(tool: .compare) }
-                NavigationLink(ui("語音分析")) { SpeechToolView() }
-            }.appPageStyle().navigationTitle(ui("工具"))
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 10)], spacing: 10) {
+                    tile("猜方言", "location.circle") { GuessGameView(kind: .language) }
+                    tile("猜字", "character.magnify") { GuessGameView(kind: .character) }
+                    tile("長文注音", "text.alignleft") { LongTextView() }
+                    tile("廣韻總覽", "books.vertical") { GuangyunOverview() }
+                    tile("古今演化", "arrow.forward") { YindianToolsView(tool: .evolution) }
+                    tile("方言→中古", "arrow.backward") { YindianToolsView(reverse: true) }
+                    tile("多地對應", "point.3.connected.trianglepath.dotted") { AdditionalAnalysisView(kind: .correspondence) }
+                    tile("單字音類", "square.grid.2x2") { AdditionalAnalysisView(kind: .soundClasses) }
+                    tile("字音比較", "arrow.left.arrow.right") { YindianToolsView(tool: .compare) }
+                    tile("語音分析", "waveform") { SpeechToolView() }
+                }.padding(.horizontal, 16).padding(.vertical, 8)
+            }
+            .background(Color(uiColor: AppTheme.page))
+            .navigationTitle(ui("工具"))
         }
+    }
+
+    private func tile<Destination: View>(_ title: String, _ icon: String,
+                                         @ViewBuilder destination: @escaping () -> Destination) -> some View {
+        NavigationLink { destination() } label: {
+            VStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.title2.weight(.medium))
+                    .foregroundStyle(AppAccent.color)
+                    .accessibilityHidden(true)
+                Text(ui(title))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.primary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, minHeight: 88)
+            .appPanelBackground(radius: 14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(ui(title))
     }
 }
 
@@ -39,7 +68,9 @@ struct ToolsComparisonMap: View {
     @EnvironmentObject private var model: AppModel
     @State private var showHistory = true
     @State private var showIslands = true
-    private var visible: [DialectPoint] {
+    @State private var hiddenLegend = Set<String>()
+    var filterableLegend = false
+    private var flagFiltered: [DialectPoint] {
         var flags = LanguageFlags()
         flags.historyMode = showHistory ? .show : .hide
         flags.islandMode = showIslands ? .show : .hide
@@ -51,6 +82,11 @@ struct ToolsComparisonMap: View {
     @State private var selected: DialectPoint?
     @AppStorage("baseMapStyle") private var style = "standard"
     var body: some View {
+        let eligible = flagFiltered
+        let names = Set(eligible.map(\.id))
+        let hiddenNames = legend.filter { hiddenLegend.contains($0.id) }
+            .reduce(into: Set<String>()) { $0.formUnion($1.names) }
+        let visible = hiddenNames.isEmpty ? eligible : eligible.filter { !hiddenNames.contains($0.id) }
         NavigationStack {
             VStack(spacing: 0) {
                 HStack {
@@ -59,14 +95,24 @@ struct ToolsComparisonMap: View {
                     Text("\(visible.count)").monospacedDigit()
                 }.padding()
                 if !legend.isEmpty {
-                    let names = Set(visible.map(\.id))
                     ScrollView(.horizontal) {
                         HStack {
                             ForEach(legend) { item in
-                                HStack {
+                                let label = HStack {
                                     Circle().fill(TableColors.color(item.color)).frame(width: 10, height: 10)
                                     Text(item.title + " (\(item.names.intersection(names).count))")
                                 }
+                                if filterableLegend {
+                                    Button {
+                                        if !hiddenLegend.insert(item.id).inserted { hiddenLegend.remove(item.id) }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: hiddenLegend.contains(item.id) ? "square" : "checkmark.square.fill")
+                                            label
+                                        }.padding(.vertical, 8)
+                                    }
+                                    .accessibilityAddTraits(hiddenLegend.contains(item.id) ? [] : .isSelected)
+                                } else { label }
                             }
                         }.padding(.horizontal)
                     }

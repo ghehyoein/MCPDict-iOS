@@ -1,6 +1,22 @@
 import XCTest
 
 final class ToolsNavigationTests: XCTestCase {
+    @MainActor func testGridKeepsAllToolsAndOpensLastTile() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection"]
+        app.launch()
+        let tab = app.tabBars.buttons["工具"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 20))
+        tab.tap()
+        let first = app.buttons["猜方言"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertEqual(first.frame.midY, app.buttons["猜字"].frame.midY, accuracy: 2)
+        for title in ["長文注音", "廣韻總覽", "古今演化", "方言→中古", "多地對應", "單字音類", "字音比較", "語音分析"] {
+            XCTAssertTrue(app.buttons[title].exists, title)
+        }
+        app.buttons["語音分析"].tap()
+        XCTAssertTrue(app.navigationBars["語音分析"].waitForExistence(timeout: 10))
+    }
     @MainActor func testArrangementAndBuiltInToolsBridge() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-fixture", "--reset-selection", "--map-search-fixture"]

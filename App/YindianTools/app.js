@@ -105,11 +105,14 @@
     ['东', '東'], ['東', '東'], ['钟', '鍾'], ['鐘', '鍾'], ['鍾', '鍾'],
   ]);
 
-  const VOWELS = new Set([
-    ...'aeiouyAEIOUY',
-    ...'ɑɒæɛɜɞəɐɘɵɤɔœøɶɨʉɯɪʏʊɚɝɿʅᴀᴇ',
-  ]);
-  const GLIDES = new Set(['j', 'w', 'ɥ']);
+  // Android PhoneticParts uses explicit Unicode letters, including modifier vowels.
+  // NFD preserves phonetic superscripts and subscripts (NFKD would change them).
+  const VOWELS = new Set(
+    'aeiouyAEIOUYɑɐɒæÆəɘɚɛɜɝɞɤɨɪɯɵœŒøɶɔɷʊʉʌʏɿʮʅʯɩʚ' +
+    'ᴀᴂᴈᴇᴉᴏᴐᴓᴔᴕᴖᴗᴜᴝᴞᴟᵻᵿᶏᶐᶒᶓᶔᶕᶗᶙᵫ𝼚𝼛' +
+    'ʸᴬᴭᴱᴵᴼᵁᵃᵄᵅᵆᵉᵊᵋᵌᵒᵓᵔᵕᵘᵙᵚᵢᵤᶛᶟᶤᶥᶦᶧᶱᶶᶷᶸᶺⁱₐₑₒₔꟹ𐞀𐞃𐞎𐞏𐞑𐞢𐞣𐞤𐞲'
+  );
+  const GLIDES = new Set('jwɥɰ');
   const SYLLABIC_MARKS = new Set(['̩', '̍']);
 
   const INITIAL_VOICING = buildInitialVoicingMap();
@@ -894,23 +897,21 @@
     // 元音判断仍能命中基础元音，而鼻化符号会和韵母一起保留下来。
     const parseBase = cleanBase.normalize('NFD');
     const codepoints = Array.from(parseBase);
-    const firstVowelIndex = codepoints.findIndex((ch) => VOWELS.has(ch));
-    const syllabicIndex = codepoints.findIndex((ch) => SYLLABIC_MARKS.has(ch));
-
-    if (firstVowelIndex < 0) {
-      // 成音节辅音（m̩、ŋ̍ 等）以及未显式标记成音节性的单辅音读法，
-      // 保守地按零声母 + 整体韵母处理，避免误把整节判成声母。
-      return { original, base: cleanBase, initial: '∅', final: cleanBase, tone };
+    let onsetEnd = -1;
+    let previousBase = 0;
+    for (const [i, ch] of codepoints.entries()) {
+      if (VOWELS.has(ch)) { onsetEnd = i; break; }
+      if (SYLLABIC_MARKS.has(ch)) { onsetEnd = previousBase; break; }
+      if (!/\p{M}/u.test(ch)) previousBase = i;
     }
-
-    let onsetEnd = firstVowelIndex;
+    if (onsetEnd < 0) {
+      const syllabic = /^[mŋnɲɳɴlrɹɻʋvβzʐʑɣʁ]+[̩̍̃ːˑ]*$/u.test(parseBase);
+      return { original, base: cleanBase, initial: syllabic ? '∅' : '未識別', final: cleanBase, tone };
+    }
     if (options.glidesAsFinal !== false) {
-      while (onsetEnd > 0 && GLIDES.has(codepoints[onsetEnd - 1])) onsetEnd -= 1;
-      if (onsetEnd === 0 && GLIDES.has(codepoints[0])) onsetEnd = 0;
+      const glide = codepoints.slice(0, onsetEnd).findIndex(ch => GLIDES.has(ch));
+      if (glide >= 0) onsetEnd = glide;
     }
-
-    // 如果辅音本身带成音节符号且出现在第一个元音之前，说明其不应算普通声母。
-    if (syllabicIndex >= 0 && syllabicIndex < firstVowelIndex) onsetEnd = 0;
 
     const initial = onsetEnd === 0
       ? '∅'
@@ -923,6 +924,10 @@
   function splitTone(phonetic, toneConfig = {}) {
     const original = String(phonetic || '').trim().normalize('NFC');
 
+    if (/^[꜀꜁꜂꜃]/u.test(original)) {
+      const rest = splitTone(original.slice(1), toneConfig);
+      return { base: rest.base, tone: original[0] + rest.tone };
+    }
     // First honour an explicit tone key when the language metadata provides one.
     const toneKeys = Object.keys(toneConfig || {}).filter(Boolean).sort((a, b) => b.length - a.length);
     for (const key of toneKeys) {
@@ -944,6 +949,8 @@
       return { base: original.slice(0, -plain[1].length), tone: plain[1] };
     }
 
+    const code = original.match(/^(.+?)([0-9]{1,2}[a-z=])$/u);
+    if (code) return { base: code[1], tone: code[2] };
     return { base: original, tone: '' };
   }
 
@@ -1203,9 +1210,13 @@
   }
 
   function classifyReadings(normalizedByChar, mode, dialect) {
-    if (normalizedByChar.some((readings) => readings.length === 0)) return 'missing';
-    const sets = normalizedByChar.map((readings) => new Set(readings.map(({ parts }) => normalizedValueFromParts(parts, mode, dialect))));
-    const signatures = sets.map((set) => [...set].sort().join(' / '));
+    return classifySets(normalizedByChar.map(readings =>
+      new Set(readings.map(({ parts }) => normalizedValueFromParts(parts, mode, dialect)))));
+  }
+
+  function classifySets(sets) {
+    if (sets.some(set => !set.size)) return 'missing';
+    const signatures = sets.map((set) => JSON.stringify([...set].sort()));
     if (new Set(signatures).size === 1) return 'same';
 
     let hasOverlap = false;
@@ -1396,6 +1407,39 @@
   function yieldToBrowser() {
     return new Promise((resolve) => setTimeout(resolve, 0));
   }
+  // Analyze source transcriptions independently of the user's display preferences.
+  function analysisParts(reading, dialect, glides = true) {
+    let canonical = reading.replace(/\{[^}]*\}|〚[^〛]*〛|\([^)]*\)/gu, '').trim();
+    if (dialect.formatKey && typeof readingFormat === 'function') {
+      const option = dialect.formatKey === 'mc_display' ? '109' : dialect.formatKey === 'zyyy_display' ? '4' : '0';
+      const converted = readingFormat(canonical, dialect.formatKey, [option]);
+      if (converted?.length) canonical = converted.map(part => part.text).join('').trim();
+    }
+    const syllables = canonical.split(/[\s·‧.]+|(?<=[\p{L}\p{M}\p{N}])-+(?=\p{L})/u);
+    const parts = [];
+    for (const syllable of syllables) {
+      let raw = syllable.replace(/^[*`]+|[*`+?@\-]+$/gu, '');
+      if (raw.endsWith('=') && !Object.hasOwn(dialect.toneConfig || {}, raw.match(/[0-9]{1,2}=$/u)?.[0])) {
+        raw = raw.slice(0, -1);
+      }
+      if (Array.from(raw).some(ch => /\p{L}/u.test(ch) || VOWELS.has(ch))) {
+        parts.push(decomposeModern(raw, dialect, {glidesAsFinal: glides}));
+      }
+    }
+    return parts;
+  }
+
+  function dimensionValue(parts, mode, dialect) {
+    return parts.map(part => {
+      const definition = dialect.toneConfig?.[part.tone];
+      if (mode === 'tone' && definition?.[3] && definition[3] !== '/') {
+        const label = [definition[0], definition[3]].filter(value => value && value !== '/').join(' ');
+        return label + '（' + part.tone + '）';
+      }
+      return getModernModeValue(part, mode, dialect);
+    }).join(' · ');
+  }
+
   // Native iOS presentation calls the same parsing, grouping and comparison functions.
   globalThis.nativeAnalysis = (input) => {
     const dialects = (input.dialects || []).map(parseDialectRow);
@@ -1408,29 +1452,10 @@
         // Use raw tone codes, independent of the user's display settings.
         const values = [];
         for (const reading of String(row.reading || '').split(/\t+/u)) {
-          let canonical = reading;
-          if (dialect.formatKey && typeof readingFormat === 'function') {
-            const option = dialect.formatKey === 'mc_display' ? '109' : dialect.formatKey === 'zyyy_display' ? '4' : '0';
-            const converted = readingFormat(reading, dialect.formatKey, [option]);
-            if (converted?.length) canonical = converted.map(segment=>segment.text || '').join('').trim();
+          const parts = analysisParts(reading, dialect);
+          if (parts.length && (!input.ignoreMultiple || parts.length === 1)) {
+            values.push(dimensionValue(parts, input.mode, dialect));
           }
-          const clean = canonical.replace(/\{[^}]*\}|〚[^〛]*〛|\([^)]*\)/gu, '').trim();
-          const syllables = clean.split(/[\s\u00a0·‧.]+|(?<=[\p{L}\p{M}\p{N}])-+(?=\p{L})/u).filter(Boolean);
-          if (input.ignoreMultiple && syllables.length > 1) continue;
-          const sequence = [];
-          for (const syllable of syllables) {
-            const raw=syllable.replace(/^[*`]+|[*`+?@=\-]+$/gu,'');
-            if (!/\p{L}/u.test(raw)) continue;
-            const parts=decomposeModern(raw,dialect,{glidesAsFinal:true});
-            // Preserve distinct raw categories such as 2a / 2b even with equal tone names.
-            if (input.mode === 'tone') {
-              const code=(syllables.length === 1 ? reading : raw).replace(/\{[^}]*\}|〚[^〛]*〛|\([^)]*\)/gu, "").trim().match(/^.+?([0-9]{1,2}[a-z=]?)$/u);
-              if (code) parts.tone=code[1];
-            }
-            const toneName = dialect.toneConfig?.[parts.tone]?.[3];
-            sequence.push(input.mode === 'tone' && toneName ? `${toneName}（${parts.tone}）` : getModernModeValue(parts,input.mode,dialect));
-          }
-          if (sequence.length) values.push(sequence.join(" · "));
         }
         for (const char of Array.from(String(row.characters || '')).filter(c => /\p{Script=Han}/u.test(c))) {
           if (!index.has(char)) index.set(char,new Set());
@@ -1455,13 +1480,24 @@
           if (!links.has(key)) links.set(key,{stage,left:a,right:b,chars:new Set()});
           links.get(key).chars.add(char);
         }
-        const nodes=[new Map(),new Map()];
-        for (const link of links.values()) for (const [i,key] of [link.left,link.right].entries()) {
-          if (!nodes[i].has(key)) nodes[i].set(key,new Set());
-          for (const char of link.chars) nodes[i].get(key).add(char);
+        let retained = [...links.values()].filter(link => link.chars.size >= (input.minimumLink || 1));
+        const minimum = input.minimumNode || 1;
+        if (minimum > 1) {
+          while (retained.length) {
+            const nodes = [new Map(), new Map()];
+            for (const link of retained) {
+              for (const [side, key] of [link.left, link.right].entries()) {
+                if (!nodes[side].has(key)) nodes[side].set(key, new Set());
+                for (const char of link.chars) nodes[side].get(key).add(char);
+              }
+            }
+            const next = retained.filter(link =>
+              nodes[0].get(link.left).size >= minimum && nodes[1].get(link.right).size >= minimum);
+            if (next.length === retained.length) break;
+            retained = next;
+          }
         }
-        const retained=[...links.values()].filter(g=>g.chars.size >= (input.minimumLink || 1) && nodes[0].get(g.left).size >= (input.minimumNode || 1) && nodes[1].get(g.right).size >= (input.minimumNode || 1))
-          .sort((a,b)=>b.chars.size-a.chars.size||a.left.localeCompare(b.left)||a.right.localeCompare(b.right));
+        retained.sort((a,b)=>b.chars.size-a.chars.size||a.left.localeCompare(b.left)||a.right.localeCompare(b.right));
         for (const g of retained) result.push({...g,chars:[...g.chars].sort()});
       }
       return result;
@@ -1469,6 +1505,7 @@
     if (input.kind === 'compare') {
       const units = input.units || input.chars.map(char => [char]);
       const chars = [...new Set(units.flat())], byDialect = new Map();
+      const displayByLanguage = new Map();
       const singleChars = new Set(chars.filter(char => Array.from(char).length === 1));
       const sequences = chars.filter(char => Array.from(char).length !== 1);
       for (const row of input.rows) {
@@ -1479,7 +1516,15 @@
         // Preserve substring semantics for variation-selector sequences.
         for (const char of sequences) if (text.includes(char)) matched.add(char);
         if (!matched.size) continue;
-        const values = extractReadings(row['讀音']);
+        const pairs = String(row['讀音'] || '').split('\t');
+        const labels = String(row.display || '').split('\t');
+        if (!displayByLanguage.has(name)) displayByLanguage.set(name, new Map());
+        const displays = displayByLanguage.get(name);
+        const values = pairs.map((raw, i) => {
+          const value = raw.split('{')[0].trim();
+          displays.set(value, labels[i] || value);
+          return value;
+        }).filter(Boolean);
         for (const char of matched) {
           if (!index.has(char)) index.set(char, new Set());
           for (const value of values) index.get(char).add(value);
@@ -1488,9 +1533,12 @@
       return dialects.map(dialect => {
         const index = byDialect.get(dialect.shortName);
         const readings = units.map(unit => [...new Set(unit.flatMap(char => [...(index?.get(char) || [])]))].sort());
-        const normalized = readings.map(values => values.map(raw => ({raw, parts: decomposeModern(raw, dialect, {glidesAsFinal: input.glides})})));
-        return {name: dialect.shortName, status: classifyReadings(normalized, input.mode, dialect), readings,
-          normalized: normalized.map(values => values.map(v => displayValueFromParts(v.parts, input.mode, dialect)))};
+        const normalized = readings.map(values => [...new Set(values.map(raw =>
+          dimensionValue(analysisParts(raw, dialect, input.glides), input.mode, dialect)).filter(Boolean))].sort());
+        const status = classifySets(normalized.map(values => new Set(values)));
+        const labels = displayByLanguage.get(dialect.shortName);
+        return {name: dialect.shortName, status,
+          readings: readings.map(values => values.map(raw => labels?.get(raw) || raw)), normalized};
       });
     }
     const entries = [];
@@ -1516,12 +1564,13 @@
       const rows = modernByChar.get(char);
       if (!rows || !matchesMiddleFilters(middle,input.filters || {})) continue;
       const oldValue = getMiddleDimensionValue(middle,input.dimension);
-      for (const row of rows) for (const phonetic of expandPhonetics(row['音標'])) {
-        const modernValue = getModernModeValue(decomposeModern(phonetic,dialect,{glidesAsFinal:input.glides}),input.mode,dialect);
+      for (const row of rows) for (const [i, phonetic] of String(row['音標']).split('\t').entries()) {
+        const label = row.display?.split('\t')[i] || phonetic;
+        const modernValue = dimensionValue(analysisParts(phonetic, dialect, input.glides), input.mode, dialect);
         if (!oldValue || !modernValue) continue;
         const key=oldValue+'\u0000'+modernValue;
         if (!grouped.has(key)) grouped.set(key,{oldValue,modernValue,chars:new Set(),readings:new Set(),positions:new Set(),subtypes:new Set()});
-        const g=grouped.get(key);g.chars.add(char);g.readings.add(phonetic);g.positions.add(middle.position);g.subtypes.add(formatMiddleSubtype(middle));
+        const g=grouped.get(key);g.chars.add(char);g.readings.add(label);g.positions.add(middle.position);g.subtypes.add(formatMiddleSubtype(middle));
       }
     }
     return [...grouped.values()].sort((a,b)=>compareMiddleValues(a.oldValue,b.oldValue,input.dimension)||b.chars.size-a.chars.size||a.modernValue.localeCompare(b.modernValue,'zh-CN'))
