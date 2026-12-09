@@ -14,6 +14,7 @@ struct CorrespondenceLink: Decodable, Identifiable {
 struct SoundClass: Decodable, Identifiable {
     let value: String
     let names: [String]
+    var examples: [String: [String]]? = nil
     var id: String { value }
 }
 
@@ -133,7 +134,13 @@ struct AdditionalAnalysisView: View {
                         }
                         DisclosureGroup(ui("語言")) {
                             ForEach(group.names, id: \.self) { name in
-                                Button { model.tableDetail = model.table(named: name) } label: { LanguageBadge(name: name, table: model.table(named: name)) }
+                                Button { model.tableDetail = model.table(named: name) } label: {
+                                    VStack(alignment: .leading) {
+                                        LanguageBadge(name: name, table: model.table(named: name))
+                                        Text(group.examples?[name]?.joined(separator: "、") ?? "")
+                                            .foregroundStyle(.primary)
+                                    }
+                                }
                                     .buttonStyle(.borderless)
                             }
                         }
@@ -253,7 +260,7 @@ struct AdditionalAnalysisView: View {
             let values = byName[name] ?? []
             return DialectPoint(id: name, name: table.fullName, longitude: location.longitude, latitude: location.latitude,
                 color: values.map { colors[$0.value] ?? palette[0] }.joined(separator: ","), reading: values.map(\.value).joined(separator: " / "),
-                copyText: resultCharacters.joined(separator: "、") + " " + values.map(\.value).joined(separator: " / "))
+                copyText: values.compactMap { $0.examples?[name]?.joined(separator: "、") }.joined(separator: "\n"))
         }
         if points.isEmpty { error = ui("當前結果沒有可用的地圖座標。") }
         else { map = ToolMapResult(points: points, legend: groups.filter { selected.contains($0.value) }.map { AnalysisLegend(title: $0.value, color: colors[$0.value] ?? palette[0], names: Set($0.names)) }) }

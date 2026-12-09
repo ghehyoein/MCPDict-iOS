@@ -1464,32 +1464,53 @@
       return Object.fromEntries([...details].map(([char, names]) =>
         [char, dialects.map(d => [...(names.get(d.shortName) || [])].sort().join(' / '))]));
     }
-    if (input.kind === 'correspondence' || input.kind === 'soundClasses') {
+    if (input.kind === 'soundClasses') {
+      const sources = new Map(dialects.map(d => [d.shortName, d]));
+      const selected = new Set(input.characters || [input.character]);
+      const groups = new Map();
+      for (const row of input.rows) {
+        const chars = Array.from(row.characters).filter(char => selected.has(char));
+        if (!chars.length) continue;
+        const dialect = sources.get(row.language) || {toneConfig:{}};
+        for (const reading of row.reading.split('\t')) {
+          const parts = analysisParts(reading, dialect);
+          if (!parts.length) continue;
+          const value = dimensionValue(parts, input.mode, dialect);
+          const full = dimensionValue(parts, 'full', dialect);
+          if (!groups.has(value)) groups.set(value, new Map());
+          const names = groups.get(value);
+          if (!names.has(row.language)) names.set(row.language, new Set());
+          for (const char of chars) names.get(row.language).add(char + ' /' + full + '/');
+        }
+      }
+      return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([value, members]) => ({
+        value, names: [...members.keys()].sort(),
+        examples: Object.fromEntries([...members].map(([name, lines]) => [name, [...lines].sort()]))
+      }));
+    }
+    if (input.kind === 'correspondence') {
       const byLanguage = new Map(), dialectIndex = new Map(dialects.map(d=>[d.shortName,d]));
+      const labelsByLanguage = new Map();
       for (const row of input.rows || []) {
         const name = row.language;
         if (!byLanguage.has(name)) byLanguage.set(name, new Map());
         const index = byLanguage.get(name), dialect = dialectIndex.get(name) || {toneConfig:{}};
         // Use raw tone codes, independent of the user's display settings.
         const values = [];
+        if (!labelsByLanguage.has(name)) labelsByLanguage.set(name, new Map());
+        const labels = labelsByLanguage.get(name);
         for (const reading of String(row.reading || '').split(/\t+/u)) {
-          const parts = analysisParts(reading, dialect);
-          if (parts.length && (!input.ignoreMultiple || parts.length === 1)) {
-            values.push(dimensionValue(parts, input.mode, dialect));
+          if (!labels.has(reading)) {
+            const parts = analysisParts(reading, dialect);
+            labels.set(reading, input.ignoreMultiple && parts.length > 1 ? '' : dimensionValue(parts, input.mode, dialect));
           }
+          const value = labels.get(reading);
+          if (value) values.push(value);
         }
         for (const char of Array.from(String(row.characters || '')).filter(c => /\p{Script=Han}/u.test(c))) {
           if (!index.has(char)) index.set(char,new Set());
           for (const value of values) index.get(char).add(value);
         }
-      }
-      if (input.kind === 'soundClasses') {
-        const groups = new Map();
-        for (const [name,index] of byLanguage) for (const value of new Set((input.characters || [input.character]).flatMap(c=>[...(index.get(c) || [])]))) {
-          if (!groups.has(value)) groups.set(value,new Set());
-          groups.get(value).add(name);
-        }
-        return [...groups].sort((a,b)=>a[0].localeCompare(b[0])).map(([value,names])=>({value,names:[...names].sort()}));
       }
       // Parse each language once, then compare adjacent columns. Do not form
       // a Cartesian product across every language's alternative readings.
@@ -1580,6 +1601,7 @@
       return filters;
     }
     const modernByChar = groupModernRowsByChar(input.rows), grouped = new Map();
+    const modernValues = new Map();
     const dialect = dialects[0] || {toneConfig:{}};
     for (const {char,middle} of entries) {
       const rows = modernByChar.get(char);
@@ -1591,7 +1613,10 @@
         const rawValues = row.display == null ? expandPhonetics(row['音標']) : String(row['音標']).split('\t');
         const labels = row.display?.split('\t') || rawValues;
         for (const [i, phonetic] of rawValues.entries()) {
-          const modernValue = dimensionValue(analysisParts(phonetic, dialect, input.glides), input.mode, dialect);
+          if (!modernValues.has(phonetic)) {
+            modernValues.set(phonetic, dimensionValue(analysisParts(phonetic, dialect, input.glides), input.mode, dialect));
+          }
+          const modernValue = modernValues.get(phonetic);
           if (!oldValue || !modernValue) continue;
           const key = oldValue + '\u0000' + modernValue;
           if (!grouped.has(key)) grouped.set(key, {oldValue, modernValue, chars: new Set(), readings: new Set(),

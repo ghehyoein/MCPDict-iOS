@@ -12,3 +12,7 @@ text catalogs; source character, language and pronunciation data is not translat
 Since iOS 0.10.3, both tools use native SwiftUI controls, results and detail views.
 The bundled app.js exposes its existing analysis functions to JavaScriptCore;
 no web page is loaded by the iOS tools. Upstream HTML/CSS remain as source reference.
+
+The native tools also adapt phonetic classification and Sankey thresholds from
+osfans/MCPDict revision 322c548cd97fc94cfd9b17823e5d161855c48e10
+(PhoneticParts.java, PhoneticAnalysis.java and PhonologyActivity.java).
