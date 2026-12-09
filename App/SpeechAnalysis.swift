@@ -16,6 +16,65 @@ struct SpeechClip {
     let limited: Bool
     var duration: Double { Double(samples.count) / Double(Self.rate) }
 
+    // Analysis values are centered on different windows in Acoustics.cpp.
+    static let hop = 256
+    static let pitchDelay = 512
+    static let intensityDelay = Int(3.2 * Double(rate) / 75) + 1
+    static let formantDelay = 256
+
+    func frameTime(_ index: Int, delay: Int) -> Double {
+        Double(max(0, min((index + 1) * Self.hop, samples.count) - delay)) / Double(Self.rate)
+    }
+
+    func measurement(in range: ClosedRange<Double>, delay: Int, powerAverage: Bool = false,
+                     value: (SpeechFrame) -> Float) -> Double? {
+        guard !frames.isEmpty else { return nil }
+        let rate = Double(Self.rate), hop = Double(Self.hop)
+        let midpoint = (range.lowerBound + range.upperBound) / 2
+        let center = (midpoint * rate + Double(delay)) / hop - 1
+        let nearest = min(frames.count - 1, max(0, Int(center.rounded())))
+        if range.lowerBound != range.upperBound {
+            let first = max(0, Int(range.lowerBound * rate) / Self.hop - 1)
+            let end = min(frames.count, (Int(range.upperBound * rate) + delay) / Self.hop + 2)
+            var sum = 0.0, count = 0
+            for i in first..<max(first, end) where range.contains(frameTime(i, delay: delay)) {
+                let sample = Double(value(frames[i]))
+                if sample.isFinite {
+                    sum += powerAverage ? pow(10, sample / 10) : sample
+                    count += 1
+                }
+            }
+            if count > 0 {
+                let mean = sum / Double(count)
+                return powerAverage ? 10 * log10(mean) : mean
+            }
+            if !powerAverage { return nil }
+        }
+        if powerAverage {
+            let left = min(frames.count - 1, max(0, Int(floor(center))))
+            let right = min(frames.count - 1, left + 1)
+            let t0 = frameTime(left, delay: delay), t1 = frameTime(right, delay: delay)
+            let a = Double(value(frames[left])), b = Double(value(frames[right]))
+            if t0 < midpoint, midpoint < t1, a.isFinite, b.isFinite {
+                return a + (b - a) * (midpoint - t0) / (t1 - t0)
+            }
+            if abs(midpoint - frameTime(nearest, delay: delay)) > hop / (2 * rate) { return nil }
+        }
+        let sample = Double(value(frames[nearest]))
+        return sample.isFinite ? sample : nil
+    }
+
+    func pulseCount(in range: ClosedRange<Double>) -> Int {
+        let lower = Int(ceil(range.lowerBound * Double(Self.rate)))
+        let upper = Int(floor(range.upperBound * Double(Self.rate)))
+        guard lower <= upper else { return 0 }
+        let first = min(frames.count, max(0, lower / Self.hop - 1))
+        let end = min(frames.count, upper / Self.hop + 3)
+        return frames[first..<max(first, end)].reduce(0) { count, frame in
+            frame.pulses.reduce(count) { $0 + ((lower...upper).contains(Int($1)) ? 1 : 0) }
+        }
+    }
+
     static func read(url: URL, channel: Int) throws -> Self {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }

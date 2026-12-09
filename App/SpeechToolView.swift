@@ -76,12 +76,8 @@ struct SpeechToolView: View {
                     plot(clip).frame(height: 300)
                     Text(ui("頻譜") + " 0–5000 Hz  ·  " + ui("基頻") + " 55–550 Hz").font(.caption)
                     if let selection {
-                        let frame = clip.frames[min(clip.frames.count-1, Int(selection.lowerBound*16000)/256)]
-                        Text(String(format: "%.3f–%.3f s", selection.lowerBound, selection.upperBound)
-                             + (frequency.map { String(format: " · %.0f Hz", $0) } ?? "")
-                             + (frame.pitch.isFinite ? String(format: " · F0 %.1f Hz", frame.pitch) : "")
-                             + (frame.intensity.isFinite ? String(format: " · %.1f dB", frame.intensity) : ""))
-                            .font(.caption).monospacedDigit()
+                        Text(readout(clip, selection)).font(.caption).monospacedDigit()
+                            .textSelection(.enabled)
                     }
                     HStack {
                         Button(ui("全段")) { zoom(0...clip.duration, clip) }
@@ -96,6 +92,29 @@ struct SpeechToolView: View {
                     }
                     Text(String(format: "%.3f–%.3f / %.2f s", visible.lowerBound, visible.upperBound, clip.duration)).font(.caption)
                     if clip.limited { Text(ui("僅分析前120秒")).font(.caption) }
+    }
+    private func readout(_ clip: SpeechClip, _ range: ClosedRange<Double>) -> String {
+        var fields = [range.span > 0
+            ? String(format: "%.3f–%.3f s (%.3f s)", range.lowerBound, range.upperBound, range.span)
+            : String(format: "%.3f s", range.lowerBound)]
+        if let frequency { fields.append(String(format: "%.0f Hz", frequency)) }
+        if layers.contains("基頻"), let f0 = clip.measurement(in: range, delay: SpeechClip.pitchDelay, value: \.pitch) {
+            fields.append(String(format: "F0 %.1f Hz", f0))
+        }
+        if layers.contains("強度"), let level = clip.measurement(in: range, delay: SpeechClip.intensityDelay, powerAverage: true, value: \.intensity) {
+            fields.append(String(format: "%.1f dB", level))
+        }
+        if layers.contains("共振峰") {
+            for i in 0..<3 {
+                if let hz = clip.measurement(in: range, delay: SpeechClip.formantDelay, value: { $0.formants.indices.contains(i) ? $0.formants[i] : .nan }) {
+                    fields.append(String(format: "F%d %.0f Hz", i + 1, hz))
+                }
+            }
+        }
+        if range.span > 0, layers.contains("聲門脈衝") {
+            fields.append(ui("聲門脈衝") + " " + String(clip.pulseCount(in: range)))
+        }
+        return fields.joined(separator: " · ")
     }
     private func zoom(_ target: ClosedRange<Double>, _ clip: SpeechClip) {
         let width = min(clip.duration, max(0.008, target.span))
@@ -121,23 +140,23 @@ struct SpeechToolView: View {
                         ctx.draw(Image(decorative: crop, scale: 1), in: CGRect(x: x(left/250), y: split, width: max(1,(right-left)/250/visible.span*w), height: lower))
                     }
                 }
-                let first = min(clip.frames.count-1, Int(visible.lowerBound*62.5)), last = min(clip.frames.count, Int(ceil(visible.upperBound*62.5)))
+                let first = min(clip.frames.count-1, Int(visible.lowerBound*62.5)), last = min(clip.frames.count, Int(ceil(visible.upperBound*62.5)) + 4)
                 var wave = Path(), pitch = Path(), intensity = Path(), pulses = Path(), formants = Path()
                 var lastPitch = false, lastIntensity = false
                 for index in first..<max(first,last) {
                     let f = clip.frames[index], px = x(Double(index)*0.016)
                     wave.move(to: CGPoint(x: px, y: split*(1-Double(f.high))/2)); wave.addLine(to: CGPoint(x: px, y: split*(1-Double(f.low))/2))
                     if f.pitch.isFinite {
-                        let pt = CGPoint(x: px, y: h-lower*(Double(f.pitch)-55)/495)
+                        let pt = CGPoint(x: x(clip.frameTime(index, delay: SpeechClip.pitchDelay)), y: h-lower*(Double(f.pitch)-55)/495)
                         if lastPitch { pitch.addLine(to: pt) } else { pitch.move(to: pt) }
                     }
                     lastPitch = f.pitch.isFinite
                     if f.intensity.isFinite {
-                        let pt = CGPoint(x: px, y: h-lower*min(1,max(0,(Double(f.intensity)-20)/80)))
+                        let pt = CGPoint(x: x(clip.frameTime(index, delay: SpeechClip.intensityDelay)), y: h-lower*min(1,max(0,(Double(f.intensity)-20)/80)))
                         if lastIntensity { intensity.addLine(to: pt) } else { intensity.move(to: pt) }
                     }
                     lastIntensity = f.intensity.isFinite
-                    if layers.contains("共振峰") { for hz in f.formants { formants.addEllipse(in: CGRect(x: px, y: h-lower*Double(hz)/5000, width: 2, height: 2)) } }
+                    if layers.contains("共振峰") { for hz in f.formants { formants.addEllipse(in: CGRect(x: x(clip.frameTime(index, delay: SpeechClip.formantDelay)), y: h-lower*Double(hz)/5000, width: 2, height: 2)) } }
                     if layers.contains("聲門脈衝") { for p in f.pulses { let t=x(Double(p)/16000); pulses.move(to: CGPoint(x:t,y:0)); pulses.addLine(to:CGPoint(x:t,y:split*0.18)) } }
                 }
                 if visible.span < 1 {
@@ -164,6 +183,7 @@ struct SpeechToolView: View {
                 let fraction = Double(event.location.y)/max(1,Double(geometry.size.height))
                 frequency = fraction >= 0.3 ? min(5000,max(0,(1-fraction)/0.7*5000)) : nil
             })
+            .simultaneousGesture(TapGesture(count: 2).onEnded { zoom(0...clip.duration, clip) })
             .simultaneousGesture(MagnificationGesture().onEnded { magnify($0,clip) })
         }
     }

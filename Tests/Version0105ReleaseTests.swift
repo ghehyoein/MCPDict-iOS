@@ -20,6 +20,10 @@ final class Version0105ReleaseTests: XCTestCase {
         XCTAssertEqual(last.pitch, 200, accuracy: 2)
         XCTAssertEqual(last.intensity, 77, accuracy: 2)
         XCTAssertGreaterThan(tone.frames.flatMap(\.pulses).count, 150)
+        let window = 0.25...0.75
+        XCTAssertEqual(try XCTUnwrap(tone.measurement(in: window, delay: SpeechClip.pitchDelay, value: \.pitch)), 200, accuracy: 2)
+        XCTAssertEqual(try XCTUnwrap(tone.measurement(in: window, delay: SpeechClip.intensityDelay, powerAverage: true, value: \.intensity)), 77, accuracy: 2)
+        XCTAssertEqual(Double(tone.pulseCount(in: window)), 100, accuracy: 2)
         XCTAssertEqual(tone.spectrum.width, 250)
         let silence = try SpeechClip.analyze(Array(repeating: 0,count: 2048))
         XCTAssertTrue(silence.frames.allSatisfy { $0.pitch.isNaN && $0.pulses.isEmpty && $0.formants.isEmpty })
