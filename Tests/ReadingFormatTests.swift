@@ -10,7 +10,10 @@ final class ReadingFormatTests: XCTestCase {
     }
     func testAllAndroidGroupsAndExactMiddleChineseOptions() {
         let specs = ReadingFormatEngine.shared.specs
-        XCTAssertEqual(specs.count, 9)
+        XCTAssertEqual(specs.map(\.id), [
+            "mc_display", "zt_display", "zyyy_display", "mandarin_display", "cantonese_romanization",
+            "minnan_display", "dgy_display", "vietnamese_tone_position", "korean_display", "japanese_display"
+        ])
         let mc = specs.first { $0.id == "mc_display" }
         XCTAssertEqual(mc?.options.count, 24)
         XCTAssertEqual(mc?.defaults, ["0", "109", "110", "200", "201", "300", "400"])
