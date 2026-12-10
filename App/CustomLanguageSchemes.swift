@@ -167,7 +167,7 @@ struct CustomLanguageSchemes: Codable, Equatable {
         return schemes[index].languageColors?[language] ?? color(at: index)
     }
     func color(at index: Int) -> String {
-        configuredColor(at: index) ?? Self.defaultColor(index)
+        configuredColor(at: index) ?? schemes[index].colorHex.flatMap(Self.validColor) ?? Self.defaultColor(index)
     }
     func configuredColor(at index: Int) -> String? {
         var i = index
@@ -185,7 +185,9 @@ struct CustomLanguageSchemes: Codable, Equatable {
         return hex.range(of: "^#[0-9A-F]{6}$", options: .regularExpression) == nil ? nil : hex
     }
     mutating func retainColors() {
-        for i in schemes.indices { schemes[i].colorHex = color(at: i) }
+        for i in schemes.indices where schemes[i].colorHex == nil {
+            schemes[i].colorHex = color(at: i)
+        }
     }
     private static func defaultColor(_ index: Int) -> String {
         let vivid = ["#B71C1C", "#0D47A1", "#1B5E20", "#E65100", "#4A148C", "#006064", "#880E4F", "#3E2723"]
