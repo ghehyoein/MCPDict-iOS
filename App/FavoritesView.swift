@@ -108,6 +108,15 @@ struct FavoritesView: View {
                                 }
                                 VStack(alignment: .leading) {
                                     ReadingView(reading: saved.reading)
+                                    if !selecting {
+                                        Button(ui("在字典中查詢")) {
+                                            model.mode = .character
+                                            model.query = saved.reading.characters
+                                            model.activeTab = 0
+                                            QueryHistory.record(model.query, mode: .character, namespace: "dictionary")
+                                            Task { await model.search() }
+                                        }.buttonStyle(.borderless)
+                                    }
                                     TextField(ui("個人筆記"), text: Binding(get: { saved.note }, set: { note in
                                         model.setNote(note, for: saved.id)
                                     }), axis: .vertical)

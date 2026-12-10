@@ -24,7 +24,7 @@ struct DictionaryLookupSheet: View {
             List {
                 Picker(ui("查詢方式"), selection: $field) {
                     ForEach(["全部辭典"] + CharacterReference.books + CharacterReference.fields + ["讀音候選"], id: \.self) {
-                        Text(contentUI($0)).tag($0)
+                        Text(CharacterReference.books.contains($0) ? contentUI($0) : ui($0)).tag($0)
                     }
                 }
                 if field == "讀音候選" {
@@ -78,7 +78,9 @@ struct DictionaryLookupSheet: View {
                 let rows: [[String: String]]
                 if source == "讀音候選" {
                     let forms = CharacterVariants.pickerChoices(query)
-                    let found = try await model.repository.searchAllCharacters(forms.joined(), language: point)
+                    let range = CharacterSearchRange(rawValue: UserDefaults.standard.string(forKey: CharacterSearchRange.preferenceKey) ?? "") ?? .all
+                    let filtered = try await CharacterRangeIndex.shared.filter(forms, range: range)
+                    let found = try await model.repository.searchAllCharacters(filtered.joined(), language: point)
                     var seen = Set<String>()
                     rows = found.flatMap { reading in
                         reading.pronunciation.components(separatedBy: "\t").compactMap { ipa in

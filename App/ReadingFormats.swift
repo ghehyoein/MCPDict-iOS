@@ -60,6 +60,20 @@ final class ReadingFormatEngine {
         }
         return result
     }
+    func searchAlternatives(for input: String) -> [(languages: [String], text: String)] {
+        var result = canonicalCantoneseInputs(input).filter { $0 != input && !$0.isEmpty }.map { (["香港"], $0) }
+        let sources = [
+            ("mandarin_display", ["普通話", "國語"]), ("vietnamese_tone_position", ["越南"]),
+            ("korean_display", ["朝鮮"]), ("baxter-sagart", ["白－沙上古"]),
+            ("japanese_display", ["日語吳音", "日語漢音", "日語唐音", "日語慣用音", "日語未歸類字音"])
+        ]
+        lock.lock(); defer { lock.unlock() }
+        for (key, languages) in sources {
+            if let value = context?.objectForKeyedSubscript("canonicalInput")?.call(withArguments: [input, key]),
+               value.isString, let text = value.toString(), !text.isEmpty, text != input { result.append((languages, text)) }
+        }
+        return result
+    }
     func canonicalCantonese(_ input: String) -> String? { canonicalCantoneseInputs(input).first }
     func canonicalCantoneseInputs(_ input: String) -> [String] {
         guard let spec = specs.first(where: { $0.id == "cantonese_romanization" }) else { return [] }

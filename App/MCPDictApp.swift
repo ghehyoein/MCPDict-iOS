@@ -57,6 +57,7 @@ final class AppModel: ObservableObject {
         let mode: SearchMode = resultMode == .note ? .note : .character
         var found = MapSearchResult(mode: mode, query: resultQuery)
         found.choices = resultCharacters
+        if !found.choices.contains(character) { found.choices.append(character) }
         // Preserve the submitted dictionary result, even if the draft selection has since changed.
         let choices = Set(found.choices)
         var seen = [String: [String: Set<MapSearchResult.Line>]]()
@@ -261,6 +262,14 @@ final class AppModel: ObservableObject {
             selectedResultCharacter = (request.1 == .character ? variants.first { prepared.1[$0] != nil } : nil) ?? resultCharacters.first ?? ""
             hasMore = false
         } catch { if token == generation { self.error = error.localizedDescription } }
+    }
+    func resetSearch() {
+        generation += 1
+        searching = false; query = ""; results = []; resultQuery = ""; resultCharacters = []
+        selectedResultCharacter = ""; hasMore = false; lastSearch = nil; mode = .character
+        languageSelection.kind = .language
+        selectLanguages([])
+        selectionCache.save([], for: languageSelection.key)
     }
     func resetSettings() {
         let defaults = selectionCache.defaults
@@ -658,6 +667,7 @@ struct SearchView: View {
             .navigationTitle(dictionaryTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? ui("漢字音典") : dictionaryTitle)
             .toolbar { ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button(ui("清空本次查詢")) { model.resetSearch() }
                     Toggle(ui("精簡查詢介面"), isOn: $compact)
                     Toggle(ui("註釋結果合併顯示"), isOn: $mergeNotes)
                     Picker(ui("排列"), selection: $arrangement) {
@@ -674,7 +684,12 @@ struct SearchView: View {
             }
             .sheet(isPresented: $inputTools) {
                 DictionaryLookupSheet(initial: model.query) { text, readingLanguage in
-                    if let readingLanguage { model.selectLanguages([readingLanguage]); model.mode = .pronunciation }
+                    if let readingLanguage {
+                        selector.kind = .language
+                        model.selectLanguages([readingLanguage])
+                        LanguageSelectionCache().save([readingLanguage], for: selector.key)
+                        model.mode = .pronunciation
+                    }
                     else { model.mode = .character }
                     model.query = text
                     submitQuery()

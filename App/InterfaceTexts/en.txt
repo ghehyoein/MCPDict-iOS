@@ -1629,3 +1629,42 @@ Choose a font
 
 [匯入字體]
 Import a font
+
+[讀音選項]
+Reading options
+
+[反查同音字]
+Find homophones
+
+[使用說明]
+User guide
+
+[從鍵盤按鈕選擇辭典或字形編碼。點一個候選字，即可在字典查它的讀音。]
+Use the keyboard button to search dictionary definitions or look up a character by its shape or input code. Tap a candidate to see its readings.
+
+[在排列選單切換列表和表格。表格的分享按鈕可複製或匯出 TSV，並可選擇包含註釋。]
+Use Arrangement to switch between the list and tables. Use the table’s share button to copy or export TSV, with or without notes.
+
+[在設定的字表下載頁更新目錄、選擇語言點並下載。已下載的字表可離線查詢。]
+In Settings, open Table downloads, refresh the catalog, select language points, and download their tables for offline use.
+
+[在生字本內管理自選分區。純文字可備份分區；Excel 可與安卓版交換語言記錄及配色。]
+Manage custom classifications in Notebooks. Use text to back up groups, or Excel to exchange language entries and colors with Android.
+
+[清空本次查詢]
+Clear current search
+
+[完整備份]
+Full backup
+
+[在字典中查詢]
+Look up in dictionary
+
+[簡稱]
+Short name
+
+[音典顏色]
+MCPDict classification color
+
+[地圖集二顏色]
+Atlas 2nd ed. classification color

@@ -12,6 +12,11 @@ struct CharacterReference {
 actor CharacterReferenceIndex {
     static let shared = CharacterReferenceIndex()
     private var db: SQLiteConnection?
+    private static let radicalForms: [String: String] = {
+        guard let url = Bundle.main.url(forResource: "RadicalForms", withExtension: "json"),
+              let data = try? Data(contentsOf: url) else { return [:] }
+        return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+    }()
     func guessCharacter(level: Int) throws -> String {
         guard let url = Bundle.main.url(forResource: "guess-characters", withExtension: "json", subdirectory: "BundledTables") else {
             throw DictionaryFailure(message: "缺少猜字資料")
@@ -33,18 +38,25 @@ actor CharacterReferenceIndex {
         var bindings = fields
         var conditions = ["field IN (" + fields.map { _ in "?" }.joined(separator: ",") + ")"]
         if books.contains(field) || field == "全部辭典" {
-            for word in words { conditions.append("instr(value, ?) > 0"); bindings.append(word) }
+            for word in words {
+                let forms = Set([word, word.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? word,
+                                 word.applyingTransform(StringTransform("Traditional-Simplified"), reverse: true) ?? word])
+                conditions.append("(" + forms.map { _ in "instr(value, ?) > 0" }.joined(separator: " OR ") + ")")
+                bindings += forms
+            }
+        } else if ["字形描述", "部件檢索"].contains(field) {
+            let components = Set(words.joined().unicodeScalars.map { Self.radicalForms[String($0)] ?? String($0) })
+            conditions.append("NOT EXISTS (SELECT 1 FROM json_each(?) part WHERE instr(entries.value, part.value) = 0)")
+            bindings.append(String(decoding: try JSONEncoder().encode(components), as: UTF8.self))
         } else {
             let prefix = field.hasPrefix("倉頡") || (field.hasPrefix("五筆") && field != "五筆畫") || field == "山人"
-            let parts = ["字形描述", "部件檢索"].contains(field)
-            let values = parts ? [words.joined()] : words
+            let values = words
             conditions.append("(" + values.map { _ in
-                if parts { return "instr(value, ?) > 0" }
                 return prefix ? "instr(' ' || lower(value), ?) > 0" : "instr(' ' || lower(value) || ' ', ?) > 0"
             }.joined(separator: " OR ") + ")")
             bindings += values.map { value in
                 let key = field == "部首餘筆" ? value.replacingOccurrences(of: "-", with: "f") : value
-                return parts ? key : " " + key.lowercased() + (prefix ? "" : " ")
+                return " " + key.lowercased() + (prefix ? "" : " ")
             }
         }
         return try connection.rows("SELECT hz, field, value FROM entries WHERE " + conditions.joined(separator: " AND ")

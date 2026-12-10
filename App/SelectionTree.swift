@@ -209,9 +209,14 @@ struct FavoriteButton: View {
 struct HomophoneResultsView: View {
     @AppStorage("colorScheme") private var palette = "atlas"
     @EnvironmentObject var model: AppModel
-    private var groups: [[Reading]] { model.homophoneGroups() }
+    @EnvironmentObject private var selector: LanguageSelectionState
+    @AppStorage("uniqueSchemeRows") private var unique = false
+    private var groups: [[Reading]] {
+        let groups = model.homophoneGroups()
+        return selector.kind == .custom ? selector.custom.inDisplayOrder(groups, language: { $0.first?.language ?? "" }, unique: unique) : groups
+    }
     var body: some View {
-        ForEach(groups, id: \.first!.id) { rows in
+        ForEach(Array(groups.enumerated()), id: \.offset) { _, rows in
             if let first = rows.first {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     Button { model.tableDetail = model.table(named: first.language) } label: { LanguageBadge(name: first.language, table: model.table(named: first.language), grouping: palette == "atlas" ? .atlas : .dictionary) }.buttonStyle(.plain)
@@ -220,6 +225,7 @@ struct HomophoneResultsView: View {
                     ForEach(rows) { row in
                         HStack(alignment: .top) {
                             FavoriteButton(reading: row)
+                            DictionaryReadingActions(reading: row)
                             SystemText(row.characters + (row.displayNote.isEmpty ? "" : "  " + row.displayNote), boldPrefix: row.characters)
                         }
                     }

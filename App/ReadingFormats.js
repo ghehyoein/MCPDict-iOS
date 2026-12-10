@@ -50,11 +50,12 @@ function japanese(s,system){
   let result='',p=0;while(p<s.length){let q=p;for(let n=4;n>0;n--)if(p+n<=s.length&&map[s.slice(p,p+n)]){q=p+n;result+=map[s.slice(p,q)];break;}if(q===p)return null;p=q;}
   return system===4?roman(result):plain(result);
 }
+const koreanInitials=['g','kk','n','d','tt','r','m','b','pp','s','ss','','j','jj','ch','k','t','p','h'];
+const koreanVowels=['a','ae','ya','yae','eo','e','yeo','ye','o','wa','wae','oe','yo','u','wo','we','wi','yu','eu','ui','i'];
+const koreanFinals=['','k','kk0','ks0','n','nj0','nh0','d0','l','lg0','lm0','lb0','ls0','lt0','lp0','lh0','m','p','bs0','s0','ss0','ng','j0','ch0','k0','t0','p0','h0'];
 function korean(s,system){
   if(system===0)return plain(rewrite(s,'Korean'));if(system===2)return roman(s);
-  const ini=['g','kk','n','d','tt','r','m','b','pp','s','ss','','j','jj','ch','k','t','p','h'];
-  const vow=['a','ae','ya','yae','eo','e','yeo','ye','o','wa','wae','oe','yo','u','wo','we','wi','yu','eu','ui','i'];
-  const fin=['','k','kk0','ks0','n','nj0','nh0','d0','l','lg0','lm0','lb0','ls0','lt0','lp0','lh0','m','p','bs0','s0','ss0','ng','j0','ch0','k0','t0','p0','h0'];
+  const ini=koreanInitials, vow=koreanVowels, fin=koreanFinals;
   let p=0,q=s.length;for(let i=2;i>0;i--)if(i<=s.length&&ini.includes(s.slice(0,i))){p=i;break;}
   for(let i=s.length-2;i<s.length;i++)if(i>=p&&fin.includes(s.slice(i))){q=i;break;}
   const x=ini.indexOf(s.slice(0,p)),y=vow.indexOf(s.slice(p,q)),z=fin.indexOf(s.slice(q));
@@ -118,4 +119,73 @@ function readingFormat(raw,key,selected){
 }
 function canonicalCantonese(input,system){
   return input.replace(/[\p{L}\p{N}\p{M}\p{Sk}_]+/gu,s=>cantonese(s,system,true)||s);
+}
+
+// Convert user input to each table's stored spelling. Keep variants scoped to
+// their source language so a match in another language still uses the raw IPA.
+function canonicalInput(text, key) {
+  const input = text.normalize('NFC').toLowerCase();
+  if (key === 'baxter-sagart') {
+    const fullwidth = {'.':'．','-':'－','(':'（',')':'）','[':'［',']':'］','<':'〈','>':'〉'};
+    return input.replace(/[*~]/g, '').replace(/[.()[\]<>-]/g, ch => fullwidth[ch])
+      .replace(/ .*$/, '').replace(/（[^（）]*）$/, '');
+  }
+  if (key === 'mandarin_display') {
+    if (/[ㄅ-ㄩ]/.test(input)) {
+      const partial = {}, whole = {}, marks = {};
+      for (const [symbol, value, syllable] of rows('pu_bopomofo')) {
+        if ('234_'.includes(value)) marks[symbol] = value;
+        else { partial[symbol] = value; if (syllable) whole[symbol] = syllable; }
+      }
+      const tone = marks[input[0]] || marks[input.slice(-1)] || '1';
+      const body = input.replace(/[ˊˇˋ˙]/g, '');
+      const base = whole[body] || (partial[body[0]] && partial[body.slice(1)]
+        ? (partial[body[0]] + partial[body.slice(1)]).replace(/^([jqx])v/,'$1u') : partial[body]);
+      return base ? base + (tone === '_' ? '' : tone) : null;
+    }
+    let base = '', tone = '';
+    for (const ch of input) {
+      const mapped = pinyin[ch];
+      if (!mapped) { base += ch; continue; }
+      if (mapped[0] !== '_') base += mapped[0];
+      if (mapped[1] !== '_') tone = mapped[1];
+    }
+    return base + tone;
+  }
+  if (key === 'japanese_display') {
+    const kana = {};
+    for (const row of rows('jp')) for (const spelling of row.slice(0,4)) kana[spelling] = row[2];
+    let result = '';
+    for (let i = 0; i < input.length;) {
+      let part = input.slice(i, i + 4);
+      while (part && !kana[part]) part = part.slice(0,-1);
+      if (!part) return null;
+      result += kana[part]; i += part.length;
+    }
+    return result;
+  }
+  if (key === 'korean_display') {
+    if (!/[가-힣]/.test(input)) return input.replace(/^l/,'r').replace(/^gg/,'kk').replace(/^dd/,'tt')
+      .replace(/^bb/,'pp').replace(/weo/g,'wo').replace(/oi/g,'oe').replace(/eui/g,'ui')
+      .replace(/r$/,'l').replace(/([^n])g$/,'$1k').replace(/d$/,'t').replace(/b$/,'p');
+    return Array.from(input, ch => {
+      const pos = ch.codePointAt(0) - 0xAC00;
+      if (pos < 0 || pos >= 11172) return ch;
+      return koreanInitials[Math.floor(pos / 588)] + koreanVowels[Math.floor(pos / 28) % 21] + koreanFinals[pos % 28];
+    }).join(' ');
+  }
+  if (key === 'vietnamese_tone_position') {
+    let base = '', tone = '';
+    for (const [i, ch] of Array.from(input).entries()) {
+      if (i && 'zrsfxj'.includes(ch) && !(i === 1 && input.startsWith('tr'))) {
+        if (ch !== 'z') tone = ch;
+      } else if (vietnamese[ch]) {
+        const value = vietnamese[ch]; base += value.slice(0,-1);
+        if (value.slice(-1) !== '_') tone = value.slice(-1);
+      } else base += ch;
+    }
+    base = base.replace(/[yi]/g, (ch, i) => i === 0 ? (base.length === 1 || base[1] === 'e' ? 'y' : 'i') : 'au'.includes(base[i-1]) ? ch : 'i');
+    return base + tone;
+  }
+  return null;
 }

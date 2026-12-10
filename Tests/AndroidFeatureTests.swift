@@ -47,3 +47,20 @@ final class AndroidFeatureTests: XCTestCase {
         XCTAssertTrue(books.allSatisfy { $0["value"]?.contains("天地") == true })
     }
 }
+
+extension AndroidFeatureTests {
+    func testPronunciationAliasesRespectLanguageAndNotesCombineTerms() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".db")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let db = try SQLiteConnection(url: url, readOnly: false)
+        _ = try db.rows("CREATE VIRTUAL TABLE langs USING fts5(字組, 語言, 讀音, 註釋)")
+        for lang in ["普通話", "香港"] {
+            _ = try db.rows("INSERT INTO langs VALUES (?,?,?,?)", ["星", lang, "xing1", "頭和尾"])
+        }
+        let repo = DictionaryRepository(); try await repo.open(url)
+        let hits = try await repo.search("ㄒㄧㄥ", mode: .pronunciation, language: "")
+        XCTAssertEqual(hits.map(\.language), ["普通話"])
+        let notes = try await repo.search("尾 頭", mode: .note, language: "", languages: ["香港"])
+        XCTAssertEqual(notes.map(\.language), ["香港"])
+    }
+}

@@ -54,6 +54,16 @@ struct SettingsView: View {
                         .accessibilityIdentifier("cacheSettings")
                     NavigationLink(ui("聯繫方式")) { ContactView() }
                         .accessibilityIdentifier("contactSettings")
+                    NavigationLink(ui("使用說明")) {
+                        List {
+                            Section(ui("字表下載")) { Text(ui("在設定的字表下載頁更新目錄、選擇語言點並下載。已下載的字表可離線查詢。")) }
+                            Section(ui("字典")) {
+                                Text(ui("從鍵盤按鈕選擇辭典或字形編碼。點一個候選字，即可在字典查它的讀音。"))
+                                Text(ui("在排列選單切換列表和表格。表格的分享按鈕可複製或匯出 TSV，並可選擇包含註釋。"))
+                            }
+                            Section(ui("自選分區")) { Text(ui("在生字本內管理自選分區。純文字可備份分區；Excel 可與安卓版交換語言記錄及配色。")) }
+                        }.textSelection(.enabled).navigationTitle(ui("使用說明")).navigationBarTitleDisplayMode(.inline)
+                    }
                     NavigationLink(ui("關於")) { AboutView() }
                         .accessibilityIdentifier("aboutSettings")
                     NavigationLink(ui("友情連結")) { RelatedLinksView() }

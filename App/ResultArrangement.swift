@@ -64,6 +64,8 @@ extension ResultTableIndex {
 
 struct DictionaryResultTable: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject private var selector: LanguageSelectionState
+    @AppStorage("uniqueSchemeRows") private var unique = false
     let languagesAsRows: Bool
     var viewportHeight: CGFloat = 500
     @State private var excluded = Set<String>()
@@ -73,7 +75,7 @@ struct DictionaryResultTable: View {
     @AppStorage("pitchStyle") private var pitchStyle = "curve"
     @State private var inspected: String?
     var body: some View {
-        let index = ResultTableIndex(model.results)
+        let index = tableIndex()
         VStack(alignment: .leading) {
             HStack {
                 characterSelection(index.characters)
@@ -91,7 +93,13 @@ struct DictionaryResultTable: View {
             .sheet(isPresented: Binding(get: { inspected != nil }, set: { if !$0 { inspected = nil } })) {
                 if let char = inspected {
                     NavigationStack {
-                        List { AnalysisCharacterRow(character: char) }.appPageStyle()
+                        List {
+                            AnalysisCharacterRow(character: char)
+                            Button(ui("在地圖上顯示"), systemImage: "map") {
+                                inspected = nil
+                                model.openResultOnMap(char)
+                            }
+                        }.appPageStyle()
                             .toolbar { Button(ui("完成")) { inspected = nil } }
                     }
                 }
@@ -107,6 +115,13 @@ struct DictionaryResultTable: View {
                 }
             }
         }
+    }
+    private func tableIndex() -> ResultTableIndex {
+        var index = ResultTableIndex(model.results)
+        if selector.kind == .custom {
+            index.languages = selector.custom.inDisplayOrder(index.languages, language: { $0 }, unique: unique)
+        }
+        return index
     }
     private func tsv(_ index: ResultTableIndex) -> String {
         index.tsv(characters: index.characters.filter { !excluded.contains($0) }, languagesAsRows: languagesAsRows,
@@ -125,12 +140,12 @@ struct DictionaryResultTable: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 0) {
                     Text("").frame(width: 150)
-                    ForEach(columns, id: \.self) { column in header(column, language: !languagesAsRows).frame(width: 180).padding(8) }
+                    ForEach(Array(columns.enumerated()), id: \.offset) { _, column in header(column, language: !languagesAsRows).frame(width: 180).padding(8) }
                 }.background(Color(uiColor: AppTheme.inset))
-                ForEach(rows, id: \.self) { row in
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     HStack(alignment: .top, spacing: 0) {
                         header(row, language: languagesAsRows).frame(width: 134).padding(8)
-                        ForEach(columns, id: \.self) { column in
+                        ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
                             cell(index, language: languagesAsRows ? row : column, character: languagesAsRows ? column : row)
                         }
                     }
@@ -145,6 +160,7 @@ struct DictionaryResultTable: View {
             if readings.isEmpty { Text("—").foregroundStyle(.secondary) }
             ForEach(readings) { reading in
                 HStack(alignment: .top) {
+                    DictionaryReadingActions(reading: reading)
                     FavoriteButton(reading: reading)
                     PronunciationView(raw: reading.pronunciation, table: model.table(named: language), wrapReadings: true)
                 }

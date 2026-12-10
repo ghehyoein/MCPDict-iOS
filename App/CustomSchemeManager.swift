@@ -62,7 +62,7 @@ struct CustomSchemeManager: View {
     @State private var importing = false
     @State private var exporting = false
     @State private var exportRoot: String?
-    @State private var exportReferences = false
+    @State private var exchange: SchemeExchangeSelection?
     @State private var incoming: CustomSchemeArchive?
     @State private var importName = ""
     @State private var confirmImport = false
@@ -137,8 +137,12 @@ struct CustomSchemeManager: View {
                                 }
                             }
                             Menu("Excel (.xlsx)") {
-                                Toggle(ui("附加檔案欄位"), isOn: $exportReferences)
-                                Button(ui("全部語言模板")) { beginExport(root: nil, workbook: true) }
+                                Button(ui("全部語言模板")) { beginExchange(nil) }
+                                ForEach(exported.schemes) { scheme in
+                                    Button(scheme.name) { beginExchange(scheme.name) }
+                                }
+                            }
+                            Menu(ui("完整備份") + " (.xlsx)") {
                                 ForEach(exported.schemes) { scheme in
                                     Button(scheme.name) { beginExport(root: scheme.name, workbook: true) }
                                 }
@@ -150,6 +154,7 @@ struct CustomSchemeManager: View {
                 }
             }
             .sheet(item: $map) { ToolsComparisonMap(points: $0.points, title: "自選分區") }
+            .sheet(item: $exchange) { SchemeExchangeView(selection: $0) }
             .safeAreaInset(edge: .bottom) {
                 if selecting {
                     HStack {
@@ -175,7 +180,7 @@ struct CustomSchemeManager: View {
             }
             .exportShareSheet(isPresented: $exporting, filename: (exportRoot ?? (isWorkbook ? ui("全部語言模板") : "MCPDict-custom-languages")) + (isWorkbook ? ".xlsx" : ".txt"), data: {
                 var source = exported
-                if isWorkbook { return try AndroidSchemeWorkbook.exchange(source, root: exportRoot, tables: model.availableTables, references: exportReferences) }
+                if isWorkbook, let exportRoot { return try AndroidSchemeWorkbook.write(source, root: exportRoot) }
                 if let exportRoot {
                     source.schemes.removeAll { !CustomLanguageSchemes.belongs($0.name, to: [exportRoot]) }
                 }
@@ -233,6 +238,10 @@ struct CustomSchemeManager: View {
             if !old.isEmpty { try RecentDeletions.shared.add(DeletedCollection(title: "自選分區", schemes: old)) }
             state.custom = updated
         } catch { model.error = error.localizedDescription }
+    }
+    private func beginExchange(_ root: String?) {
+        let rows = AndroidSchemeWorkbook.exchangeRows(exported, root: root, tables: model.availableTables)
+        exchange = SchemeExchangeSelection(name: root ?? ui("全部語言模板"), rows: rows)
     }
     private func beginExport(root: String?, workbook: Bool) {
         exportRoot = root
@@ -565,5 +574,68 @@ private struct SchemeRecordsView: View {
         let slots = rows.map(\.position).sorted()
         for i in ordered.indices { ordered[i].position = slots[i] }
         state.custom.setRecords(ordered, in: index)
+    }
+}
+
+private struct SchemeExchangeSelection: Identifiable {
+    let id = UUID()
+    let name: String
+    let rows: [[String]]
+}
+
+private struct SchemeExchangeView: View {
+    let selection: SchemeExchangeSelection
+    @Environment(\.dismiss) private var dismiss
+    @State private var included: Set<Int>
+    @State private var references = Set<Int>()
+    @State private var exporting = false
+    @State private var error: String?
+    init(selection: SchemeExchangeSelection) {
+        self.selection = selection
+        _included = State(initialValue: Set(selection.rows.indices.dropFirst()))
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                if let fields = selection.rows.first {
+                    Section(ui("附加檔案欄位")) {
+                        ForEach(Array(fields.indices.dropFirst(3)), id: \.self) { column in
+                            Toggle(ui(fields[column]), isOn: Binding(get: { references.contains(column) }, set: { selected in
+                                if selected { references.insert(column) } else { references.remove(column) }
+                            }))
+                        }
+                    }
+                }
+                Section {
+                    HStack {
+                        Button(ui("全選")) { included = Set(selection.rows.indices.dropFirst()) }
+                        Spacer()
+                        Button(ui("清空")) { included.removeAll() }
+                    }.buttonStyle(.borderless)
+                    ForEach(Array(selection.rows.indices.dropFirst()), id: \.self) { i in
+                        let row = selection.rows[i]
+                        Button {
+                            if !included.insert(i).inserted { included.remove(i) }
+                        } label: {
+                            Label(row[0] + (row[1].isEmpty ? "" : " · " + row[1]), systemImage: included.contains(i) ? "checkmark.square.fill" : "square")
+                        }
+                    }
+                } header: { Text(ui("語言記錄") + " (\(included.count))") }
+            }.navigationTitle(selection.name).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(ui("取消")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(ui("匯出自選分區")) { exporting = true }.disabled(included.isEmpty)
+                }
+            }
+            .exportShareSheet(isPresented: $exporting, filename: selection.name + ".xlsx", data: {
+                let indices = [0, 1, 2] + references.sorted()
+                let rows = ([0] + included.sorted()).map { i in indices.map { selection.rows[i][$0] } }
+                return try AndroidSchemeWorkbook.writeExchange(rows)
+            }, onError: { error = $0.localizedDescription })
+            .alert(ui("提示"), isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button(ui("好")) {}
+            } message: { Text(error ?? "") }
+        }
     }
 }

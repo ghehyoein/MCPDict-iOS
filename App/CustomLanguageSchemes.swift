@@ -215,3 +215,12 @@ extension CustomLanguageSchemes {
         schemes[index].languageColors = overrides.isEmpty ? nil : overrides
     }
 }
+
+extension CustomLanguageSchemes {
+    func inDisplayOrder<T>(_ values: [T], language: (T) -> String, unique: Bool) -> [T] {
+        let grouped = Dictionary(grouping: values, by: language)
+        let order = orderedLanguages(root: current, unique: unique)
+        let included = Set(order)
+        return order.flatMap { grouped[$0] ?? [] } + values.filter { !included.contains(language($0)) }
+    }
+}

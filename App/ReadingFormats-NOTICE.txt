@@ -7,3 +7,6 @@ https://github.com/vearvip/mcpdict-frontend at 9dffa7a78abcf4bceab785cc5c7653d71
 and the /long query contract of https://github.com/vearvip/mcpdict-backend at
 4ddf5e9f98b73840039f2c06bbb78989c4084e7f using the local iOS dictionary.
 See LongText-LICENSE.txt.
+
+Input normalization, Middle Tang reconstruction options, and RadicalForms.json
+(BSUnified.txt) use osfans/MCPDict at 34ec448f10177701b9187f0fc36c8e8f63afa475.

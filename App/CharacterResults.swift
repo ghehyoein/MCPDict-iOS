@@ -42,18 +42,21 @@ enum CharacterResults {
 struct CharacterResultsView: View {
     @EnvironmentObject var model: AppModel
     let current: String
+    @EnvironmentObject private var selector: LanguageSelectionState
+    @AppStorage("uniqueSchemeRows") private var unique = false
     @AppStorage("colorScheme") private var palette = "atlas"
     var body: some View {
         Group {
-            let groups = model.characterGroups(current)
+            let matches = model.characterGroups(current)
+            let groups = selector.kind == .custom ? selector.custom.inDisplayOrder(matches, language: { $0.language }, unique: unique) : matches
             if groups.isEmpty { SystemText(ui("此字在已下載字表中沒有讀音"), color: .secondaryLabel) }
-            ForEach(groups) { group in
+            ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
                 HStack(alignment: .top, spacing: 12) {
                     Button { model.tableDetail = model.table(named: group.language) } label: { LanguageBadge(name: group.language, table: model.table(named: group.language), grouping: palette == "atlas" ? .atlas : .dictionary) }.buttonStyle(.plain)
                     LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(group.readings) { reading in
                             VStack(alignment: .leading, spacing: 2) {
-                                HStack { FavoriteButton(reading: reading); PronunciationView(raw: reading.pronunciation, table: model.table(named: reading.language), wrapReadings: true).font(.title3).contentShape(Rectangle()).textSelection(.enabled).accessibilityIdentifier("dictionary-reading-" + reading.language) }
+                                HStack { FavoriteButton(reading: reading); PronunciationView(raw: reading.pronunciation, table: model.table(named: reading.language), wrapReadings: true).font(.title3).contentShape(Rectangle()).textSelection(.enabled).accessibilityIdentifier("dictionary-reading-" + reading.language); DictionaryReadingActions(reading: reading) }
                                 if !reading.displayNote.isEmpty { SystemText(reading.displayNote, color: .secondaryLabel).font(.subheadline) }
                             }
 
@@ -66,6 +69,8 @@ struct CharacterResultsView: View {
 }
 
 struct MergedNotesView: View {
+    @EnvironmentObject private var selector: LanguageSelectionState
+    @AppStorage("uniqueSchemeRows") private var unique = false
     let rows: [Reading]
     @EnvironmentObject private var model: AppModel
 
@@ -73,7 +78,8 @@ struct MergedNotesView: View {
         let groups = Dictionary(grouping: rows, by: \.language)
         var seen = Set<String>()
         let languages = rows.compactMap { seen.insert($0.language).inserted ? $0.language : nil }
-        ForEach(languages, id: \.self) { language in
+        let display = selector.kind == .custom ? selector.custom.inDisplayOrder(languages, language: { $0 }, unique: unique) : languages
+        ForEach(Array(display.enumerated()), id: \.offset) { _, language in
             Button { model.tableDetail = model.table(named: language) } label: {
                 LanguageBadge(name: language, table: model.table(named: language))
             }.buttonStyle(.borderless)
@@ -81,6 +87,7 @@ struct MergedNotesView: View {
                 VStack(alignment: .leading) {
                     HStack(alignment: .firstTextBaseline) {
                         FavoriteButton(reading: row)
+                        DictionaryReadingActions(reading: row)
                         if row.characters != "□" { Text("[" + row.characters + "]").bold().textSelection(.enabled) }
                         PronunciationView(raw: row.pronunciation, table: model.table(named: language), wrapReadings: true)
                     }
