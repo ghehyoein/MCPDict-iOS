@@ -27,10 +27,13 @@ struct CustomSchemeArchive: Codable {
                     if result.schemes[index].languageColors == nil { result.schemes[index].languageColors = [:] }
                     result.schemes[index].languageColors?[language] = color
                 }
+                let existing = result.schemes[index].languages
+                let additions = (scheme.records ?? []).filter { !existing.contains($0.language) }
+                if !additions.isEmpty { result.schemes[index].records = (result.schemes[index].records ?? []) + additions }
                 result.schemes[index].languages.formUnion(scheme.languages)
             } else {
                 indices[name] = result.schemes.count
-                result.schemes.append(.init(name: name, languages: scheme.languages, colorHex: hex, languageColors: scheme.languageColors))
+                result.schemes.append(.init(name: name, languages: scheme.languages, colorHex: hex, languageColors: scheme.languageColors, records: scheme.records))
             }
         }
         return result
@@ -59,6 +62,11 @@ struct CustomSchemeManager: View {
     @State private var importing = false
     @State private var exporting = false
     @State private var exportRoot: String?
+    @State private var exportReferences = false
+    @State private var incoming: CustomSchemeArchive?
+    @State private var importName = ""
+    @State private var confirmImport = false
+    @State private var replaceImport = false
     @State private var isWorkbook = false
     @State private var message: String?
     @State private var map: ToolMapResult?
@@ -100,6 +108,7 @@ struct CustomSchemeManager: View {
                     }
                 }
                 .contextMenu {
+                    SchemeMoveMenu(state: state, name: scheme.name) { message = $0 }
                     Button(ui("複製")) { state.custom.duplicateBranches([scheme.name], suffix: ui("副本")) }
                 }
                 .swipeActions(edge: .trailing) {
@@ -128,6 +137,8 @@ struct CustomSchemeManager: View {
                                 }
                             }
                             Menu("Excel (.xlsx)") {
+                                Toggle(ui("附加檔案欄位"), isOn: $exportReferences)
+                                Button(ui("全部語言模板")) { beginExport(root: nil, workbook: true) }
                                 ForEach(exported.schemes) { scheme in
                                     Button(scheme.name) { beginExport(root: scheme.name, workbook: true) }
                                 }
@@ -162,10 +173,10 @@ struct CustomSchemeManager: View {
                     } else if !state.custom.create(name) { message = ui("方案名稱不能為空或重複") }
                 }
             }
-            .exportShareSheet(isPresented: $exporting, filename: (exportRoot ?? "MCPDict-custom-languages") + (isWorkbook ? ".xlsx" : ".txt"), data: {
+            .exportShareSheet(isPresented: $exporting, filename: (exportRoot ?? (isWorkbook ? ui("全部語言模板") : "MCPDict-custom-languages")) + (isWorkbook ? ".xlsx" : ".txt"), data: {
                 var source = exported
+                if isWorkbook { return try AndroidSchemeWorkbook.exchange(source, root: exportRoot, tables: model.availableTables, references: exportReferences) }
                 if let exportRoot {
-                    if isWorkbook { return try AndroidSchemeWorkbook.write(source, root: exportRoot) }
                     source.schemes.removeAll { !CustomLanguageSchemes.belongs($0.name, to: [exportRoot]) }
                 }
                 return try ExportFiles.json(CustomSchemeArchive(source))
@@ -174,20 +185,54 @@ struct CustomSchemeManager: View {
                 Task { @MainActor in
                     do {
                         let url = try result.get()
+                        let catalog = model.availableTables
                         let archive = try await Task.detached {
                             let access = url.startAccessingSecurityScopedResource()
                             defer { if access { url.stopAccessingSecurityScopedResource() } }
-                            if url.pathExtension.lowercased() == "xlsx" { return try AndroidSchemeWorkbook.read(url) }
+                            if url.pathExtension.lowercased() == "xlsx" { return try AndroidSchemeWorkbook.read(url, tables: catalog) }
                             return try JSONDecoder().decode(CustomSchemeArchive.self, from: Data(contentsOf: url))
                         }.value
+                        if url.pathExtension.lowercased() == "xlsx", let root = archive.schemes.first {
+                            incoming = archive; importName = root.name; confirmImport = true; return
+                        }
                         state.custom = try archive.merging(into: state.custom)
                         message = ui("已合併匯入自選分區，原有內容及配色已保留。")
                     } catch { model.error = error.localizedDescription }
                 }
             }
+            .alert(ui("匯入自選分區"), isPresented: $confirmImport) {
+                TextField(ui("方案"), text: $importName)
+                Button(ui("取消"), role: .cancel) { incoming = nil }
+                Button(ui("保存")) {
+                    let name = CustomLanguageSchemes.normalize(importName)
+                    if !state.custom.branchNames([name]).isEmpty { replaceImport = true }
+                    else { applyWorkbook() }
+                }
+            }
+            .alert(ui("取代同名方案？"), isPresented: $replaceImport) {
+                Button(ui("取消"), role: .cancel) { incoming = nil }
+                Button(ui("取代"), role: .destructive) { applyWorkbook() }
+            }
             .alert(ui("自選分區"), isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
                 Button(ui("好")) { message = nil }
             } message: { Text(message ?? "") }
+    }
+    private func applyWorkbook() {
+        defer { incoming = nil }
+        guard var archive = incoming, let root = archive.schemes.first?.name else { return }
+        let name = CustomLanguageSchemes.normalize(importName)
+        guard !name.isEmpty, !name.components(separatedBy: "－").contains("") else { message = ui("方案名稱不能為空或重複"); return }
+        for i in archive.schemes.indices { archive.schemes[i].name = name + String(archive.schemes[i].name.dropFirst(root.count)) }
+        var next = state.custom
+        let old = next.schemes.filter { CustomLanguageSchemes.belongs($0.name, to: [name]) }
+        next.schemes.removeAll { CustomLanguageSchemes.belongs($0.name, to: [name]) }
+        do {
+            var updated = try archive.merging(into: next)
+            if !updated.schemes.contains(where: { $0.name == updated.current }) { updated.current = name }
+            if let palette = updated.paletteScheme, updated.branchNames([palette]).isEmpty { updated.paletteScheme = nil }
+            if !old.isEmpty { try RecentDeletions.shared.add(DeletedCollection(title: "自選分區", schemes: old)) }
+            state.custom = updated
+        } catch { model.error = error.localizedDescription }
     }
     private func beginExport(root: String?, workbook: Bool) {
         exportRoot = root
@@ -281,13 +326,23 @@ struct CustomSchemeEditor: View {
                                 AnalysisColorEditor(initial: hex) { value in
                                     guard let j = index else { return }
                                     var colors = state.custom.schemes[j].languageColors ?? [:]
+                                    if var records = state.custom.schemes[j].records {
+                                        for i in records.indices where records[i].language == language { records[i].color = value }
+                                        state.custom.schemes[j].records = records
+                                    }
                                     colors[language] = value
                                     state.custom.schemes[j].languageColors = colors
                                 }
                             } label: {
                                 HStack { Text(language); Spacer(); AnalysisColorSwatch(hex: hex) }
                             }.swipeActions {
-                                Button(ui("恢復默認")) { state.custom.schemes[current].languageColors?.removeValue(forKey: language) }
+                                Button(ui("恢復默認")) {
+                                    state.custom.schemes[current].languageColors?.removeValue(forKey: language)
+                                    if var records = state.custom.schemes[current].records {
+                                        for i in records.indices where records[i].language == language { records[i].color = nil }
+                                        state.custom.schemes[current].records = records
+                                    }
+                                }
                             }
                         }
                     }.navigationTitle(ui("語言點顏色"))
@@ -309,7 +364,7 @@ struct CustomSchemeEditor: View {
                         }.contentShape(Rectangle())
                     }.buttonStyle(.borderless).accessibilityIdentifier("childScheme-" + child.name)
                     }
-                    .contextMenu { Button(ui("複製")) { state.custom.duplicateBranches([child.name], suffix: ui("副本")) } }
+                    .contextMenu { SchemeMoveMenu(state: state, name: child.name) { model.error = $0 }; Button(ui("複製")) { state.custom.duplicateBranches([child.name], suffix: ui("副本")) } }
                     .swipeActions(edge: .trailing) {
                         Button(ui("刪除"), role: .destructive) { removeChildren([child.name]) }
                             .tint(.red)
@@ -325,6 +380,9 @@ struct CustomSchemeEditor: View {
                 Button(ui("新建子分區")) { childName = ""; addingChild = true }.accessibilityIdentifier("newCustomSubgroup")
             }
             Section(ui("語言")) {
+                if let index {
+                    NavigationLink(ui("語言記錄")) { SchemeRecordsView(state: state, name: state.custom.schemes[index].name) }
+                }
                 LanguageDropdown(tables: model.availableTables, names: Binding(get: {
                     index.map { state.custom.schemes[$0].languages } ?? []
                 }, set: { value in
@@ -337,6 +395,7 @@ struct CustomSchemeEditor: View {
                             catch { model.error = error.localizedDescription; return }
                         }
                         state.custom.schemes[i].languageColors = state.custom.schemes[i].languageColors?.filter { value.contains($0.key) }
+                        state.custom.schemes[i].records = state.custom.schemes[i].records?.filter { value.contains($0.language) }
                         state.custom.schemes[i].languages = value
                     }
                 }), state: model.customEditorSelection, inspect: { model.tableDetail = $0 }, showsDone: false, preservesHiddenSelection: true) {}
@@ -402,5 +461,109 @@ struct CustomSchemeEditor: View {
         do { try RecentDeletions.shared.add(DeletedCollection(title: "自選分區", schemes: removedSchemes)) }
         catch { model.error = error.localizedDescription; return }
         if state.custom.removeBranches(names) { selection.subtract(names) }
+    }
+}
+
+private struct SchemeMoveMenu: View {
+    @ObservedObject var state: LanguageSelectionState
+    let name: String
+    let onError: (String) -> Void
+    var body: some View {
+        Menu(ui("移至分區")) {
+            if name.contains("－") { Button(ui("最上層")) { move(nil) } }
+            ForEach(state.custom.schemes.filter { !CustomLanguageSchemes.belongs($0.name, to: [name]) }) { scheme in
+                Button(scheme.name) { move(scheme.name) }
+            }
+        }
+    }
+    private func move(_ destination: String?) {
+        if !state.custom.move(name, under: destination) { onError(ui("方案名稱不能為空或重複")) }
+    }
+}
+
+private struct SchemeRecordsView: View {
+    @ObservedObject var state: LanguageSelectionState
+    let name: String
+    @AppStorage("uniqueSchemeRows") private var unique = false
+    @State private var colorIndex: Int?
+    @State private var error: String?
+    var body: some View {
+        if let i = state.custom.schemes.firstIndex(where: { $0.name == name }) {
+            let scheme = state.custom.schemes[i]
+            let rows = scheme.orderedRecords
+            var seen = Set<String>()
+            let offsets = rows.indices.filter { !unique || seen.insert(rows[$0].language).inserted }
+            List {
+                Toggle(ui("隱藏重複記錄"), isOn: $unique)
+                ForEach(offsets, id: \.self) { offset in
+                    let row = rows[offset]
+                    HStack {
+                        Text(row.language)
+                        Spacer()
+                        Button { colorIndex = offset } label: {
+                            AnalysisColorSwatch(hex: row.color ?? state.custom.color(at: i))
+                        }.buttonStyle(.borderless).accessibilityLabel(ui("方案顏色"))
+                        Menu {
+                            Button(ui("複製")) {
+                                var copy = rows
+                                copy.insert(row, at: offset + 1)
+                                update(copy, index: i)
+                            }
+                            Menu(ui("移至分區")) {
+                                ForEach(state.custom.schemes.filter { $0.name != name }) { target in
+                                    Button(target.name) {
+                                        guard let j = state.custom.schemes.firstIndex(where: { $0.name == target.name }) else { return }
+                                        var copy = rows
+                                        let moved = copy.remove(at: offset)
+                                        var next = state.custom
+                                        next.setRecords(copy, in: i)
+                                        next.setRecords(next.schemes[j].orderedRecords + [moved], in: j)
+                                        state.custom = next
+                                    }
+                                }
+                            }
+                            Button(ui("恢復默認")) {
+                                var copy = rows; copy[offset].color = nil
+                                state.custom.setRecords(copy, in: i)
+                            }
+                            Button(ui("刪除"), role: .destructive) {
+                                var copy = rows; let removed = copy.remove(at: offset)
+                                var backup = scheme
+                                backup.languages = [removed.language]; backup.records = [removed]
+                                backup.colorHex = state.custom.color(at: i)
+                                do {
+                                    try RecentDeletions.shared.add(DeletedCollection(title: "自選分區", schemes: [backup]))
+                                    state.custom.setRecords(copy, in: i)
+                                } catch { self.error = error.localizedDescription }
+                            }
+                        } label: { Image(systemName: "ellipsis.circle") }
+                    }
+                }.onMove { source, destination in
+                    var moved = offsets.map { rows[$0] }
+                    moved.move(fromOffsets: source, toOffset: destination)
+                    var copy = rows
+                    for (offset, row) in zip(offsets, moved) { copy[offset] = row }
+                    update(copy, index: i)
+                }
+            }
+            .navigationTitle(ui("語言記錄")).toolbar { EditButton() }
+            .navigationDestination(item: $colorIndex) { offset in
+                if rows.indices.contains(offset) {
+                    AnalysisColorEditor(initial: rows[offset].color ?? state.custom.color(at: i)) { hex in
+                        var copy = rows; copy[offset].color = hex
+                        state.custom.setRecords(copy, in: i)
+                    }
+                }
+            }
+            .alert(ui("提示"), isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button(ui("好")) {}
+            } message: { Text(error ?? "") }
+        }
+    }
+    private func update(_ rows: [CustomLanguageSchemes.MemberRecord], index: Int) {
+        var ordered = rows
+        let slots = rows.map(\.position).sorted()
+        for i in ordered.indices { ordered[i].position = slots[i] }
+        state.custom.setRecords(ordered, in: index)
     }
 }

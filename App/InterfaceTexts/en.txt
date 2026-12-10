@@ -1580,7 +1580,7 @@ Middle Chinese
 Middle Tang rhyme-table reconstructions
 
 [辛克]
-Sinker
+辛克
 
 [字形與辭典檢索]
 Character and dictionary lookup
@@ -1593,3 +1593,39 @@ Pronunciation candidates
 
 [僅漢字]
 Characters only
+
+[移至分區]
+Move to group
+
+[最上層]
+Top level
+
+[附加檔案欄位]
+Include reference columns
+
+[全部語言模板]
+All-language template
+
+[取代同名方案？]
+Replace the scheme with this name?
+
+[取代]
+Replace
+
+[沒有結果]
+No results
+
+[語言記錄]
+Language entries
+
+[隱藏重複記錄]
+Hide duplicate entries
+
+[精簡查詢介面]
+Compact search view
+
+[選擇字體]
+Choose a font
+
+[匯入字體]
+Import a font

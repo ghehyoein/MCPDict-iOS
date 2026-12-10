@@ -299,8 +299,14 @@ actor DictionaryRepository {
             sql = "SELECT rowid AS id, 字組, 語言, 讀音, 註釋 FROM langs WHERE (instr(讀音, ?) > 0 OR (語言 = ? AND (\(matches))))"
             bindings = [text, "香港"] + alternatives
         }
+        if mode == .note && text.contains(where: { $0.isWhitespace }) {
+            let fragments = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            let conditions = fragments.map { _ in "instr(註釋, ?) > 0" }.joined(separator: " AND ")
+            sql = "SELECT rowid AS id, 字組, 語言, 讀音, 註釋 FROM langs WHERE " + conditions
+            bindings = fragments
+        }
         if languages?.isEmpty == true { return [] }
-        if mode == .pronunciation, let candidates = languageCandidates(languages ?? (language.isEmpty ? [] : [language])) {
+        if mode != .character, let candidates = languageCandidates(languages ?? (language.isEmpty ? [] : [language])) {
             sql += " AND langs MATCH ?"
             bindings.append(candidates)
         }

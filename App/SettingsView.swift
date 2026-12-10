@@ -40,6 +40,7 @@ struct SettingsView: View {
                     sizeSlider("顯示介面", $fontSize, range: 14...26, identifier: "fontSizeSlider", sample: 2)
                 }
                 Section(ui("界面外觀")) {
+                    NavigationLink(ui("選擇字體")) { DictionaryFontSettings() }
                     LabeledContent(ui("自訂標題")) { TextField(ui("漢字音典"), text: $dictionaryTitle).multilineTextAlignment(.trailing) }
                     option(ui("跟隨系統"), value: "system", selection: $appearance)
                     option(ui("淺色"), value: "light", selection: $appearance)

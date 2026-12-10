@@ -1,0 +1,49 @@
+import XCTest
+@testable import MCPDictIOS
+
+final class AndroidFeatureTests: XCTestCase {
+    func testTableExportUsesVisibleAxisAndKeepsMissingCells() {
+        let index = ResultTableIndex([
+            Reading(id: 1, characters: "甲", language: "A", pronunciation: "a", note: "註\n一"),
+            Reading(id: 2, characters: "甲", language: "A", pronunciation: "b", note: ""),
+            Reading(id: 3, characters: "乙", language: "B", pronunciation: "c", note: "")
+        ])
+        let vertical = index.tsv(characters: ["甲"], languagesAsRows: false, includeNotes: true, format: { $0.pronunciation })
+        XCTAssertEqual(vertical.components(separatedBy: "\n").last, "甲\ta 註 一 / b")
+        XCTAssertFalse(vertical.contains("B"))
+        let horizontal = index.tsv(characters: index.characters, languagesAsRows: true, includeNotes: false, format: { $0.pronunciation })
+        XCTAssertEqual(Array(horizontal.components(separatedBy: "\n").dropFirst()), ["A\ta / b\t", "B\t\tc"])
+    }
+
+    func testOrderedDuplicatesAndFullNamesSurviveExchangeAndBranchMove() throws {
+        var table = UITestFixtures.catalog.tables[0]
+        var data = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(table)) as? [String: Any])
+        data["fullName"] = "語言全名"; data["name"] = "甲"
+        table = try JSONDecoder().decode(TablePackage.self, from: JSONSerialization.data(withJSONObject: data))
+        var source = CustomLanguageSchemes()
+        source.schemes = [.init(name: "方案", languages: ["甲"]), .init(name: "方案－子", languages: ["乙"])]
+        source.setRecords([.init(language: "甲", color: "#123456", position: 0),
+                           .init(language: "甲", color: "#112233", position: 2)], in: 0)
+        source.setRecords([.init(language: "乙", color: "#223344", position: 1)], in: 1)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".xlsx")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try AndroidSchemeWorkbook.exchange(source, root: "方案", tables: [table], references: true).write(to: url)
+        var output = try AndroidSchemeWorkbook.read(url, tables: [table]).merging(into: CustomLanguageSchemes())
+        let root = url.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "-", with: "－")
+        XCTAssertEqual(output.orderedLanguages(root: root, unique: false), ["甲", "乙", "甲"])
+        XCTAssertEqual(output.orderedLanguages(root: root, unique: true), ["甲", "乙"])
+        XCTAssertTrue(output.move(root + "－子", under: nil))
+        XCTAssertFalse(output.move("子", under: "子"))
+        XCTAssertEqual(output.schemes.first(where: { $0.name == root })?.records?.compactMap(\.color), ["#123456", "#112233"])
+    }
+
+    func testReferenceCandidateSearchUsesRealSupplementaryDatabase() async throws {
+        let source = try await CharacterReferenceIndex.shared.lookup("一")
+        let code = try XCTUnwrap(source.values["五筆86"]?.split(separator: " ").first)
+        let candidates = try await CharacterReferenceIndex.shared.reverseLookup(field: "五筆86", input: String(code), offset: 0)
+        XCTAssertTrue(candidates.contains { $0["hz"] == "一" })
+        let books = try await CharacterReferenceIndex.shared.reverseLookup(field: "全部辭典", input: "天地", offset: 0)
+        XCTAssertFalse(books.isEmpty)
+        XCTAssertTrue(books.allSatisfy { $0["value"]?.contains("天地") == true })
+    }
+}

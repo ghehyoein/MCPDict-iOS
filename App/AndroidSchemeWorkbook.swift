@@ -5,7 +5,7 @@ import ZIPFoundation
 enum AndroidSchemeWorkbook {
     static var invalid: DictionaryFailure { DictionaryFailure(message: ui("無效的自選分區檔案")) }
 
-    static func read(_ url: URL) throws -> CustomSchemeArchive {
+    static func read(_ url: URL, tables: [TablePackage] = []) throws -> CustomSchemeArchive {
         let zip = try ZIPFoundation.Archive(url: url, accessMode: .read)
         var remaining = 64 * 1024 * 1024
         func parse(_ entry: Entry, strings: [String]) throws -> Cells {
@@ -41,7 +41,7 @@ enum AndroidSchemeWorkbook {
                     groupColors += rows.dropFirst(index + 1).compactMap { row in row[group].map { ($0, row[color] ?? "") } }
                     break
                 }
-                let keys = [["語言", "语言"], ["自選分區", "自选分区"], ["自選顏色", "自选颜色"]].compactMap { aliases in
+                let keys = [["語言", "语言", "語言名稱", "语言名称", "名稱", "名称"], ["自選分區", "自选分区", "分區", "分区"], ["自選顏色", "自选颜色", "顏色", "颜色"]].compactMap { aliases in
                     headings.first { aliases.contains($0.value) }?.key
                 }
                 guard keys.count == 3 else { continue }
@@ -78,12 +78,19 @@ enum AndroidSchemeWorkbook {
                 store.schemes[i].colorHex = hex
             }
         }
-        for row in table {
-            let language = (row[columns[0]] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let lookup = Dictionary(tables.map { ($0.fullName, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let singleSheet = rootColor == nil && groupColors.isEmpty
+        for (position, row) in table.enumerated() {
+            let label = (row[columns[0]] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let language = lookup[label] ?? label
             guard !language.isEmpty else { continue }
             let index = ensurePath(row[columns[1]] ?? "")
             store.schemes[index].languages.insert(language)
             let color = (row[columns[2]] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if singleSheet {
+                if store.schemes[index].records == nil { store.schemes[index].records = [] }
+                store.schemes[index].records?.append(.init(language: language, color: CustomLanguageSchemes.validColor(color), position: position))
+            }
             if !color.isEmpty {
                 guard let hex = CustomLanguageSchemes.validColor(color) else { throw invalid }
                 if store.schemes[index].languageColors == nil { store.schemes[index].languageColors = [:] }
@@ -92,10 +99,15 @@ enum AndroidSchemeWorkbook {
         }
         guard rootColor != nil || !groupColors.isEmpty || store.schemes.contains(where: { !$0.languages.isEmpty }) else { throw invalid }
         for i in store.schemes.indices where rootColor == nil && groupColors.isEmpty {
-            guard let colors = store.schemes[i].languageColors, colors.count == store.schemes[i].languages.count,
-                  let first = colors.values.first, colors.values.allSatisfy({ $0 == first }) else { continue }
-            store.schemes[i].colorHex = first
-            store.schemes[i].languageColors = nil
+            let records = store.schemes[i].records ?? []
+            let counts = records.compactMap(\.color).reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
+            guard let highest = counts.values.max(),
+                  let common = records.compactMap(\.color).first(where: { counts[$0] == highest }) else { continue }
+            store.schemes[i].colorHex = common
+            var firstColors = [String: String]()
+            for record in records where firstColors[record.language] == nil { firstColors[record.language] = record.color ?? common }
+            let overrides = firstColors.filter { $0.value != common }
+            store.schemes[i].languageColors = overrides.isEmpty ? nil : overrides
         }
         return CustomSchemeArchive(store)
     }

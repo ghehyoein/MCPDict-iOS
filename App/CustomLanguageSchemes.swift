@@ -2,11 +2,22 @@ import SwiftUI
 
 // Mirrors osfans/MCPDict Pref's ordered scheme store and full-width hierarchy separator.
 struct CustomLanguageSchemes: Codable, Equatable {
+    struct MemberRecord: Codable, Equatable {
+        var language: String
+        var color: String?
+        var position: Int
+    }
     struct Scheme: Codable, Equatable, Identifiable {
         var name: String
         var languages: Set<String>
         var colorHex: String? = nil
         var languageColors: [String: String]? = nil
+        var records: [MemberRecord]? = nil
+        var orderedRecords: [MemberRecord] {
+            let stored = (records ?? []).filter { languages.contains($0.language) }
+            let extra = languages.subtracting(stored.map(\.language))
+            return stored + extra.sorted().map { MemberRecord(language: $0, color: languageColors?[$0], position: .max) }
+        }
         var id: String { name }
     }
     var schemes: [Scheme]
@@ -68,6 +79,14 @@ struct CustomLanguageSchemes: Codable, Equatable {
         current = selected == old || selected.hasPrefix(old + "－") ? name + String(selected.dropFirst(old.count)) : selected
         validateScope(); return true
     }
+    mutating func move(_ branch: String, under parent: String?) -> Bool {
+        if let parent {
+            guard schemes.contains(where: { $0.name == parent }), !Self.belongs(parent, to: [branch]) else { return false }
+        }
+        let leaf = branch.components(separatedBy: "－").last ?? branch
+        return rename(parent.map { $0 + "－" + leaf } ?? leaf, scheme: branch)
+    }
+
     mutating func delete() -> Bool {
         guard schemes.count > 1 else { return false }
         retainColors()
@@ -107,7 +126,7 @@ struct CustomLanguageSchemes: Codable, Equatable {
                 number += 1
             } while schemes.contains { $0.name == destination || $0.name.hasPrefix(destination + "－") }
             schemes.append(contentsOf: branch.map {
-                Scheme(name: destination + String($0.name.dropFirst(root.count)), languages: $0.languages, colorHex: $0.colorHex, languageColors: $0.languageColors)
+                Scheme(name: destination + String($0.name.dropFirst(root.count)), languages: $0.languages, colorHex: $0.colorHex, languageColors: $0.languageColors, records: $0.records)
             })
             copies.insert(destination)
         }
@@ -175,5 +194,24 @@ struct CustomSchemeControls: View {
                 ForEach(state.custom.schemes) { Text($0.name == "默認方案" ? ui("默認方案") : $0.name).tag($0.name) }
             }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("customSchemePicker")
         }.onAppear { state.custom.scope = "" }
+    }
+}
+
+extension CustomLanguageSchemes {
+    func orderedLanguages(root: String, unique: Bool) -> [String] {
+        let rows = schemes.filter { Self.belongs($0.name, to: [root]) }.flatMap(\.orderedRecords)
+            .sorted { $0.position < $1.position }
+        var seen = Set<String>()
+        return rows.compactMap { !unique || seen.insert($0.language).inserted ? $0.language : nil }
+    }
+
+    mutating func setRecords(_ rows: [MemberRecord], in index: Int) {
+        schemes[index].records = rows
+        schemes[index].languages = Set(rows.map(\.language))
+        var first = Set<String>(), overrides = [String: String]()
+        for row in rows where first.insert(row.language).inserted {
+            if let hex = row.color { overrides[row.language] = hex }
+        }
+        schemes[index].languageColors = overrides.isEmpty ? nil : overrides
     }
 }

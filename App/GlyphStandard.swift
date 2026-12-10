@@ -56,7 +56,8 @@ enum GlyphStandard: String, CaseIterable, Identifiable {
         apply(to: value, standard: standard)
         return value
     }
-    static func apply(to text: NSMutableAttributedString, standard: Self = .current) {
+    static func apply(to text: NSMutableAttributedString, standard: Self = .current,
+                      preferredName: String = UserDefaults.standard.string(forKey: "readingFont") ?? "") {
         text.addAttribute(NSAttributedString.Key(kCTLanguageAttributeName as String), value: standard.language,
                           range: NSRange(location: 0, length: text.length))
         // A system-font cascade can ignore Japanese language hints for unified Han.
@@ -71,6 +72,15 @@ enum GlyphStandard: String, CaseIterable, Identifiable {
                 text.addAttribute(.font, value: regionalFont(base, standard: standard), range: NSRange(location: offset, length: length))
             }
             offset += length
+        }
+        if !preferredName.isEmpty {
+            let original = NSAttributedString(attributedString: text)
+            original.enumerateAttribute(.font, in: NSRange(location: 0, length: original.length)) { value, range, _ in
+                if let base = value as? UIFont, let preferred = UIFont(name: preferredName, size: base.pointSize) {
+                    let descriptor = preferred.fontDescriptor.addingAttributes([.cascadeList: [base.fontDescriptor]])
+                    text.addAttribute(.font, value: UIFont(descriptor: descriptor, size: base.pointSize), range: range)
+                }
+            }
         }
         FontFallback.apply(to: text)
     }

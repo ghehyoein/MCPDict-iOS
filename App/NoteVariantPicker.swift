@@ -32,6 +32,11 @@ struct NoteVariantPicker: View {
 enum ResultOrdering {
     static func ranks(_ tables: [TablePackage], namespace: String, defaults: UserDefaults = .standard) -> [String: Int] {
         let kind = defaults.string(forKey: "selectionMode." + namespace) ?? MapSearchKind.language.rawValue
+        if kind == MapSearchKind.custom.rawValue, let data = defaults.data(forKey: "customSchemes." + namespace),
+           let schemes = try? JSONDecoder().decode(CustomLanguageSchemes.self, from: data) {
+            let names = schemes.orderedLanguages(root: schemes.current, unique: true)
+            return Dictionary(uniqueKeysWithValues: names.enumerated().map { ($0.element, $0.offset) })
+        }
         let grouping = defaults.string(forKey: "grouping." + namespace + "." + kind) ?? TableGrouping.atlas.rawValue
         let key = grouping == TableGrouping.dictionary.rawValue ? "音典排序" : "地圖集二排序"
         var ordered = tables.sorted {
