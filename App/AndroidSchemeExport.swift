@@ -10,8 +10,8 @@ extension AndroidSchemeWorkbook {
             let path = scheme.name == root ? "" : String(scheme.name.dropFirst(root.count + 1)).replacingOccurrences(of: "－", with: "-")
             if path.isEmpty { rootColor = source.color(at: index) }
             else { groups.append([path, source.color(at: index)]) }
-            for language in scheme.languages.sorted() {
-                members.append([language, path, scheme.languageColors?[language] ?? ""])
+            for record in scheme.orderedRecords {
+                members.append([record.language, path, record.color ?? ""])
             }
         }
         let sheets = [("語言", members), ("分區", groups), ("方案", [["方案顏色"], [rootColor]])]
@@ -45,7 +45,7 @@ extension AndroidSchemeWorkbook {
             for (i, scheme) in source.schemes.enumerated() where CustomLanguageSchemes.belongs(scheme.name, to: [root]) {
                 let path = scheme.name == root ? "" : String(scheme.name.dropFirst(root.count + 1)).replacingOccurrences(of: "－", with: "-")
                 for record in scheme.orderedRecords {
-                    let color = record.color ?? scheme.languageColors?[record.language] ?? source.color(at: i)
+                    let color = record.color ?? source.configuredColor(at: i) ?? ""
                     records.append((record.position, row(record.language, path: path, color: color)))
                 }
             }

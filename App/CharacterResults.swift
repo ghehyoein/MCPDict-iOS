@@ -97,3 +97,20 @@ struct MergedNotesView: View {
         }
     }
 }
+
+struct MatchedCharactersView: View {
+    let rows: [Reading]
+    let select: (String) -> Void
+
+    var body: some View {
+        var seen = Set<String>()
+        let characters = rows.flatMap { $0.characters.split(whereSeparator: { $0.isWhitespace }).map(String.init) }
+            .filter { seen.insert($0).inserted }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 46))]) {
+            ForEach(characters, id: \.self) { character in
+                Button { select(character) } label: { GlyphChoiceText(character).frame(minHeight: 44) }
+                    .buttonStyle(.borderless)
+            }
+        }
+    }
+}

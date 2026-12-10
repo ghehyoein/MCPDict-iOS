@@ -34,7 +34,8 @@ final class AndroidFeatureTests: XCTestCase {
         XCTAssertEqual(output.orderedLanguages(root: root, unique: true), ["甲", "乙"])
         XCTAssertTrue(output.move(root + "－子", under: nil))
         XCTAssertFalse(output.move("子", under: "子"))
-        XCTAssertEqual(output.schemes.first(where: { $0.name == root })?.records?.compactMap(\.color), ["#123456", "#112233"])
+        let index = try XCTUnwrap(output.schemes.firstIndex(where: { $0.name == root }))
+        XCTAssertEqual(output.schemes[index].orderedRecords.map { $0.color ?? output.configuredColor(at: index) }, ["#123456", "#112233"])
     }
 
     func testReferenceCandidateSearchUsesRealSupplementaryDatabase() async throws {

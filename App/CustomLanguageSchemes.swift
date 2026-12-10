@@ -13,6 +13,7 @@ struct CustomLanguageSchemes: Codable, Equatable {
         var colorHex: String? = nil
         var languageColors: [String: String]? = nil
         var records: [MemberRecord]? = nil
+        var inheritsColor: Bool? = nil
         var orderedRecords: [MemberRecord] {
             let stored = (records ?? []).filter { languages.contains($0.language) }
             let extra = languages.subtracting(stored.map(\.language))
@@ -126,7 +127,7 @@ struct CustomLanguageSchemes: Codable, Equatable {
                 number += 1
             } while schemes.contains { $0.name == destination || $0.name.hasPrefix(destination + "－") }
             schemes.append(contentsOf: branch.map {
-                Scheme(name: destination + String($0.name.dropFirst(root.count)), languages: $0.languages, colorHex: $0.colorHex, languageColors: $0.languageColors, records: $0.records)
+                Scheme(name: destination + String($0.name.dropFirst(root.count)), languages: $0.languages, colorHex: $0.colorHex, languageColors: $0.languageColors, records: $0.records, inheritsColor: $0.inheritsColor)
             })
             copies.insert(destination)
         }
@@ -146,7 +147,7 @@ struct CustomLanguageSchemes: Codable, Equatable {
             }
         var colors = [String: String]()
         for i in indices {
-            let hex = color(at: i)
+            let hex = configuredColor(at: i)
             for language in schemes[i].languages where colors[language] == nil { colors[language] = schemes[i].languageColors?[language] ?? hex }
         }
         return colors
@@ -160,8 +161,17 @@ struct CustomLanguageSchemes: Codable, Equatable {
         return schemes[index].languageColors?[language] ?? color(at: index)
     }
     func color(at index: Int) -> String {
-        if let hex = schemes[index].colorHex.flatMap(Self.validColor) { return hex }
-        return Self.defaultColor(index)
+        configuredColor(at: index) ?? Self.defaultColor(index)
+    }
+    func configuredColor(at index: Int) -> String? {
+        var i = index
+        while schemes[i].inheritsColor == true {
+            var path = schemes[i].name.components(separatedBy: "－")
+            path.removeLast()
+            guard !path.isEmpty, let parent = schemes.firstIndex(where: { $0.name == path.joined(separator: "－") }) else { return nil }
+            i = parent
+        }
+        return schemes[i].colorHex.flatMap(Self.validColor) ?? Self.defaultColor(i)
     }
     static func validColor(_ raw: String) -> String? {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()

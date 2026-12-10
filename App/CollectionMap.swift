@@ -10,12 +10,15 @@ enum CollectionMap {
             return a == b ? $0 < $1 : a > b
         }
         var colors = [String: String]()
+        var members = Set<String>()
         for i in indices {
-            for language in custom.schemes[i].languages where colors[language] == nil { colors[language] = custom.schemes[i].languageColors?[language] ?? custom.color(at: i) }
+            let scheme = custom.schemes[i]
+            let inherited = custom.configuredColor(at: i)
+            for language in scheme.languages where members.insert(language).inserted { colors[language] = scheme.languageColors?[language] ?? inherited }
         }
         return tables.compactMap { table in
-            guard let color = colors[table.name], var point = DialectPoint.make(table, grouping: .atlas) else { return nil }
-            point.color = color
+            guard members.contains(table.name), var point = DialectPoint.make(table, grouping: .atlas) else { return nil }
+            if let color = colors[table.name] { point.color = color }
             return point
         }
     }

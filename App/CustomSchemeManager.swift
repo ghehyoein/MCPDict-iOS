@@ -33,7 +33,7 @@ struct CustomSchemeArchive: Codable {
                 result.schemes[index].languages.formUnion(scheme.languages)
             } else {
                 indices[name] = result.schemes.count
-                result.schemes.append(.init(name: name, languages: scheme.languages, colorHex: hex, languageColors: scheme.languageColors, records: scheme.records))
+                result.schemes.append(.init(name: name, languages: scheme.languages, colorHex: hex, languageColors: scheme.languageColors, records: scheme.records, inheritsColor: scheme.inheritsColor))
             }
         }
         return result
@@ -321,7 +321,7 @@ struct CustomSchemeEditor: View {
                     ColorPicker(ui("方案顏色"), selection: color, supportsOpacity: false).labelsHidden().frame(width: 32)
                     Button(ui("保存")) {
                         guard let i = index, let value = CustomLanguageSchemes.validColor(hex) else { invalid = true; return }
-                        var updated = state.custom; updated.schemes[i].colorHex = value
+                        var updated = state.custom; updated.schemes[i].colorHex = value; updated.schemes[i].inheritsColor = nil
                         state.custom = updated; hex = value; colorFocused = false
                     }.fixedSize().buttonStyle(.borderless).accessibilityIdentifier("saveCustomSchemeColor")
                 }

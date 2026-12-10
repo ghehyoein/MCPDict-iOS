@@ -108,3 +108,25 @@ final class ToolsNavigationTests: XCTestCase {
     }
 
 }
+
+extension ToolsNavigationTests {
+    @MainActor func testDictionaryReverseLookupReturnsCandidatesAndOpensOne() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection"]
+        app.launch()
+        let lookup = app.buttons["dictionaryInputLookup"]
+        XCTAssertTrue(lookup.waitForExistence(timeout: 15))
+        lookup.tap()
+        let input = app.textFields["lookupInput"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        input.typeText("天地")
+        app.buttons["lookupSubmit"].tap()
+        let candidate = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "lookupCandidate-")).firstMatch
+        XCTAssertTrue(candidate.waitForExistence(timeout: 20))
+        let character = String(candidate.identifier.dropFirst("lookupCandidate-".count))
+        candidate.tap()
+        XCTAssertTrue(lookup.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.textFields.firstMatch.value as? String, character)
+    }
+}

@@ -80,6 +80,7 @@ enum AndroidSchemeWorkbook {
         }
         let lookup = Dictionary(tables.map { ($0.fullName, $0.name) }, uniquingKeysWith: { first, _ in first })
         let singleSheet = rootColor == nil && groupColors.isEmpty
+        var votes = [String: [String: (count: Int, first: Int)]]()
         for (position, row) in table.enumerated() {
             let label = (row[columns[0]] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let language = lookup[label] ?? label
@@ -93,21 +94,32 @@ enum AndroidSchemeWorkbook {
             }
             if !color.isEmpty {
                 guard let hex = CustomLanguageSchemes.validColor(color) else { throw invalid }
+                if singleSheet {
+                    var branch = store.schemes[index].name
+                    while true {
+                        votes[branch, default: [:]][hex, default: (0, position)].count += 1
+                        guard let split = branch.lastIndex(of: "－"), branch != root else { break }
+                        let parent = String(branch[..<split])
+                        if parent == root { break }
+                        branch = parent
+                    }
+                }
                 if store.schemes[index].languageColors == nil { store.schemes[index].languageColors = [:] }
                 store.schemes[index].languageColors?[language] = hex
             }
         }
         guard rootColor != nil || !groupColors.isEmpty || store.schemes.contains(where: { !$0.languages.isEmpty }) else { throw invalid }
         for i in store.schemes.indices where rootColor == nil && groupColors.isEmpty {
-            let records = store.schemes[i].records ?? []
-            let counts = records.compactMap(\.color).reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
-            guard let highest = counts.values.max(),
-                  let common = records.compactMap(\.color).first(where: { counts[$0] == highest }) else { continue }
+            let counts = votes[store.schemes[i].name] ?? [:]
+            let common = counts.max { a, b in
+                a.value.count == b.value.count ? a.value.first > b.value.first : a.value.count < b.value.count
+            }?.key
             store.schemes[i].colorHex = common
-            var firstColors = [String: String]()
-            for record in records where firstColors[record.language] == nil { firstColors[record.language] = record.color ?? common }
-            let overrides = firstColors.filter { $0.value != common }
-            store.schemes[i].languageColors = overrides.isEmpty ? nil : overrides
+            if common == nil { store.schemes[i].inheritsColor = true }
+            if var records = store.schemes[i].records {
+                for j in records.indices where records[j].color == common { records[j].color = nil }
+                store.setRecords(records, in: i)
+            }
         }
         return CustomSchemeArchive(store)
     }

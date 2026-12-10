@@ -33,8 +33,8 @@ struct DictionaryLookupSheet: View {
                 }
                 HStack {
                     TextField(ui("查詢"), text: $input).textInputAutocapitalization(.never)
-                        .autocorrectionDisabled().onSubmit { search() }
-                    Button(ui("查詢")) { search() }
+                        .autocorrectionDisabled().onSubmit { search() }.accessibilityIdentifier("lookupInput")
+                    Button(ui("查詢")) { search() }.accessibilityIdentifier("lookupSubmit")
                         .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (field == "讀音候選" && language.isEmpty))
                 }
                 if field != "讀音候選" { Toggle(ui("僅漢字"), isOn: $charactersOnly) }
@@ -54,7 +54,7 @@ struct DictionaryLookupSheet: View {
                                     .foregroundStyle(.secondary).lineLimit(4)
                             }
                         }
-                    }
+                    }.accessibilityIdentifier("lookupCandidate-" + hz)
                 }
                 if more { Button(ui("載入更多（每次 100 筆）")) { search(append: true) }.disabled(busy) }
             }
