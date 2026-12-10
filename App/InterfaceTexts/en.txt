@@ -1545,3 +1545,51 @@ Chongniu class
 
 [切換地圖方向]
 Rotate map view
+
+[註釋結果合併顯示]
+Group note results by language
+
+[自訂標題]
+Custom title
+
+[推薦人]
+Recommended by
+
+[同音字表]
+Homophone table
+
+[音系說明]
+Phonological description
+
+[包含註釋]
+Include notes
+
+[複製 TSV]
+Copy TSV
+
+[匯出 TSV]
+Export TSV
+
+[排序]
+Sort by
+
+[中古音]
+Middle Chinese
+
+[中唐（韻圖）擬音]
+Middle Tang rhyme-table reconstructions
+
+[辛克]
+Sinker
+
+[字形與辭典檢索]
+Character and dictionary lookup
+
+[全部辭典]
+All dictionaries
+
+[讀音候選]
+Pronunciation candidates
+
+[僅漢字]
+Characters only

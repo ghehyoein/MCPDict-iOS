@@ -34,6 +34,7 @@ final class ReadingFormatEngine {
     static func key(for name: String) -> String? {
         switch name {
         case "廣韻": return "mc_display"
+        case "中唐": return "zt_display"
         case "中原音韻": return "zyyy_display"
         case "普通話", "國語": return "mandarin_display"
         case "香港": return "cantonese_romanization"

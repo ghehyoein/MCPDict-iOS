@@ -28,7 +28,7 @@ struct SelectionIndex {
             let paths = grouping == .custom ? additionalPaths[table.id] ?? [[]] : grouping.paths(table, roles: roles) + (grouping == .dictionary ? additionalPaths[table.id] ?? [] : [])
             var terms = [table.name]
             for path in [table.atlas, table.dictionary, table.administrative] { terms.append(contentsOf: path) }
-            if grouping == .person || grouping == .dictionary || grouping == .custom { terms.append(contentsOf: paths.flatMap { $0 }) }
+            if grouping == .recommender || grouping == .person || grouping == .dictionary || grouping == .custom { terms.append(contentsOf: paths.flatMap { $0 }) }
             tableIDsByName[table.name] = table.id
             searchText[table.id] = InterfaceLanguage.text(terms.joined(separator: "\n"), script: "hans")
             for path in paths {
@@ -44,7 +44,7 @@ struct SelectionIndex {
                 membershipInsertions += 1
                 parent = key
             }
-            let leaf = "t:" + (grouping == .person || !additionalPaths.isEmpty ? (parent ?? "") + ":" : "") + table.id
+            let leaf = "t:" + (grouping == .recommender || grouping == .person || !additionalPaths.isEmpty ? (parent ?? "") + ":" : "") + table.id
             nodes[leaf] = Node(id: leaf, title: table.name, depth: path.count, region: nil, table: table, ids: [table.id])
             if let parent { nodes[parent]!.children.append(leaf) } else { roots.append(leaf) }
             }

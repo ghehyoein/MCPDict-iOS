@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage(AppTypography.interfaceKey) private var fontSize = 17.0
     @AppStorage(AppTypography.mapKey) private var mapSize = 16.0
     @AppStorage(AppTypography.readingKey) private var readingSize = 16.0
+    @AppStorage("dictionaryTitle") private var dictionaryTitle = ""
     @State private var confirmReset = false
     var body: some View {
         NavigationStack {
@@ -39,6 +40,7 @@ struct SettingsView: View {
                     sizeSlider("顯示介面", $fontSize, range: 14...26, identifier: "fontSizeSlider", sample: 2)
                 }
                 Section(ui("界面外觀")) {
+                    LabeledContent(ui("自訂標題")) { TextField(ui("漢字音典"), text: $dictionaryTitle).multilineTextAlignment(.trailing) }
                     option(ui("跟隨系統"), value: "system", selection: $appearance)
                     option(ui("淺色"), value: "light", selection: $appearance)
                     option(ui("深色"), value: "dark", selection: $appearance)

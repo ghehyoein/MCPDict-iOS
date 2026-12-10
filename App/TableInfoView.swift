@@ -27,6 +27,18 @@ struct TableInfoView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     SystemText(current.fullName).font(.title2).padding(.bottom, 12)
                     ForEach(first, id: \.self) { field($0) }
+                    ForEach(["音系說明", "同音字表"], id: \.self) { key in
+                        if let text = current.metadata?[key], !text.isEmpty, text != "null" {
+                            NavigationLink(ui(key)) {
+                                ScrollView {
+                                    VStack(alignment: .leading) {
+                                        SystemText(MetadataText.plain(text))
+                                        ForEach(MetadataText.links(text), id: \.absoluteString) { Link($0.absoluteString, destination: $0) }
+                                    }.frame(maxWidth: .infinity, alignment: .leading).padding()
+                                }.navigationTitle(ui(key)).navigationBarTitleDisplayMode(.inline)
+                            }
+                        }
+                    }
                     ForEach(second, id: \.self) { field($0) }
                     Color.clear.frame(height: 22)
                     SystemText(ui("解析日誌"), weight: .bold).font(.title2)

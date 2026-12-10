@@ -158,7 +158,7 @@ struct AdditionalAnalysisView: View {
                 choices = CharacterResults.characters(input).filter { $0.first.map(GuessLogic.isCharacter) ?? false }.prefix(1).flatMap(CharacterVariants.expand)
                 characters = Set(choices.prefix(1))
             }
-            .sheet(item: $map) { ToolsComparisonMap(points: $0.points, allowsRotation: true, title: title, legend: $0.legend) }
+            .sheet(item: $map) { ToolsComparisonMap(points: $0.points, filterableLegend: true, allowsRotation: true, title: title, legend: $0.legend) }
             .sheet(item: $detail) { link in
                 NavigationStack {
                     List {

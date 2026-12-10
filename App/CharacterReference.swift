@@ -24,15 +24,49 @@ actor CharacterReferenceIndex {
         }
         return character
     }
-    func lookup(_ character: String) throws -> CharacterReference {
-        if db == nil, let url = Bundle.main.resourceURL?.appendingPathComponent("BundledTables/references.db") {
-            db = try SQLiteConnection(url: url)
+    func reverseLookup(field: String, input: String, offset: Int) throws -> [[String: String]] {
+        let books = CharacterReference.books
+        let words = input.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard !words.isEmpty, field == "全部辭典" || (books + CharacterReference.fields).contains(field) else { return [] }
+        let connection = try referenceDatabase()
+        let fields = field == "全部辭典" ? books : [field]
+        var bindings = fields
+        var conditions = ["field IN (" + fields.map { _ in "?" }.joined(separator: ",") + ")"]
+        if books.contains(field) || field == "全部辭典" {
+            for word in words { conditions.append("instr(value, ?) > 0"); bindings.append(word) }
+        } else {
+            let prefix = field.hasPrefix("倉頡") || (field.hasPrefix("五筆") && field != "五筆畫") || field == "山人"
+            let parts = ["字形描述", "部件檢索"].contains(field)
+            let values = parts ? [words.joined()] : words
+            conditions.append("(" + values.map { _ in
+                if parts { return "instr(value, ?) > 0" }
+                return prefix ? "instr(' ' || lower(value), ?) > 0" : "instr(' ' || lower(value) || ' ', ?) > 0"
+            }.joined(separator: " OR ") + ")")
+            bindings += values.map { value in
+                let key = field == "部首餘筆" ? value.replacingOccurrences(of: "-", with: "f") : value
+                return parts ? key : " " + key.lowercased() + (prefix ? "" : " ")
+            }
         }
+        return try connection.rows("SELECT hz, field, value FROM entries WHERE " + conditions.joined(separator: " AND ")
+            + " ORDER BY hz,field LIMIT 101 OFFSET ?", bindings + [String(offset)])
+    }
+
+    private func referenceDatabase() throws -> SQLiteConnection {
+        if let db { return db }
+        guard let url = Bundle.main.url(forResource: "references", withExtension: "db", subdirectory: "BundledTables")
+        else { throw DictionaryFailure(message: ui("缺少漢字範圍資料")) }
+        let connection = try SQLiteConnection(url: url)
+        db = connection
+        return connection
+    }
+
+    func lookup(_ character: String) throws -> CharacterReference {
+        let db = try referenceDatabase()
         var result = CharacterReference(character: character)
         if let scalar = character.unicodeScalars.first {
-            result.block = try db?.rows("SELECT label FROM ranges WHERE ? BETWEEN lo AND hi", [String(scalar.value)]).first?["label"] ?? ""
+            result.block = try db.rows("SELECT label FROM ranges WHERE ? BETWEEN lo AND hi", [String(scalar.value)]).first?["label"] ?? ""
         }
-        for row in try db?.rows("SELECT field,value FROM entries WHERE hz=?", [character]) ?? [] {
+        for row in try db.rows("SELECT field,value FROM entries WHERE hz=?", [character]) {
             if let field = row["field"], let value = row["value"] { result.values[field] = value }
         }
         return result

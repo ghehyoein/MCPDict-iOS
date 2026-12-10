@@ -102,7 +102,7 @@ function readingFormat(raw,key,selected){
       if(key==='dgy_display'&&option.id==='1'&&choices.length>1)result.push(plain('('));
       result.push(ipa(s.slice(0,-1),s.slice(-1)));
       if(key==='dgy_display'&&option.id==='1'&&choices.length>1)result.push(plain(')'));
-      if(key==='zyyy_display'&&choices.length>1)result.push(plain('('+option.title+')'));
+      if((key==='zyyy_display'||key==='zt_display')&&choices.length>1)result.push(plain('('+option.title+')'));
       result.push(plain(' '));
     }
     if(suffix)result.push(plain(suffix));return result;

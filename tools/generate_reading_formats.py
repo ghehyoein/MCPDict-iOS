@@ -11,7 +11,7 @@ xml=ET.parse(res/'xml/preferences.xml').getroot(); android='{http://schemas.andr
 spec=[]
 for e in xml.iter():
  k=e.get(android+'key','').replace('@string/pref_key_','')
- if k not in ['mc_display','zyyy_display','mandarin_display','cantonese_romanization','minnan_display','dgy_display','vietnamese_tone_position','korean_display','japanese_display']:continue
+ if k not in ['mc_display','zt_display','zyyy_display','mandarin_display','cantonese_romanization','minnan_display','dgy_display','vietnamese_tone_position','korean_display','japanese_display']:continue
  entries=arrays[e.get(android+'entries').split('/')[-1]];values=arrays[e.get(android+'entryValues').split('/')[-1]]
  default=e.get(android+'defaultValue');defaults=arrays[default.split('/')[-1]] if default.startswith('@array/') else [default]
  spec.append(dict(id=k,title=strings[e.get(android+'title').split('/')[-1]],multiple=e.tag=='MultiSelectListPreference',options=[dict(id=v,title=t) for v,t in zip(values,entries)],defaults=defaults))

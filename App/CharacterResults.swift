@@ -64,3 +64,29 @@ struct CharacterResultsView: View {
         }
     }
 }
+
+struct MergedNotesView: View {
+    let rows: [Reading]
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        let groups = Dictionary(grouping: rows, by: \.language)
+        var seen = Set<String>()
+        let languages = rows.compactMap { seen.insert($0.language).inserted ? $0.language : nil }
+        ForEach(languages, id: \.self) { language in
+            Button { model.tableDetail = model.table(named: language) } label: {
+                LanguageBadge(name: language, table: model.table(named: language))
+            }.buttonStyle(.borderless)
+            ForEach(groups[language] ?? []) { row in
+                VStack(alignment: .leading) {
+                    HStack(alignment: .firstTextBaseline) {
+                        FavoriteButton(reading: row)
+                        if row.characters != "□" { Text("[" + row.characters + "]").bold().textSelection(.enabled) }
+                        PronunciationView(raw: row.pronunciation, table: model.table(named: language), wrapReadings: true)
+                    }
+                    if !row.displayNote.isEmpty { SystemText(row.displayNote, color: .secondaryLabel) }
+                }
+            }
+        }
+    }
+}

@@ -86,9 +86,15 @@ struct ToolsComparisonMap: View {
     var body: some View {
         let eligible = flagFiltered
         let names = Set(eligible.map(\.id))
-        let hiddenNames = legend.filter { hiddenLegend.contains($0.id) }
-            .reduce(into: Set<String>()) { $0.formUnion($1.names) }
-        let visible = hiddenNames.isEmpty ? eligible : eligible.filter { !hiddenNames.contains($0.id) }
+        let active = legend.filter { !hiddenLegend.contains($0.id) }
+        let visible = hiddenLegend.isEmpty ? eligible : eligible.compactMap { point -> DialectPoint? in
+            let matches = active.filter { $0.names.contains(point.id) }
+            guard !matches.isEmpty else { return nil }
+            var styled = point
+            styled.color = matches.map(\.color).joined(separator: ",")
+            if !point.reading.isEmpty { styled.reading = matches.map(\.title).joined(separator: " / ") }
+            return styled
+        }
         NavigationStack {
             VStack(spacing: 0) {
                 HStack {

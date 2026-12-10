@@ -34,18 +34,60 @@ struct ResultTableIndex {
     }
 }
 
+extension ResultTableIndex {
+    func visibleLanguages(for selected: Set<String>) -> [String] {
+        languages.filter { language in
+            cells[language]?.keys.contains(where: selected.contains) == true
+        }
+    }
+
+    func tsv(characters visible: [String], languagesAsRows: Bool, includeNotes: Bool,
+             format: (Reading) -> String) -> String {
+        let langs = visibleLanguages(for: Set(visible))
+        let columns = languagesAsRows ? visible : langs
+        let rows = languagesAsRows ? langs : visible
+        func clean(_ text: String) -> String { text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ") }
+        var lines = [([ui(languagesAsRows ? "語言" : "漢字")] + columns.map(clean)).joined(separator: "\t")]
+        for row in rows {
+            let values = columns.map { column -> String in
+                let matches = cells[languagesAsRows ? row : column]?[languagesAsRows ? column : row] ?? []
+                return matches.map { reading in
+                    [clean(format(reading)), includeNotes ? clean(reading.displayNote) : ""]
+                        .filter { !$0.isEmpty }.joined(separator: " ")
+                }.joined(separator: " / ")
+            }
+            lines.append(([clean(row)] + values).joined(separator: "\t"))
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
 struct DictionaryResultTable: View {
     @EnvironmentObject var model: AppModel
     let languagesAsRows: Bool
     var viewportHeight: CGFloat = 500
     @State private var excluded = Set<String>()
+    @State private var includeNotes = false
+    @State private var exporting = false
+    @AppStorage("toneStyle") private var toneStyle = "baSheng"
+    @AppStorage("pitchStyle") private var pitchStyle = "curve"
     @State private var inspected: String?
     var body: some View {
         let index = ResultTableIndex(model.results)
         VStack(alignment: .leading) {
-            characterSelection(index.characters)
+            HStack {
+                characterSelection(index.characters)
+                Menu {
+                    Toggle(ui("包含註釋"), isOn: $includeNotes)
+                    Button(ui("複製 TSV")) { UIPasteboard.general.string = tsv(index) }
+                    Button(ui("匯出 TSV")) { exporting = true }
+                } label: { Image(systemName: "square.and.arrow.up") }
+                    .accessibilityLabel(ui("匯出 TSV")).disabled(index.characters.allSatisfy(excluded.contains))
+            }
             grid(index)
         }.onChange(of: index.characters) { _, _ in excluded = [] }
+            .exportShareSheet(isPresented: $exporting, filename: "MCPDict.tsv", data: { Data(tsv(index).utf8) },
+                              onError: { model.error = $0.localizedDescription })
             .sheet(isPresented: Binding(get: { inspected != nil }, set: { if !$0 { inspected = nil } })) {
                 if let char = inspected {
                     NavigationStack {
@@ -66,10 +108,19 @@ struct DictionaryResultTable: View {
             }
         }
     }
+    private func tsv(_ index: ResultTableIndex) -> String {
+        index.tsv(characters: index.characters.filter { !excluded.contains($0) }, languagesAsRows: languagesAsRows,
+                  includeNotes: includeNotes) { row in
+            row.pronunciation.components(separatedBy: "\t").map {
+                ToneDisplay.text($0, table: model.table(named: row.language), style: toneStyle, pitch: pitchStyle)
+            }.joined(separator: " / ")
+        }
+    }
     private func grid(_ index: ResultTableIndex) -> some View {
         let characters = index.characters.filter { !excluded.contains($0) }
-        let rows = languagesAsRows ? index.languages : characters
-        let columns = languagesAsRows ? characters : index.languages
+        let languages = index.visibleLanguages(for: Set(characters))
+        let rows = languagesAsRows ? languages : characters
+        let columns = languagesAsRows ? characters : languages
         return ScrollView([.horizontal, .vertical]) {
             LazyVStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 0) {

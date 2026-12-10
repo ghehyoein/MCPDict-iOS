@@ -8,7 +8,10 @@ struct YindianToolsView: View {
     @StateObject private var comparisonSelector = LanguageSelectionState(namespace: "comparisonResults")
     @State private var comparisonLanguages = Set<String>()
     @State private var exporting = false
-    @State private var evolutionCSV = ""
+    @State private var resultSort = "default"
+    @State private var resultLanguage = ""
+    @State private var resultDimension = ""
+    @State private var resultMode = ""
     @State private var language = ""
     @State private var dimension = "initial"
     @State private var mode = "full"
@@ -155,7 +158,7 @@ struct YindianToolsView: View {
             }
             .navigationDestination(item: $editingComparisonColor) { ComparisonColorEditor(status: $0, storage: $comparisonColors) }
             .sheet(item: $map) { ToolsComparisonMap(points: $0.points, filterableLegend: true, allowsRotation: true, legend: $0.legend) }
-            .exportShareSheet(isPresented: $exporting, filename: "MCPDict-correspondences.csv", data: { Data(evolutionCSV.utf8) }, onError: { error = $0.localizedDescription })
+            .exportShareSheet(isPresented: $exporting, filename: "MCPDict-correspondences.csv", data: { Data(EvolutionExportDocument.csv(groups: visibleEvolution, language: resultLanguage, dimension: resultDimension, mode: resultMode, reverse: reverse).utf8) }, onError: { error = $0.localizedDescription })
     }
     private var evolutionFilters: some View {
         Section(ui("中古條件篩選")) {
@@ -176,6 +179,15 @@ struct YindianToolsView: View {
             Button(ui("恢復全部")) { filters = [:] }
         }
     }
+    private var visibleEvolution: [EvolutionGroup] {
+        let rows = evolution.filter { search.isEmpty || InterfaceLanguage.matches([$0.oldValue,$0.modernValue,$0.chars.joined(),$0.readings.joined(),$0.subtypes.joined()].joined(), search) }
+        switch resultSort {
+        case "old": return rows.sorted { ($0.oldValue, $0.modernValue) < ($1.oldValue, $1.modernValue) }
+        case "modern": return rows.sorted { ($0.modernValue, $0.oldValue) < ($1.modernValue, $1.oldValue) }
+        case "count": return rows.sorted { $0.chars.count > $1.chars.count }
+        default: return rows
+        }
+    }
     @ViewBuilder private var evolutionResults: some View {
         if !evolution.isEmpty {
             Section {
@@ -183,7 +195,13 @@ struct YindianToolsView: View {
                     .disabled(busy).accessibilityIdentifier("exportEvolution")
                 Text("\(ui("匹配字"))：\(Set(evolution.flatMap(\.chars)).count) · \(ui("對應"))：\(evolution.count) · \(ui("音韻地位"))：\(Set(evolution.flatMap(\.positions)).count)")
                 TextField(ui("輸入中古類別、今讀或漢字"), text: $search).textFieldStyle(.roundedBorder)
-                ForEach(evolution.filter { search.isEmpty || InterfaceLanguage.matches([$0.oldValue,$0.modernValue,$0.chars.joined(),$0.readings.joined(),$0.subtypes.joined()].joined(), search) }) { group in
+                Picker(ui("排序"), selection: $resultSort) {
+                    Text(ui("默認")).tag("default")
+                    Text(ui("中古音")).tag("old")
+                    Text(ui("今音")).tag("modern")
+                    Text(ui("字數")).tag("count")
+                }.pickerStyle(.menu)
+                ForEach(visibleEvolution) { group in
                     Button { detail = group } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(reverse ? group.modernValue + " → " + group.oldValue : group.oldValue + " → " + group.modernValue).font(.headline)
@@ -320,9 +338,9 @@ struct YindianToolsView: View {
                 let data = try await NativeAnalysisEngine.run(JSONSerialization.data(withJSONObject: input))
                 evolution = try JSONDecoder().decode([EvolutionGroup].self, from: data)
                 if reverse { evolution.sort { ($0.modernValue, $0.oldValue) < ($1.modernValue, $1.oldValue) } }
-                evolutionCSV = EvolutionExportDocument.csv(groups: evolution, language: table.fullName,
-                    dimension: ui(dimensions.first { $0.0 == dimension }?.1 ?? dimension),
-                    mode: ui(modes.first { $0.0 == mode }?.1 ?? mode), reverse: reverse)
+                resultLanguage = table.fullName
+                resultDimension = ui(dimensions.first { $0.0 == dimension }?.1 ?? dimension)
+                resultMode = ui(modes.first { $0.0 == mode }?.1 ?? mode)
                 if evolution.isEmpty { error = ui("沒有符合當前中古篩選條件的對應關係。") }
             } else {
                 let groups = ComparisonUnit.effective(units, choices: choices, selected: selected)
