@@ -65,3 +65,19 @@ extension AndroidFeatureTests {
         XCTAssertEqual(notes.map(\.language), ["香港"])
     }
 }
+
+extension AndroidFeatureTests {
+    func testRecentlyDeletedRestoresOneDuplicateWithItsOwnColor() throws {
+        var store = CustomLanguageSchemes()
+        let rows: [CustomLanguageSchemes.MemberRecord] = [
+            .init(language: "甲", color: "#123456", position: 0),
+            .init(language: "甲", color: "#ABCDEF", position: 1)
+        ]
+        store.setRecords(rows, in: 0)
+        var backup = store.schemes[0]
+        backup.records = [rows[0]]
+        let deleted = DeletedCollection(title: "自選分區", schemes: [backup], recordIndex: 0)
+        store.setRecords([rows[1]], in: 0)
+        XCTAssertEqual(try deleted.restoringSchemes(into: store).schemes[0].orderedRecords, rows)
+    }
+}

@@ -6,6 +6,22 @@ struct DeletedCollection: Codable, Identifiable {
     var title: String
     var notebook: NotebookArchive?
     var schemes: [CustomLanguageSchemes.Scheme]?
+    var recordIndex: Int?
+
+    func restoringSchemes(into original: CustomLanguageSchemes) throws -> CustomLanguageSchemes {
+        guard let schemes else { return original }
+        if let recordIndex, let backup = schemes.first, let record = backup.records?.first,
+           let i = original.schemes.firstIndex(where: { $0.name == backup.name }) {
+            var updated = original
+            var rows = updated.schemes[i].orderedRecords
+            rows.insert(record, at: min(max(0, recordIndex), rows.count))
+            updated.setRecords(rows, in: i)
+            return updated
+        }
+        var source = CustomLanguageSchemes()
+        source.schemes = schemes
+        return try CustomSchemeArchive(source).merging(into: original)
+    }
 }
 final class RecentDeletions: ObservableObject {
     static let shared = RecentDeletions()
@@ -78,9 +94,8 @@ struct RecentDeletionsView: View {
     private func restore(_ item: DeletedCollection) {
         do {
             if let notebook = item.notebook { try model.importNotebook(JSONEncoder().encode(notebook)) }
-            if let schemes = item.schemes {
-                var source = CustomLanguageSchemes(); source.schemes = schemes
-                model.languageSelection.custom = try CustomSchemeArchive(source).merging(into: model.languageSelection.custom)
+            if item.schemes != nil {
+                model.languageSelection.custom = try item.restoringSchemes(into: model.languageSelection.custom)
             }
             try store.remove(item.id)
         } catch { self.error = error.localizedDescription }

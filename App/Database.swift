@@ -304,9 +304,8 @@ actor DictionaryRepository {
         }
         if mode == .note && text.contains(where: { $0.isWhitespace }) {
             let fragments = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-            let conditions = fragments.map { _ in "instr(註釋, ?) > 0" }.joined(separator: " AND ")
-            sql = "SELECT rowid AS id, 字組, 語言, 讀音, 註釋 FROM langs WHERE " + conditions
-            bindings = fragments
+            sql = "SELECT rowid AS id, 字組, 語言, 讀音, 註釋 FROM langs WHERE NOT EXISTS (SELECT 1 FROM json_each(?) term WHERE instr(註釋, term.value) = 0)"
+            bindings = [String(decoding: try JSONEncoder().encode(fragments), as: UTF8.self)]
         }
         if languages?.isEmpty == true { return [] }
         if mode != .character, let candidates = languageCandidates(languages ?? (language.isEmpty ? [] : [language])) {

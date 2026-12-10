@@ -19,6 +19,10 @@ struct CustomSchemeArchive: Codable {
             guard !name.isEmpty, !name.components(separatedBy: "－").contains(""), let hex = scheme.colorHex.flatMap(CustomLanguageSchemes.validColor) else {
                 throw DictionaryFailure(message: ui("無效的自選分區檔案"))
             }
+            guard (scheme.records ?? []).allSatisfy({ record in
+                scheme.languages.contains(record.language) && record.position >= 0 &&
+                (record.color == nil || CustomLanguageSchemes.validColor(record.color!) != nil)
+            }) else { throw AndroidSchemeWorkbook.invalid }
             guard (scheme.languageColors ?? [:]).values.allSatisfy({ CustomLanguageSchemes.validColor($0) != nil }) else {
                 throw AndroidSchemeWorkbook.invalid
             }
@@ -541,7 +545,7 @@ private struct SchemeRecordsView: View {
                                 backup.languages = [removed.language]; backup.records = [removed]
                                 backup.colorHex = state.custom.color(at: i)
                                 do {
-                                    try RecentDeletions.shared.add(DeletedCollection(title: "自選分區", schemes: [backup]))
+                                    try RecentDeletions.shared.add(DeletedCollection(title: "自選分區", schemes: [backup], recordIndex: offset))
                                     state.custom.setRecords(copy, in: i)
                                 } catch { self.error = error.localizedDescription }
                             }

@@ -9,7 +9,13 @@ struct CustomLanguageSchemes: Codable, Equatable {
     }
     struct Scheme: Codable, Equatable, Identifiable {
         var name: String
-        var languages: Set<String>
+        var languages: Set<String> {
+            didSet {
+                guard !oldValue.isSubset(of: languages) else { return }
+                records = records?.filter { languages.contains($0.language) }
+                languageColors = languageColors?.filter { languages.contains($0.key) }
+            }
+        }
         var colorHex: String? = nil
         var languageColors: [String: String]? = nil
         var records: [MemberRecord]? = nil
