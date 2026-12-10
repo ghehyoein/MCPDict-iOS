@@ -15,7 +15,6 @@ struct SystemText: UIViewRepresentable {
     var detectLinks = false
     var linkURL: URL? = nil
     var onTap: (() -> Void)? = nil
-    @AppStorage("readingFont") private var readingFont = ""
     @AppStorage("glyphStandard") private var glyphStandard = ""
     @Environment(\.font) private var font
     @Environment(\.dynamicTypeSize) private var dynamicType
@@ -81,7 +80,7 @@ struct SystemText: UIViewRepresentable {
         if let prefix = boldPrefix, text.hasPrefix(prefix) {
             value.addAttribute(.font, value: UIFont.systemFont(ofSize: resolvedFont.pointSize, weight: .bold), range: NSRange(location: 0, length: (prefix as NSString).length))
         }
-        GlyphStandard.apply(to: value, standard: GlyphStandard(rawValue: glyphStandard) ?? .system, preferredName: readingFont)
+        GlyphStandard.apply(to: value, standard: GlyphStandard(rawValue: glyphStandard) ?? .system)
         if let linkURL, value.length > 0 {
             value.addAttribute(.link, value: linkURL, range: NSRange(location: 0, length: value.length))
         }

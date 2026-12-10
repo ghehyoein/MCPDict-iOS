@@ -1549,15 +1549,6 @@ Rotate map view
 [註釋結果合併顯示]
 Group note results by language
 
-[自訂標題]
-Custom title
-
-[推薦人]
-Recommended by
-
-[同音字表]
-Homophone table
-
 [音系說明]
 Phonological description
 
@@ -1623,12 +1614,6 @@ Hide duplicate entries
 
 [精簡查詢介面]
 Compact search view
-
-[選擇字體]
-Choose a font
-
-[匯入字體]
-Import a font
 
 [讀音選項]
 Reading options

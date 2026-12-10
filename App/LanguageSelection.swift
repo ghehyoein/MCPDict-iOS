@@ -39,11 +39,6 @@ struct LanguageFlags: Equatable {
 
 extension TableGrouping {
     func paths(_ table: TablePackage, roles: Set<PersonRole>) -> [[String]] {
-        if self == .recommender {
-            let raw = table.metadata?["推薦人"] ?? ""
-            return raw.components(separatedBy: CharacterSet(charactersIn: ",，、;； ").union(.whitespacesAndNewlines))
-                .filter { !$0.isEmpty && $0 != "null" }.map { [$0] }
-        }
         guard self == .person else { return [path(table)] }
         var people = Set<String>()
         for role in roles {
@@ -60,7 +55,6 @@ enum LanguageSelectionScope {
     case points, terminalGroups, administrativeGroups, topGroups
 
     func eligible(_ tables: [TablePackage], grouping: TableGrouping, roles: Set<PersonRole> = Set(PersonRole.allCases)) -> [TablePackage] {
-        if grouping == .recommender { return tables.filter { !grouping.paths($0, roles: roles).isEmpty } }
         if grouping == .person { return roles.isEmpty ? [] : tables }
         guard self != .points else { return tables }
         return tables.filter { !grouping.path($0).isEmpty }

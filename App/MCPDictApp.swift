@@ -4,7 +4,7 @@ import SwiftUI
 struct MCPDictApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var model = AppModel()
-    init() { DictionaryFonts.registerSaved(); AppTheme.configureTabBar() }
+    init() { AppTheme.configureTabBar() }
     var body: some Scene {
         WindowGroup { RootView().environmentObject(model)
             .task { CacheMaintenance.scheduled(); try? RecentDeletions.shared.prune(); await model.start() }
@@ -275,7 +275,7 @@ final class AppModel: ObservableObject {
         let defaults = selectionCache.defaults
         let keys = ["appearance", "uiLanguage", "glyphStandard", "gameLanguage", AppTypography.interfaceKey, AppTypography.mapKey,
                     AppTypography.readingKey, "toneStyle", "pitchStyle", "colorScheme", "dictionaryPalette",
-                    "mapPalette", "dictionaryTitle", "mergeNoteResults", "uniqueSchemeRows", "dictionaryCompact", "dictionaryCharactersOnly", "readingFont", "baseMapStyle", "resultArrangement", CharacterSearchRange.preferenceKey, "preferredMapApp", ReferencePreferences.key, OnlineDictionaryPreferences.key, ReadingFormatPreferences.key, ComparisonPalette.key, "autoClearCache", "longTextFormat", "longTextLanguage"]
+                    "mapPalette", "mergeNoteResults", "uniqueSchemeRows", "dictionaryCompact", "dictionaryCharactersOnly", "baseMapStyle", "resultArrangement", CharacterSearchRange.preferenceKey, "preferredMapApp", ReferencePreferences.key, OnlineDictionaryPreferences.key, ReadingFormatPreferences.key, ComparisonPalette.key, "autoClearCache", "longTextFormat", "longTextLanguage"]
         let prefixes = ["languageSelection.", "selectionMode.", "grouping.", "roles.", "regionNode.", "island.", "history.", "islandMode.", "historyMode.", "transitions."]
         for key in defaults.dictionaryRepresentation().keys where keys.contains(key) || prefixes.contains(where: key.hasPrefix) {
             defaults.removeObject(forKey: key)
@@ -610,7 +610,6 @@ struct ReadingView: View {
 struct SearchView: View {
     @Environment(\.colorScheme) private var appearanceScheme
     @AppStorage(CharacterSearchRange.preferenceKey) private var characterRange = ""
-    @AppStorage("dictionaryTitle") private var dictionaryTitle = ""
     @AppStorage("dictionaryCharactersOnly") private var charactersOnly = false
     @AppStorage("dictionaryCompact") private var compact = false
     @AppStorage("mergeNoteResults") private var mergeNotes = false
@@ -665,7 +664,7 @@ struct SearchView: View {
             .onChange(of: characterRange) { _, _ in
                 if !model.resultQuery.isEmpty { Task { await model.search(queryOverride: model.resultQuery, modeOverride: model.resultMode) } }
             }
-            .navigationTitle(dictionaryTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? ui("漢字音典") : dictionaryTitle)
+            .navigationTitle(ui("漢字音典"))
             .toolbar { ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button(ui("清空本次查詢")) { model.resetSearch() }

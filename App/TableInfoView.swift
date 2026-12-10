@@ -27,20 +27,14 @@ struct TableInfoView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     SystemText(current.fullName).font(.title2).padding(.bottom, 12)
                     ForEach(first, id: \.self) { field($0) }
-                    if model.installed?.tables.contains(where: { $0.name == current.name }) == true,
-                       (current.metadata?["同音字表"] ?? "").isEmpty {
-                        NavigationLink(ui("同音字表")) { LocalSyllabary(table: current) }
-                    }
-                    ForEach(["音系說明", "同音字表"], id: \.self) { key in
-                        if let text = current.metadata?[key], !text.isEmpty, text != "null" {
-                            NavigationLink(ui(key)) {
-                                ScrollView {
-                                    VStack(alignment: .leading) {
-                                        SystemText(MetadataText.plain(text))
-                                        ForEach(MetadataText.links(text), id: \.absoluteString) { Link($0.absoluteString, destination: $0) }
-                                    }.frame(maxWidth: .infinity, alignment: .leading).padding()
-                                }.navigationTitle(ui(key)).navigationBarTitleDisplayMode(.inline)
-                            }
+                    if let text = current.metadata?["音系說明"], !text.isEmpty, text != "null" {
+                        NavigationLink(ui("音系說明")) {
+                            ScrollView {
+                                VStack(alignment: .leading) {
+                                    SystemText(MetadataText.plain(text))
+                                    ForEach(MetadataText.links(text), id: \.absoluteString) { Link($0.absoluteString, destination: $0) }
+                                }.frame(maxWidth: .infinity, alignment: .leading).padding()
+                            }.navigationTitle(ui("音系說明")).navigationBarTitleDisplayMode(.inline)
                         }
                     }
                     ForEach(second, id: \.self) { field($0) }
@@ -105,42 +99,5 @@ extension TablePackage {
         if let text = metadata?["文件網址"], let link = URL(string: text), link.scheme == "https" { return link }
         guard isUpstream, !(metadata?["文件名"] ?? "").isEmpty else { return nil }
         return URL(string: "https://github.com/osfans/MCPDict/blob/\(sourceCommit)/tools/tables/output/")?.appendingPathComponent(name + ".tsv")
-    }
-}
-
-private struct LocalSyllabary: View {
-    let table: TablePackage
-    @EnvironmentObject private var model: AppModel
-    @State private var groups = [(reading: String, characters: String)]()
-    @State private var filter = ""
-    @State private var loading = true
-    @State private var error: String?
-    var body: some View {
-        List {
-            if loading { ProgressView() }
-            if let error { Text(error) }
-            ForEach(groups.filter { filter.isEmpty || $0.reading.contains(filter) || $0.characters.contains(filter) }, id: \.reading) { group in
-                VStack(alignment: .leading) {
-                    PronunciationView(raw: group.reading, table: table, wrapReadings: true)
-                    SystemText(group.characters)
-                }
-            }
-        }.navigationTitle(ui("同音字表")).searchable(text: $filter)
-        .task(id: table.id) {
-            do {
-                let rows = try await model.repository.toolLanguageRows(table.name)
-                let entries = await Task.detached {
-                    var buckets = [String: Set<String>]()
-                    for row in rows {
-                        for reading in row.pronunciation.split(separator: "\t") {
-                            buckets[String(reading), default: []].formUnion(row.characters.split(whereSeparator: { $0.isWhitespace }).map(String.init))
-                        }
-                    }
-                    return buckets.keys.sorted().map { (reading: $0, characters: buckets[$0]!.sorted().joined(separator: " ")) }
-                }.value
-                if !Task.isCancelled { groups = entries }
-            } catch { self.error = error.localizedDescription }
-            loading = false
-        }
     }
 }
