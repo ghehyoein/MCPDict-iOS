@@ -423,7 +423,7 @@ final class NavigationTests: XCTestCase {
             XCTAssertTrue(reading.waitForExistence(timeout: 8))
             XCTAssertEqual(field.value as? String, "运送貨物的完整註釋")
             XCTAssertTrue(app.segmentedControls.buttons["漢字"].isSelected)
-            for title in ["註釋", "讀音", "漢字"] {
+            for title in ["註釋", "發音", "漢字"] {
                 app.segmentedControls.buttons[title].tap()
                 XCTAssertEqual(field.value as? String, "运送貨物的完整註釋")
             }

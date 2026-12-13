@@ -50,7 +50,8 @@ struct NativeDialectMap: UIViewRepresentable {
         var centerChanged: (TableLocation) -> Void = { _ in }
         var choose: (String) -> Void
         private weak var attachedMap: MKMapView?
-        private var releasedDrawingBuffers = false
+        private let deferred = NSHashTable<LabelAnnotationView>.weakObjects()
+        private let editors = NSHashTable<LabelAnnotationView>.weakObjects()
         init(choose: @escaping (String) -> Void) {
             self.choose = choose
             super.init()
@@ -60,11 +61,14 @@ struct NativeDialectMap: UIViewRepresentable {
         deinit { NotificationCenter.default.removeObserver(self) }
         @objc private func releaseOffscreenBuffers(_ notification: Notification) {
             guard let map = attachedMap else { return }
-            releasedDrawingBuffers = true
+            deferred.removeAllObjects()
             let nearby = drawingRect(map)
             for annotation in map.annotations {
-                guard let point = annotation as? PointAnnotation else { continue }
-                (map.view(for: point) as? LabelAnnotationView)?.setDrawingActive(nearby.contains(MKMapPoint(point.coordinate)))
+                guard let point = annotation as? PointAnnotation,
+                      let view = map.view(for: point) as? LabelAnnotationView else { continue }
+                let visible = nearby.contains(MKMapPoint(point.coordinate))
+                view.setDrawingActive(visible)
+                if !visible { deferred.add(view) }
             }
         }
         // Keep a generous border for labels whose anchor is outside the screen.
@@ -77,19 +81,24 @@ struct NativeDialectMap: UIViewRepresentable {
                                 dy: -rect.height * 300 / max(1, map.bounds.height))
         }
         func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
-            guard releasedDrawingBuffers else { return }
-            for annotation in mapView.annotations(in: drawingRect(mapView)) {
-                guard let point = annotation.base as? PointAnnotation else { continue }
-                (mapView.view(for: point) as? LabelAnnotationView)?.setDrawingActive(true)
+            guard deferred.count > 0 else { return }
+            let area = drawingRect(mapView)
+            for view in deferred.allObjects {
+                guard let point = view.annotation as? PointAnnotation else { deferred.remove(view); continue }
+                if area.contains(MKMapPoint(point.coordinate)) {
+                    view.setDrawingActive(true)
+                    deferred.remove(view)
+                }
             }
         }
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             mapViewDidChangeVisibleRegion(mapView)
             (mapView as? CachedAccessibilityMapView)?.invalidateAccessibilitySnapshot()
-            for annotation in mapView.annotations(in: mapView.visibleMapRect) {
-                guard let point = annotation.base as? PointAnnotation,
-                      let view = mapView.view(for: point) as? LabelAnnotationView else { continue }
+            // A pan ends with thousands of annotations but normally no
+            // editors. Avoid thousands of MapKit view lookups on every zoom.
+            for view in editors.allObjects {
                 view.releaseInactiveTextView()
+                if view.readingView == nil { editors.remove(view) }
             }
             let center = TableLocation(longitude: mapView.centerCoordinate.longitude, latitude: mapView.centerCoordinate.latitude)
             DispatchQueue.main.async { [weak self] in self?.centerChanged(center) }
@@ -100,6 +109,7 @@ struct NativeDialectMap: UIViewRepresentable {
             let contentChanged = revision.map { $0 != self.revision } ?? (self.points != points)
             if contentChanged || fontChanged {
                 self.fontSize = fontSize; self.readingSize = readingSize
+                let densityChanged = (self.points.count > 1000) != (points.count > 1000)
                 self.points = points; self.revision = revision
                 let wanted = Dictionary(uniqueKeysWithValues: points.map { ($0.id, $0) })
                 var retained = Set<String>()
@@ -110,7 +120,8 @@ struct NativeDialectMap: UIViewRepresentable {
                     retained.insert(next.id)
                     let changed = annotation.point != next
                     annotation.point = next
-                    if changed || fontChanged, let view = map.view(for: annotation) as? LabelAnnotationView {
+                    if changed || fontChanged || densityChanged, let view = map.view(for: annotation) as? LabelAnnotationView {
+                        view.dense = points.count > 1000
                         view.configure(next, fontSize: readingSize, labelSize: fontSize) { [weak self] in self?.choose(next.id) }
                     }
                 }
@@ -156,8 +167,11 @@ struct NativeDialectMap: UIViewRepresentable {
             view.displayPriority = .required
             view.centerOffset = .zero
             view.canShowCallout = false
+            deferred.remove(view)
+            view.setDrawingActive(true)
+            view.dense = points.count > 1000
+            view.beganEditing = { [weak self] editor in self?.editors.add(editor) }
             view.configure(point.point, fontSize: readingSize, labelSize: fontSize) { [weak self] in self?.choose(point.point.id) }
-            view.setDrawingActive(!releasedDrawingBuffers || drawingRect(mapView).contains(MKMapPoint(point.coordinate)))
             return view
         }
 
@@ -239,6 +253,20 @@ final class CachedAccessibilityMapView: MKMapView {
 private final class MapLabelCanvas: UIView {
     var text = NSAttributedString(string: "")
     var colors = [UIColor]()
+    // Dense maps use at most 2x backing pixels for idle labels. Geometry,
+    // selectable text and the interactive UIKit controls stay at native scale.
+    var dense = false {
+        didSet { if dense != oldValue { updateScale() } }
+    }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateScale()
+    }
+    private func updateScale() {
+        guard let scale = window?.screen.scale else { return }
+        let target = dense ? min(2, scale) : scale
+        if contentScaleFactor != target { contentScaleFactor = target; setNeedsDisplay() }
+    }
     private let centered: Bool
     private let radius: CGFloat
     private let inset: CGFloat
@@ -274,6 +302,10 @@ private final class MapLabelElement: UIAccessibilityElement {
 }
 
 final class LabelAnnotationView: MKAnnotationView {
+    var beganEditing: ((LabelAnnotationView) -> Void)?
+    var dense = false {
+        didSet { nameCanvas.dense = dense; readingCanvas?.dense = dense }
+    }
     private let nameCanvas = MapLabelCanvas(centered: true, radius: 5, inset: 0)
     private var readingCanvas: MapLabelCanvas?
     private var drawingActive = true
@@ -342,6 +374,7 @@ final class LabelAnnotationView: MKAnnotationView {
         text.accessibilityIdentifier = readingElement.accessibilityIdentifier
         text.accessibilityLabel = readingElement.accessibilityLabel
         addSubview(text); readingView = text; readingCanvas?.isHidden = true
+        beganEditing?(self)
         if window != nil { MapTextGestureGate.install(above: self) }
         updateAccessibility()
         return text
@@ -385,6 +418,7 @@ final class LabelAnnotationView: MKAnnotationView {
         } else {
             if readingCanvas == nil {
                 let canvas = MapLabelCanvas(centered: false, radius: 4, inset: 4)
+                canvas.dense = dense
                 canvas.colors = [MapReadingAppearance.background]
                 insertSubview(canvas, at: 0); readingCanvas = canvas
             }
@@ -484,7 +518,7 @@ final class LabelAnnotationView: MKAnnotationView {
             }
             previousReading = point.reading; previousParts = point.toneParts; previousFontSize = fontSize; previousGlyph = glyph
             let range = (text.string as NSString).rangeOfComposedCharacterSequences(for: NSRange(location: 0, length: min(text.length, 1024)))
-            previewText = text.attributedSubstring(from: range)
+            previewText = range.length == text.length ? text : text.attributedSubstring(from: range)
             cachedReadingRect = previewText.boundingRect(with: CGSize(width: 260, height: CGFloat.greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
             changed = true
         }

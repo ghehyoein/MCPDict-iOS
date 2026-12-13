@@ -26,16 +26,23 @@ struct QueryHistoryDropdown: View {
     @State private var entries: [QueryHistoryEntry] = []
     @State private var confirm = false
     var body: some View {
-        List {
-            ForEach(entries) { entry in
-                Button { select(entry) } label: {
-                    HStack { Text(entry.query).lineLimit(1); Spacer(); Text(ui(entry.mode)).foregroundStyle(.secondary) }
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityIdentifier("history-" + namespace + "-" + entry.query)
-            }.onDelete { indices in entries.remove(atOffsets: indices); QueryHistory.save(entries, namespace: namespace) }
-            Button(ui("刪除"), role: .destructive) { confirm = true }.foregroundStyle(.red)
-                .accessibilityIdentifier("clearHistory-" + namespace)
-        }.appPageStyle(background: AppTheme.surface).listStyle(.plain).frame(height: min(maximumHeight, CGFloat(entries.count + 1) * 44))
+        VStack(spacing: 0) {
+            if !entries.isEmpty {
+                List {
+                    ForEach(entries) { entry in
+                        Button { select(entry) } label: {
+                            HStack { Text(entry.query).lineLimit(1); Spacer(); Text(ui(entry.mode)).foregroundStyle(.secondary) }
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityIdentifier("history-" + namespace + "-" + entry.query)
+                    }.onDelete { indices in entries.remove(atOffsets: indices); QueryHistory.save(entries, namespace: namespace) }
+                }.appPageStyle(background: AppTheme.surface).listStyle(.plain)
+                Divider()
+            }
+            Button(role: .destructive) { confirm = true } label: {
+                Text(ui("刪除")).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).frame(height: min(44, maximumHeight)).contentShape(Rectangle())
+            }.accessibilityIdentifier("clearHistory-" + namespace)
+        }.frame(height: min(maximumHeight, CGFloat(entries.count + 1) * 44))
             .onAppear { entries = QueryHistory.entries(namespace) }
             .alert(ui("是否確定刪除所有歷史記錄"), isPresented: $confirm) {
                 Button(ui("取消"), role: .cancel) {}
