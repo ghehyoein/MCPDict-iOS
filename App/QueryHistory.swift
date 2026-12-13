@@ -92,7 +92,6 @@ extension View {
                                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .white.withAlphaComponent(0.32) : .secondaryLabel.withAlphaComponent(0.2) })))
                                 .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
                                 .offset(x: frame.minX, y: frame.maxY + 4)
-                                .accessibilityIdentifier("historyOverlay-" + namespace)
                             }
                         }
                     }
