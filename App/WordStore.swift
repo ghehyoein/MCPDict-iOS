@@ -14,10 +14,14 @@ struct WordTable: Codable, Identifiable, Hashable {
     var id: String { source.rawValue + "/" + name }
     var metadata: [String: String]?
     var gitBlob: String?
+    var mirrorSHA256: String?
 
     func needsDownload(over local: WordTable?) -> Bool {
         guard let local else { return true }
-        if source == .atlas { return count != local.count }
+        if source == .atlas {
+            if let mirrorSHA256, let saved = local.mirrorSHA256, mirrorSHA256 != saved { return true }
+            return count != local.count
+        }
         // The download URL contains the *repository* revision. Prefer the
         // individual TSV identity; older installations have only manuscript IDs.
         if let gitBlob, let saved = local.gitBlob { return gitBlob != saved }
@@ -59,6 +63,7 @@ enum WordFeed {
             let location_name: String
             let longitude, latitude: Double
             let entry_count: Int
+            let sha256: String?
             let vocabulary_source, description: String?
             let province, city, county, town, administrative_village, natural_village, atlas_region, yindian_region: String?
         }
@@ -79,23 +84,52 @@ enum WordFeed {
         throw invalid
     }
 
-    static func catalog(_ source: WordSource, waiting: @escaping AtlasClient.Waiting = { _ in }) async throws -> [WordTable] {
-        if source == .atlas {
-            let data = try await AtlasClient.shared.get(atlas.appendingPathComponent("map-points"), waiting: waiting)
-            let response = try JSONDecoder().decode(AtlasCatalog.self, from: data)
-            return response.points.map { point in
-                let area = [point.province, point.city, point.county, point.atlas_region, point.yindian_region]
-                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-                return WordTable(source: source, name: point.location_name,
-                                 location: TableLocation(longitude: point.longitude, latitude: point.latitude),
-                                 area: area, count: point.entry_count, metadata: [
-                                    "省": point.province ?? "", "市": point.city ?? "", "縣": point.county ?? "",
-                                    "鎮": point.town ?? "", "村": point.administrative_village ?? "", "自然村": point.natural_village ?? "",
-                                    "地圖集二分區": point.atlas_region ?? "", "音典分區": point.yindian_region ?? "",
-                                    "詞表來源": point.vocabulary_source ?? "", "詞表說明": point.description ?? ""
-                                 ])
-            }
+    private static func atlasPoints(_ data: Data, mirrored: Bool) throws -> [WordTable] {
+        let response = try JSONDecoder().decode(AtlasCatalog.self, from: data)
+        return response.points.compactMap { point in
+            let hash = mirrored ? point.sha256?.lowercased() : nil
+            if mirrored && (!AtlasMirror.validDigest(hash ?? "")
+                || point.entry_count <= 0 || point.location_name.isEmpty) { return nil }
+            let area = [point.province, point.city, point.county, point.atlas_region, point.yindian_region]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            return WordTable(source: .atlas, name: point.location_name,
+                             location: TableLocation(longitude: point.longitude, latitude: point.latitude),
+                             area: area, count: point.entry_count, metadata: [
+                                "省": point.province ?? "", "市": point.city ?? "", "縣": point.county ?? "",
+                                "鎮": point.town ?? "", "村": point.administrative_village ?? "", "自然村": point.natural_village ?? "",
+                                "地圖集二分區": point.atlas_region ?? "", "音典分區": point.yindian_region ?? "",
+                                "詞表來源": point.vocabulary_source ?? "", "詞表說明": point.description ?? ""
+                             ], mirrorSHA256: hash)
         }
+    }
+
+    // One optional manifest per refresh. Keep the live catalogue authoritative
+    // for renamed points, metadata and counts, even when the mirror is partial.
+    static func atlasCatalog(client: AtlasClient = .shared,
+                             mirror: AtlasMirror.Loader = AtlasMirror.load,
+                             waiting: @escaping AtlasClient.Waiting = { _ in }) async throws -> [WordTable] {
+        let snapshot = (try? atlasPoints(await mirror(AtlasMirror.manifest), mirrored: true)) ?? []
+        try Task.checkCancellation()
+        let byName = Dictionary(grouping: snapshot, by: \.name).compactMapValues { $0.count == 1 ? $0.first : nil }
+        do {
+            let data = try await client.get(atlas.appendingPathComponent("map-points"), waiting: waiting)
+            var points = try atlasPoints(data, mirrored: false)
+            guard !points.isEmpty, Set(points.map(\.id)).count == points.count else { throw invalid }
+            for i in points.indices {
+                if let saved = byName[points[i].name], saved.count == points[i].count {
+                    points[i].mirrorSHA256 = saved.mirrorSHA256
+                }
+            }
+            return points
+        } catch {
+            try Task.checkCancellation()
+            guard !byName.isEmpty else { throw error }
+            return Array(byName.values)
+        }
+    }
+
+    static func catalog(_ source: WordSource, waiting: @escaping AtlasClient.Waiting = { _ in }) async throws -> [WordTable] {
+        if source == .atlas { return try await atlasCatalog(waiting: waiting) }
         struct Commit: Decodable { let sha: String }
         let api = URL(string: "https://api.github.com/repos/osfans/MCPDict/commits/master")!
         let commit = try JSONDecoder().decode(Commit.self, from: await get(api))
@@ -119,12 +153,30 @@ enum WordFeed {
         }
     }
 
-    static func fetch(_ table: WordTable, waiting: @escaping AtlasClient.Waiting = { _ in }, progress: @Sendable (Double) async -> Void) async throws -> [[String]] {
+    static func fetch(_ table: WordTable, client: AtlasClient = .shared,
+                      mirror: AtlasMirror.Loader = AtlasMirror.load, allowOrigin: Bool = true,
+                      waiting: @escaping AtlasClient.Waiting = { _ in },
+                      progress: @Sendable (Double) async -> Void) async throws -> (table: WordTable, rows: [[String]]) {
+        try Task.checkCancellation()
         if table.source == .mcp {
             guard let file = table.file, let url = URL(string: file) else { throw invalid }
-            return try parseTSV(await get(url))
+            return (table, try parseTSV(await get(url)))
         }
-        return try await AtlasDownload.fetch(table, waiting: waiting, progress: progress)
+        if table.mirrorSHA256 != nil {
+            do {
+                let rows = try await AtlasMirror.rows(table, using: mirror)
+                await progress(1)
+                return (table, rows)
+            } catch {
+                try Task.checkCancellation()
+                if error is CancellationError || (error as? URLError)?.code == .cancelled { throw error }
+                if !allowOrigin { throw error }
+            }
+        }
+        guard allowOrigin else { throw invalid }
+        var direct = table
+        direct.mirrorSHA256 = nil
+        return (direct, try await AtlasDownload.fetch(direct, client: client, waiting: waiting, progress: progress))
     }
 
     // Quoted fields may contain tabs, doubled quotes and multiple lines.
@@ -193,6 +245,7 @@ actor WordStore {
             for i in local.indices {
                 guard var item = online[local[i].id], !item.needsDownload(over: local[i]) else { continue }
                 item.count = local[i].count
+                item.mirrorSHA256 = local[i].mirrorSHA256
                 if item.gitBlob == nil { item.gitBlob = local[i].gitBlob }
                 guard item != local[i] else { continue }
                 let data = String(decoding: try JSONEncoder().encode(item), as: UTF8.self)

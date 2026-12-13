@@ -89,19 +89,20 @@ struct WordModeButton: View {
             var unavailable = Set<WordSource>()
             for (index, table) in AtlasDownload.ordered(tables).enumerated() {
                 if Task.isCancelled { break }
-                if unavailable.contains(table.source) { continue }
+                let allowOrigin = !unavailable.contains(table.source)
+                if !allowOrigin && table.mirrorSHA256 == nil { continue }
                 let name = names[table.id] ?? table.name
                 atlasPoint = table.source == .atlas ? name : ""
                 progress = Double(index) / Double(tables.count)
                 do {
-                    let rows = try await WordFeed.fetch(table, waiting: { until in
+                    let (downloaded, rows) = try await WordFeed.fetch(table, allowOrigin: allowOrigin, waiting: { until in
                         await MainActor.run { self.atlasRetry = until }
                     }) { fraction in
                         await MainActor.run { self.progress = (Double(index) + fraction) / Double(tables.count) }
                     }
                     try Task.checkCancellation()
-                    try await WordStore.shared.replace(table, rows: rows)
-                    var saved = table
+                    try await WordStore.shared.replace(downloaded, rows: rows)
+                    var saved = downloaded
                     saved.count = rows.count
                     var local = installed.filter { $0.id != table.id }
                     local.append(saved)
