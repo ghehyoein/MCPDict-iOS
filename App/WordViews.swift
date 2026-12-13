@@ -2,15 +2,18 @@ import SwiftUI
 
 struct LookupModes: View {
     @Binding var mode: SearchMode
+    var body: some View {
+        Picker(ui("查詢方式"), selection: $mode) {
+            ForEach(SearchMode.allCases) { Text(compactUI($0.rawValue)).tag($0) }
+        }.pickerStyle(.segmented)
+    }
+}
+
+struct WordModeButton: View {
     @Binding var words: Bool
     var body: some View {
-        Picker(ui("查詢方式"), selection: Binding(get: { words ? "詞表" : mode.rawValue }, set: { value in
-            words = value == "詞表"
-            if let next = SearchMode(rawValue: value) { mode = next }
-        })) {
-            ForEach(SearchMode.allCases) { Text(compactUI($0.rawValue)).tag($0.rawValue) }
-            Text(ui("詞表")).tag("詞表")
-        }.pickerStyle(.segmented)
+        Button(ui(words ? "字表" : "詞表")) { words.toggle() }
+            .accessibilityIdentifier("wordModeButton")
     }
 }
 
@@ -22,6 +25,8 @@ struct LookupModes: View {
     @Published var status = ""
     @Published var error: String?
     @Published var request = WordQuery()
+    @Published var names = Set<String>()
+    let selector = LanguageSelectionState(namespace: "wordSearch")
     @Published var revision = UUID()
     private var download: Task<Void, Never>?
     private var refreshing = false
@@ -29,7 +34,7 @@ struct LookupModes: View {
     func reload() async {
         do {
             installed = try await WordStore.shared.installed()
-            request.tables.formIntersection(installed.map(\.id))
+
         } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
 
@@ -46,14 +51,14 @@ struct LookupModes: View {
                 catalog += items.sorted { $0.name < $1.name }
             } catch {
                 if Task.isCancelled { return }
-                errors.append(source.title + " · " + error.localizedDescription)
+                errors.append(error.localizedDescription)
             }
         }
         if !errors.isEmpty { error = errors.joined(separator: "\n") }
     }
 
     func cancel() { download?.cancel() }
-    func install(_ tables: [WordTable]) {
+    func install(_ tables: [WordTable], names: [String: String]) {
         guard progress == nil, !tables.isEmpty else { return }
         progress = 0
         download = Task {
@@ -61,7 +66,7 @@ struct LookupModes: View {
             var errors = [String]()
             for (index, table) in tables.enumerated() {
                 if Task.isCancelled { break }
-                status = "\(index + 1)/\(tables.count)  " + table.label
+                status = "\(index + 1)/\(tables.count)  " + (names[table.id] ?? table.name)
                 progress = Double(index) / Double(tables.count)
                 do {
                     let rows = try await WordFeed.fetch(table) { fraction in
@@ -77,7 +82,7 @@ struct LookupModes: View {
                     revision = UUID()
                 } catch {
                     if Task.isCancelled { break }
-                    errors.append(table.label + " · " + error.localizedDescription)
+                    errors.append((names[table.id] ?? table.name) + " · " + error.localizedDescription)
                     if error is UpstreamRateLimit { break }
                 }
             }
@@ -95,56 +100,69 @@ struct LookupModes: View {
     }
 }
 
+private struct DirectoryKey: Equatable {
+    let tables: [WordTable]
+    let revision: Int
+
+    func build(_ reference: [TablePackage]) async -> WordDirectory {
+        await Task.detached(priority: .userInitiated) { WordDirectory(tables, reference: reference) }.value
+    }
+}
+
+private struct WordSelector: View {
+    @EnvironmentObject private var shared: LanguageSelectionState
+    let tables: [TablePackage]
+    @Binding var names: Set<String>
+    @ObservedObject var selector: LanguageSelectionState
+    var download = false
+    var finished: () -> Void = {}
+
+    var body: some View {
+        LanguageSelectionPanel(tables: tables, names: $names, state: selector,
+            entryID: selector.namespace, finished: finished, alwaysExpanded: download)
+            .onChange(of: shared.custom.schemes, initial: true) { _, schemes in
+                guard selector.custom.schemes != schemes else { return }
+                var custom = selector.custom
+                custom.schemes = schemes
+                if !schemes.contains(where: { $0.name == custom.current }) { custom.current = shared.custom.current }
+                selector.custom = custom
+            }
+    }
+}
+
 struct WordDownloads: View {
+    @EnvironmentObject private var model: AppModel
     @ObservedObject private var library = WordLibrary.shared
+    @StateObject private var selector = LanguageSelectionState(namespace: "wordDownloads")
+    @State private var directory = WordDirectory([], reference: [])
     @State private var selected = Set<String>()
-    @State private var filter = ""
     @State private var confirm = false
     @State private var refreshing = false
-    private var local: Set<String> { Set(library.installed.map(\.id)) }
-    private var tables: [WordTable] {
+    private var key: DirectoryKey {
         let online = Set(library.catalog.map(\.id))
-        return (library.catalog + library.installed.filter { !online.contains($0.id) }).filter {
-            filter.isEmpty || InterfaceLanguage.matches($0.label + $0.area, filter)
+        return DirectoryKey(tables: library.catalog + library.installed.filter { !online.contains($0.id) }, revision: model.tableRevision)
+    }
+    private var states: [String: TableDownloadState] {
+        let local = Dictionary(uniqueKeysWithValues: library.installed.map { ($0.id, $0) })
+        return directory.archives.mapValues { archives in
+            let saved = archives.compactMap { local[$0.id] }
+            if saved.isEmpty { return .missing }
+            if saved.count < archives.count || archives.contains(where: { table in
+                table.source == .atlas && table.count != local[table.id]?.count
+            }) { return .update }
+            return .downloaded
         }
     }
     var body: some View {
-        let visible = tables
-        let installed = local
-        let downloads = library.catalog.filter { selected.contains($0.id) }
-        let counts = Dictionary(uniqueKeysWithValues: library.installed.map { ($0.id, $0.count ?? 0) })
+        let ids = Set(selected.flatMap { directory.archives[$0] ?? [] }.map(\.id))
+        let downloads = library.catalog.filter { ids.contains($0.id) }
         List {
             if refreshing { ProgressView() }
-            ForEach(WordSource.allCases, id: \.self) { source in
-                let items = visible.filter { $0.source == source }
-                Section {
-                    ForEach(items) { table in
-                        Button { toggle(table.id) } label: {
-                            HStack {
-                                Image(systemName: selected.contains(table.id) ? "checkmark.square.fill" : "square")
-                                VStack(alignment: .leading) {
-                                    Text(table.name).foregroundStyle(.primary)
-                                    Text(table.area).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if let count = counts[table.id] {
-                                    Text(ui("已下載") + " (\(count))").font(.caption)
-                                }
-                            }.contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                    }
-                } header: {
-                    HStack {
-                        Text(source.title + " (\(items.count))")
-                        Spacer()
-                        Button(ui("全選")) { selected.formUnion(items.map(\.id)) }
-                        Button(ui("清空")) { selected.subtract(items.map(\.id)) }
-                    }
-                }
-            }
-        }
+            WordSelector(tables: directory.packages, names: $selected, selector: selector, download: true)
+                .environment(\.tableDownloadStates, states)
+        }.appPageStyle()
         .navigationTitle(ui("詞表下載"))
-        .searchable(text: $filter)
+        .toolbar(.hidden, for: .tabBar)
         .toolbar { Button(ui("更新目錄")) { Task { await refresh() } }.disabled(refreshing || library.progress != nil) }
         .safeAreaInset(edge: .bottom) {
             HStack {
@@ -154,21 +172,25 @@ struct WordDownloads: View {
                 } else {
                     Text(ui("已選 ") + String(selected.count))
                     Spacer()
-                    Button(ui("詞表下載")) { library.install(downloads) }.disabled(downloads.isEmpty || refreshing)
-                    Button(ui("詞表移除"), role: .destructive) { confirm = true }.disabled(selected.isDisjoint(with: installed))
+                    Button(ui("詞表下載")) { library.install(downloads, names: directory.pointNames) }.disabled(downloads.isEmpty || refreshing)
+                    Button(ui("詞表移除"), role: .destructive) { confirm = true }
+                        .disabled(ids.isDisjoint(with: library.installed.map(\.id)) || refreshing)
                 }
             }.padding().background(.bar)
         }
         .confirmationDialog(ui("詞表移除"), isPresented: $confirm) {
-            Button(ui("刪除"), role: .destructive) { Task { await library.remove(selected) } }
+            Button(ui("刪除"), role: .destructive) { Task { await library.remove(ids) } }
         }
         .alert(ui("提示"), isPresented: Binding(get: { library.error != nil }, set: { if !$0 { library.error = nil } })) {
             Button(ui("好")) { library.error = nil }
         } message: { Text(library.error ?? "") }
         .task { await library.reload(); if library.catalog.isEmpty { await refresh() } }
-    }
-    private func toggle(_ id: String) {
-        if !selected.insert(id).inserted { selected.remove(id) }
+        .task(id: key) {
+            let value = await key.build(model.availableTables)
+            guard !Task.isCancelled else { return }
+            directory = value
+            selected.formIntersection(value.byName.keys)
+        }
     }
     private func refresh() async {
         refreshing = true
@@ -177,122 +199,105 @@ struct WordDownloads: View {
     }
 }
 
-struct WordSearchScreen<Header: View>: View {
+struct WordSearchScreen: View {
     let map: Bool
-    @ViewBuilder let header: () -> Header
+    @EnvironmentObject private var model: AppModel
     @ObservedObject private var library = WordLibrary.shared
+    @State private var directory = WordDirectory([], reference: [])
     @State private var draft = ""
-    @State private var selecting = false
     @FocusState private var focused: Bool
     @AppStorage("wordSpelling") private var spelling = true
+    private var key: DirectoryKey { DirectoryKey(tables: library.installed, revision: model.tableRevision) }
+    private var query: WordQuery {
+        var value = library.request
+        value.pointNames = directory.pointNames
+        return value
+    }
     var body: some View {
         VStack(spacing: 8) {
-            header()
             HStack {
-                TextField(ui("詞語、讀音或解釋"), text: $draft).textFieldStyle(.roundedBorder)
-                    .focused($focused).onSubmit(submit)
+                TextField(ui("詞語、讀音或解釋"), text: $draft)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().focused($focused).onSubmit(submit)
                 Button(ui("查詢"), action: submit)
-                Button(ui("刪除")) { draft = ""; submit() }.foregroundStyle(.red)
+                Menu {
+                    Toggle(ui("按語言顯示"), isOn: $library.request.byLanguage)
+                    Toggle(ui("顯示拼音"), isOn: $spelling)
+                } label: { Image(systemName: "ellipsis.circle") }
             }.padding(.horizontal)
-            if library.installed.isEmpty {
-                NavigationLink(ui("詞表下載")) { WordDownloads() }
-                Spacer()
+            if directory.packages.isEmpty {
+                ContentUnavailableView(ui("尚未下載詞表"), systemImage: "text.book.closed")
             } else {
-                HStack {
-                    Button { selecting = true } label: {
-                        let count = library.request.tables.isEmpty ? library.installed.count : library.request.tables.count
-                        Text(ui("已選 \(count) 個語言點"))
-                        Image(systemName: "chevron.down")
-                    }
-                    Spacer()
-                    NavigationLink { WordDownloads() } label: { Image(systemName: "arrow.down.circle") }
-                        .accessibilityLabel(ui("詞表下載"))
-                    Menu {
-                        Toggle(ui("按語言顯示"), isOn: $library.request.byLanguage)
-                        Toggle(ui("顯示拼音"), isOn: $spelling)
-                    } label: { Image(systemName: "ellipsis.circle") }
-                }.padding(.horizontal)
-                WordResults(query: library.request, map: map)
+                WordSelector(tables: directory.packages, names: $library.names, selector: library.selector,
+                             finished: submit).padding(.horizontal)
+                WordResults(query: query, map: map, directory: directory)
             }
         }
-        .navigationTitle(ui(map ? "語言地圖" : "漢字音典"))
+        .navigationTitle(ui("詞表"))
         .task { draft = library.request.text; await library.reload() }
+        .task(id: key) {
+            if library.progress != nil { try? await Task.sleep(for: .milliseconds(600)) }
+            guard !Task.isCancelled else { return }
+            let value = await key.build(model.availableTables)
+            guard !Task.isCancelled else { return }
+            if library.request.tables == nil && !value.packages.isEmpty {
+                let saved = LanguageSelectionCache().load(library.selector.key)
+                library.names = (saved ?? Set(value.byName.keys)).intersection(value.byName.keys)
+                library.request.tables = saved == nil ? nil : library.names
+            } else {
+                library.names.formIntersection(value.byName.keys)
+            }
+            directory = value
+        }
         .onChange(of: library.request.text) { _, value in draft = value }
-        .sheet(isPresented: $selecting) { WordFilters(tables: library.installed, selection: $library.request.tables) }
     }
     private func submit() {
         focused = false
-        library.request.text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-}
-
-private struct WordFilters: View {
-    let tables: [WordTable]
-    @Binding var selection: Set<String>
-    @Environment(\.dismiss) private var dismiss
-    @State private var chosen = Set<String>()
-    @State private var filter = ""
-    var body: some View {
-        NavigationStack {
-            List {
-                ForEach(WordSource.allCases, id: \.self) { source in
-                    Section(source.title) {
-                        ForEach(tables.filter { $0.source == source && (filter.isEmpty || InterfaceLanguage.matches($0.name + $0.area, filter)) }) { table in
-                            Button {
-                                if !chosen.insert(table.id).inserted { chosen.remove(table.id) }
-                            } label: {
-                                Label(table.name, systemImage: chosen.contains(table.id) ? "checkmark.square.fill" : "square")
-                            }
-                        }
-                    }
-                }
-            }.searchable(text: $filter)
-            .navigationTitle(ui("詞表"))
-            .toolbar {
-                Button(ui("全選")) { chosen = Set(tables.map(\.id)) }
-                Button(ui("清空")) { chosen = [] }
-                Button(ui("完成")) { selection = chosen.count == tables.count ? [] : chosen; dismiss() }.disabled(chosen.isEmpty)
-            }
-            .onAppear { chosen = selection.isEmpty ? Set(tables.map(\.id)) : selection }
-        }
+        var value = library.request
+        value.text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        value.tables = library.names
+        library.request = value
     }
 }
 
 private struct WordResults: View {
     let query: WordQuery
     let map: Bool
+    let directory: WordDirectory
+    @EnvironmentObject private var customPalette: CustomPalette
+    @AppStorage("colorScheme") private var palette = "atlas"
     @ObservedObject private var library = WordLibrary.shared
     @State private var matches = WordMatches()
     @State private var loading = false
     @State private var failure: String?
-    @State private var selected: WordTable?
+    @State private var selected: TablePackage?
     @State private var fit = 0
     @AppStorage("wordSpelling") private var spelling = true
     @AppStorage("baseMapStyle") private var style = "standard"
     @AppStorage(AppTypography.mapKey) private var size = 16.0
     private struct Request: Equatable { let query: WordQuery; let revision: UUID }
     var body: some View {
-        let labels = Dictionary(uniqueKeysWithValues: library.installed.map { ($0.id, $0.label) })
-        Group {
+        VStack {
             if let failure { Text(failure) }
             else if loading { ProgressView() }
             else if matches.total == 0 { Text(ui("沒有結果")); Spacer() }
             else if map {
                 NativeDialectMap(points: points, fit: fit, fontSize: size, mapStyle: style) { id in
-                    selected = library.installed.first { $0.id == id }
+                    selected = directory.byName[id]
                 }
             } else {
                 List {
                     ForEach(matches.entries) { item in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text(query.byLanguage ? labels[item.tableID] ?? "" : item.head).bold().textSelection(.enabled)
+                                if query.byLanguage { badge(item) }
+                                else { Text(item.head).bold().textSelection(.enabled) }
                                 Spacer()
                                 NavigationLink {
-                                    WordResults(query: forHead(item.head), map: true).navigationTitle(item.head)
+                                    WordResults(query: forHead(item.head), map: true, directory: directory).navigationTitle(item.head)
                                 } label: { Image(systemName: "map") }.accessibilityLabel(ui("查看地圖"))
                             }
-                            Text(query.byLanguage ? item.head : labels[item.tableID] ?? "").foregroundStyle(AppAccent.color)
+                            if query.byLanguage { Text(item.head).textSelection(.enabled) }
+                            else { badge(item) }
                             if !item.ipa.isEmpty { SystemText(item.ipa) }
                             if spelling && !item.spelling.isEmpty { SystemText(item.spelling, color: .secondaryLabel) }
                             if !item.note.isEmpty { SystemText(item.note) }
@@ -306,10 +311,11 @@ private struct WordResults: View {
                 }.listStyle(.plain)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: Request(query: query, revision: library.revision)) { await load(more: false) }
         .sheet(item: $selected) { table in
             NavigationStack {
-                WordResults(query: forPoint(table), map: false).navigationTitle(table.label)
+                WordResults(query: forPoint(table), map: false, directory: directory).navigationTitle(table.name)
                     .toolbar { Button(ui("完成")) { selected = nil } }
             }
         }
@@ -334,22 +340,21 @@ private struct WordResults: View {
         value.exact = head
         return value
     }
-    private func forPoint(_ point: WordTable) -> WordQuery {
+    private func badge(_ entry: WordEntry) -> some View {
+        LanguageBadge(name: entry.tableID, table: directory.byName[entry.tableID])
+    }
+    private func forPoint(_ point: TablePackage) -> WordQuery {
         var value = query
-        // Two archives can refer to exactly the same site. Show both sources at that coordinate.
-        let colocated = library.installed.filter { $0.location == point.location && matches.counts[$0.id] != nil }
-        value.tables = Set(colocated.map(\.id))
+        value.tables = [point.name]
         return value
     }
     private var points: [DialectPoint] {
-        var seen = Set<TableLocation>()
-        let groups = Dictionary(grouping: library.installed.filter { matches.counts[$0.id] != nil }, by: \.location)
-        return library.installed.compactMap { table in
-            guard let location = table.location, location.valid, matches.counts[table.id] != nil,
-                  seen.insert(location).inserted else { return nil }
-            let count = (groups[location] ?? []).reduce(0) { $0 + (matches.counts[$1.id] ?? 0) }
-            return DialectPoint(id: table.id, name: table.name, longitude: location.longitude, latitude: location.latitude,
-                                color: table.source == .atlas ? "#8C548C" : "#167D80", reading: String(count))
+        directory.packages.compactMap { table in
+            guard let count = matches.counts[table.name],
+                  var point = DialectPoint.make(table, grouping: palette == "dictionary" ? .dictionary : .atlas,
+                                                reading: String(count)) else { return nil }
+            if let color = customPalette.colors[table.name] { point.color = color }
+            return point
         }
     }
 }

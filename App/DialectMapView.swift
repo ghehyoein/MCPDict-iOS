@@ -99,16 +99,19 @@ struct DialectMapView: View {
         NavigationStack {
             observedContent.appPageStyle()
                 .navigationTitle(ui("語言地圖")).navigationBarTitleDisplayMode(.inline)
-                .toolbar { if !words { mapToolbar } }
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) { WordModeButton(words: $words) }
+                    if !words { mapToolbar }
+                }
                 .task { await model.start(); if model.catalog == nil { await model.loadCatalog() } }
                 .onChange(of: model.installed?.databaseFile) { _, _ in resetResults() }
         }
     }
     private var observedContent: some View {
         VStack(spacing: 8) {
-            LookupModes(mode: $mode, words: $words).padding(.horizontal)
-            if words { WordSearchScreen(map: true) { EmptyView() } }
+            if words { WordSearchScreen(map: true) }
             else {
+            LookupModes(mode: $mode).padding(.horizontal)
             searchBar
             SelectionMenuButton(count: names.count, entryID: menuOpen ? "" : "mapLanguageSelection", expanded: $selector.expanded)
                 .opacity(menuOpen ? 0 : 1).allowsHitTesting(!menuOpen).accessibilityHidden(menuOpen)
@@ -160,7 +163,6 @@ struct DialectMapView: View {
                     TextField(ui(mode == .character ? "請輸入漢字" : mode == .pronunciation ? "請輸入讀音" : "請輸入註釋"), text: $character).textFieldStyle(.roundedBorder).focused($inputFocused).onSubmit { Task { await query() } }
                     ReadingMarkerHelpButton()
                     Button(ui("查詢")) { Task { await query() } }.disabled(querying).buttonStyle(.borderless)
-                    Button(ui("清除")) { character = ""; resetResults() }.foregroundStyle(.red).buttonStyle(.borderless)
                 }.queryHistoryAnchor("map").padding(.horizontal)
         }
     }

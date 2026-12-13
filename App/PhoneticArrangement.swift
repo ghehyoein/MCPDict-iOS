@@ -1,85 +1,123 @@
 import SwiftUI
+import JavaScriptCore
 
-struct PhoneticArrangement: View {
-    let rows: [Reading]
-    let byInitial: Bool
-    @EnvironmentObject private var model: AppModel
-    @State private var sections = [SectionData]()
-    @State private var error: String?
-    private struct Key: Equatable {
-        let rows: [Reading]
-        let initial: Bool
+struct PhoneticKey: Equatable {
+    let revision, tables: Int
+    let character: String
+    let initial: Bool
+}
+
+struct PhoneticOutput {
+    struct Item: Identifiable {
+        let id: Int
+        let reading: Reading
+        let title: String?
+        let base: String?
+        let tone: String
+        let count: Int
     }
+    var key: PhoneticKey?
+    var items = [Item]()
+    var failure: String?
+}
+
+// One bounded cache for the current result. Switching between initial and final
+// reuses the same syllable analysis. No JS or sorting on the main actor.
+actor PhoneticSorter {
     private struct Match: Decodable {
-        let index: Int
-        let group, base, tone: String
+        let group, final, base, tone: String
     }
     private struct Bucket: Hashable {
-        let base, tone: String
+        let title, base, tone: String
     }
-    private struct SectionData {
-        let title: String
-        let buckets: [(Bucket, [Reading])]
-    }
-    var body: some View {
-        Group {
-            if let error { Text(error) }
-            else if rows.isEmpty { Text(ui("沒有結果")) }
-            else if sections.isEmpty { ProgressView() }
-            ForEach(sections, id: \.title) { section in
-                Text(section.title).font(.title3.bold()).frame(maxWidth: .infinity)
-                ForEach(section.buckets, id: \.0) { bucket, readings in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            SystemText(bucket.base).font(.headline)
-                            Text(bucket.tone + " (\(readings.count))").foregroundStyle(.secondary)
-                        }
-                        ForEach(Array(readings.enumerated()), id: \.offset) { _, reading in
-                            HStack {
-                                Button { model.tableDetail = model.table(named: reading.language) } label: {
-                                    LanguageBadge(name: reading.language, table: model.table(named: reading.language))
-                                }.buttonStyle(.borderless)
-                                VStack(alignment: .leading) {
-                                    if model.resultMode == .pronunciation { SystemText(reading.characters) }
-                                    PronunciationView(raw: reading.pronunciation, table: model.table(named: reading.language), wrapReadings: true)
-                                    if !reading.displayNote.isEmpty { SystemText(reading.displayNote, color: .secondaryLabel) }
-                                }
-                                Spacer()
-                                DictionaryReadingActions(reading: reading)
-                            }
-                        }
-                    }
+    private var cachedKey: PhoneticKey?
+    private var expanded = [Reading]()
+    private var matches = [Match]()
+
+    func arrange(_ rows: [Reading], tables: [TablePackage], key: PhoneticKey) throws -> [PhoneticOutput.Item] {
+        try Task.checkCancellation()
+        if cachedKey?.revision != key.revision || cachedKey?.character != key.character || cachedKey?.tables != key.tables {
+            cachedKey = nil
+            matches = []
+            expanded = []
+            guard !rows.isEmpty else { return [] }
+            let context = try NativeAnalysisEngine.makeContext()
+            var configs = [String: String]()
+            for table in tables { configs[table.name] = table.metadata?["聲調"] ?? "" }
+            for row in rows {
+                for part in row.pronunciation.components(separatedBy: "\t") {
+                    expanded.append(Reading(id: row.id, characters: row.characters, language: row.language,
+                                            pronunciation: part, note: row.note))
                 }
             }
-        }.task(id: Key(rows: rows, initial: byInitial)) { await arrange() }
-    }
-    private func arrange() async {
-        error = nil
-        sections = []
-        guard !rows.isEmpty else { return }
-        let dialects = Set(rows.map(\.language)).map { name in
-            ["label": name, "formatKey": ReadingFormatEngine.key(for: name) ?? "",
-             "toneConfig": model.table(named: name)?.metadata?["聲調"] ?? ""]
-        }
-        let expanded = rows.flatMap { row in
-            row.pronunciation.components(separatedBy: "\t").map {
-                Reading(id: row.id, characters: row.characters, language: row.language, pronunciation: $0, note: row.note)
+            for start in stride(from: 0, to: expanded.count, by: 256) {
+                try Task.checkCancellation()
+                let batch = expanded[start...].prefix(256)
+                let parsed: [Match] = try autoreleasepool {
+                    let languages = Set(batch.map(\.language)).map { name in
+                        ["label": name, "formatKey": ReadingFormatEngine.key(for: name) ?? "", "toneConfig": configs[name] ?? ""]
+                    }
+                    let input: [String: Any] = ["kind": "arrangement", "byInitial": true, "dialects": languages,
+                        "rows": batch.map { ["language": $0.language, "reading": $0.pronunciation] }]
+                    let data = try NativeAnalysisEngine.evaluate(JSONSerialization.data(withJSONObject: input), in: context)
+                    return try JSONDecoder().decode([Match].self, from: data)
+                }
+                guard parsed.count == batch.count else { throw DictionaryFailure(message: "Incomplete syllable analysis") }
+                matches += parsed
             }
+            cachedKey = key
         }
-        do {
-            let input: [String: Any] = ["kind": "arrangement", "byInitial": byInitial, "dialects": dialects,
-                                        "rows": expanded.map { ["language": $0.language, "reading": $0.pronunciation] }]
-            let data = try await NativeAnalysisEngine.run(JSONSerialization.data(withJSONObject: input))
-            let matches = try JSONDecoder().decode([Match].self, from: data)
+        try Task.checkCancellation()
+        var groups = [Bucket: [Int]]()
+        for (index, match) in matches.enumerated() {
+            let bucket = Bucket(title: key.initial ? match.group : match.final, base: match.base, tone: match.tone)
+            groups[bucket, default: []].append(index)
+        }
+        let keys = groups.keys.sorted { ($0.title, $0.base, $0.tone) < ($1.title, $1.base, $1.tone) }
+        var result = [PhoneticOutput.Item]()
+        result.reserveCapacity(matches.count)
+        var previous: String?
+        for bucket in keys {
             try Task.checkCancellation()
-            let groups = Dictionary(grouping: matches, by: \.group)
-            sections = groups.keys.sorted().map { group in
-                let buckets = Dictionary(grouping: groups[group]!) { Bucket(base: $0.base, tone: $0.tone) }
-                let keys = buckets.keys.sorted { ($0.base, $0.tone) < ($1.base, $1.tone) }
-                return SectionData(title: group, buckets: keys.map { key in
-                    (key, buckets[key]!.map { expanded[$0.index] })
-                })
+            guard let indices = groups[bucket] else { continue }
+            for index in indices {
+                result.append(.init(id: index, reading: expanded[index], title: bucket.title == previous ? nil : bucket.title,
+                                    base: index == indices.first ? bucket.base : nil, tone: bucket.tone, count: indices.count))
+                previous = bucket.title
             }
-        } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
+        return result
+    }
+}
+
+struct PhoneticRow: View {
+    let item: PhoneticOutput.Item
+    @EnvironmentObject private var model: AppModel
+    var body: some View {
+        let reading = item.reading
+        let table = model.table(named: reading.language)
+        VStack(alignment: .leading, spacing: 6) {
+            if let title = item.title {
+                Text(title).font(.title3.bold()).frame(maxWidth: .infinity).accessibilityIdentifier("phoneticGroup")
+            }
+            if let base = item.base {
+                HStack {
+                    SystemText(base).font(.headline)
+                    Text(item.tone + " (\(item.count))").foregroundStyle(.secondary)
+                }
+            }
+            HStack {
+                Button { model.tableDetail = table } label: {
+                    LanguageBadge(name: reading.language, table: table)
+                }.buttonStyle(.borderless)
+                VStack(alignment: .leading) {
+                    if model.resultMode == .pronunciation { SystemText(reading.characters) }
+                    PronunciationView(raw: reading.pronunciation, table: table, wrapReadings: true)
+                    if !reading.displayNote.isEmpty { SystemText(reading.displayNote, color: .secondaryLabel) }
+                }
+                Spacer()
+                DictionaryReadingActions(reading: reading)
+            }
+        }
     }
 }

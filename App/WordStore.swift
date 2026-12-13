@@ -2,7 +2,6 @@ import Foundation
 
 enum WordSource: String, Codable, CaseIterable {
     case mcp = "MCPDict", atlas = "方音圖鑑"
-    var title: String { self == .mcp ? "MCPDict" : contentUI(rawValue) }
 }
 
 struct WordTable: Codable, Identifiable, Hashable {
@@ -13,7 +12,7 @@ struct WordTable: Codable, Identifiable, Hashable {
     var file: String?
     var count: Int?
     var id: String { source.rawValue + "/" + name }
-    var label: String { name + " · " + source.title }
+    var metadata: [String: String]?
 }
 
 struct WordEntry: Identifiable {
@@ -27,7 +26,8 @@ struct WordEntry: Identifiable {
 
 struct WordQuery: Equatable {
     var text = ""
-    var tables = Set<String>()
+    var tables: Set<String>?
+    var pointNames = [String: String]()
     var byLanguage = false
     var exact: String?
 }
@@ -45,7 +45,7 @@ enum WordFeed {
             let location_name: String
             let longitude, latitude: Double
             let entry_count: Int
-            let province, city, county, atlas_region, yindian_region: String?
+            let province, city, county, town, administrative_village, natural_village, atlas_region, yindian_region: String?
         }
         let points: [Point]
     }
@@ -82,7 +82,11 @@ enum WordFeed {
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                 return WordTable(source: source, name: point.location_name,
                                  location: TableLocation(longitude: point.longitude, latitude: point.latitude),
-                                 area: area, count: point.entry_count)
+                                 area: area, count: point.entry_count, metadata: [
+                                    "省": point.province ?? "", "市": point.city ?? "", "縣": point.county ?? "",
+                                    "鎮": point.town ?? "", "村": point.administrative_village ?? "", "自然村": point.natural_village ?? "",
+                                    "地圖集二分區": point.atlas_region ?? "", "音典分區": point.yindian_region ?? ""
+                                 ])
             }
         }
         struct Commit: Decodable { let sha: String }
@@ -96,7 +100,8 @@ enum WordFeed {
             guard let file = fields["文件名"] as? String, file.hasSuffix(".tsv"), !file.contains("/") else { throw invalid }
             let area = ["地點", "地圖集二分區", "音典分區"].compactMap { fields[$0] as? String }.joined(separator: " · ")
             return WordTable(source: source, name: name, location: TableLocation.parse(fields["經緯度"] as? String ?? ""),
-                             area: area, file: base.appendingPathComponent("data").appendingPathComponent(file).absoluteString)
+                             area: area, file: base.appendingPathComponent("data").appendingPathComponent(file).absoluteString,
+                             metadata: UpstreamTables.metadataStrings(fields))
         }
     }
 
@@ -218,9 +223,12 @@ actor WordStore {
         let db = try database()
         db.enableCancellation()
         var clauses = [String](), args = [String]()
-        if !query.tables.isEmpty {
-            clauses.append("source IN (SELECT value FROM json_each(?))")
-            args.append(String(decoding: try JSONEncoder().encode(query.tables), as: UTF8.self))
+        let points = query.pointNames.isEmpty ? WordDirectory(try installed(), reference: []).pointNames : query.pointNames
+        _ = try db.rows("CREATE TEMP TABLE lookup (archive TEXT PRIMARY KEY, point TEXT NOT NULL)")
+        try db.batch("INSERT INTO lookup VALUES (?,?)") { insert in
+            for (id, point) in points where query.tables?.contains(point) ?? true {
+                try insert([id, point])
+            }
         }
         if let exact = query.exact {
             clauses.append("head=?")
@@ -231,17 +239,21 @@ actor WordStore {
             args.append(normalized(String(part)))
         }
         let filter = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
-        let order = query.byLanguage ? "source,head,rowid" : "head,source,rowid"
+        // Union before counts and pagination. Keep variants in pronunciation,
+        // definition and spelling, even when the headword is identical.
+        let union = "(SELECT min(w.rowid) AS entryID,point,head,ipa,note,spelling FROM lookup JOIN words w ON w.source=archive"
+            + filter + " GROUP BY point,head,ipa,note,spelling)"
+        let order = query.byLanguage ? "point,head,entryID" : "head,point,entryID"
         var matches = WordMatches()
         if offset == 0 {
-            for row in try db.rows("SELECT source,count(*) AS n FROM words" + filter + " GROUP BY source", args) {
-                if let id = row["source"] { matches.counts[id] = Int(row["n"] ?? "") }
+            for row in try db.rows("SELECT point,count(*) AS n FROM " + union + " GROUP BY point", args) {
+                if let id = row["point"] { matches.counts[id] = Int(row["n"] ?? "") }
             }
         }
         guard limit > 0 else { return matches }
-        let sql = "SELECT rowid,source,head,ipa,note,spelling FROM words" + filter + " ORDER BY " + order + " LIMIT ? OFFSET ?"
+        let sql = "SELECT * FROM " + union + " ORDER BY " + order + " LIMIT ? OFFSET ?"
         matches.entries = try db.rows(sql, args + [String(limit), String(offset)]).map { row in
-            guard let id = Int64(row["rowid"] ?? ""), let table = row["source"], let head = row["head"] else {
+            guard let id = Int64(row["entryID"] ?? ""), let table = row["point"], let head = row["head"] else {
                 throw WordFeed.invalid
             }
             return WordEntry(id: id, tableID: table, head: head, ipa: row["ipa"] ?? "",

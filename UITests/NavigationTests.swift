@@ -297,7 +297,9 @@ final class NavigationTests: XCTestCase {
         app.buttons["selectAllLanguages"].tap(); app.buttons["finishLanguages"].tap()
         func query(_ hint: String, _ value: String) {
             let field = app.textFields[hint]
-            field.tap(); field.typeText(value); app.buttons["查詢"].tap()
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+            if hint != "請輸入漢字" { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2)) }
+            field.typeText(value); app.buttons["查詢"].tap()
         }
         let mark = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24)).firstMatch
         query("請輸入漢字", "中输")
@@ -307,12 +309,10 @@ final class NavigationTests: XCTestCase {
         app.segmentedControls.buttons["發音"].tap()
         XCTAssertEqual(app.textFields.firstMatch.value as? String, "中输")
         XCTAssertEqual(mark.label, "su1")
-        app.buttons["清除"].tap()
         query("請輸入讀音", "u1")
         XCTAssertTrue(mark.waitForExistence(timeout: 8))
         XCTAssertTrue(mark.label.contains("输") && mark.label.contains("輸"))
         app.segmentedControls.buttons["註釋"].tap()
-        app.buttons["清除"].tap()
         query("請輸入註釋", "運送貨物的完整註釋")
         XCTAssertTrue(app.buttons["輸"].waitForExistence(timeout: 8))
         app.buttons["輸"].tap()

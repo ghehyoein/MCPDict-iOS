@@ -79,7 +79,8 @@ final class AppModel: ObservableObject {
     @Published var installed: TableInstallation? { didSet { rebuildTableLookup() } }
     @Published var catalog: TableCatalog? { didSet { rebuildTableLookup() } }
     @Published var languages = [String]() { didSet { if selectedLanguages == nil { selectedLanguageNames = Set(languages) } } }
-    @Published var results = [Reading]() { didSet { characterGroupCache = [:]; homophoneCache = nil } }
+    private(set) var resultRevision = 0
+    @Published var results = [Reading]() { didSet { resultRevision += 1; characterGroupCache = [:]; homophoneCache = nil } }
     @Published var resultMode: SearchMode = .character
     @Published var resultQuery = ""
     @Published var resultCharacters = [String]()
@@ -648,13 +649,32 @@ struct SearchView: View {
     @EnvironmentObject var model: AppModel
     var body: some View {
         NavigationStack {
-            if model.dictionaryWords {
-                WordSearchScreen(map: false) {
-                    LookupModes(mode: $model.mode, words: $model.dictionaryWords).padding(.horizontal)
-                }
-            } else {
-                dictionaryBody
+            VStack(spacing: 0) {
+                if model.dictionaryWords { WordSearchScreen(map: false) }
+                else { dictionaryBody }
+            }.toolbar {
+                ToolbarItem(placement: .topBarLeading) { WordModeButton(words: $model.dictionaryWords) }
             }
+        }
+    }
+
+    @State private var phonetics = PhoneticOutput()
+    @State private var sorter = PhoneticSorter()
+    private var phoneticKey: PhoneticKey? {
+        guard arrangement == "initial" || arrangement == "final", !model.resultQuery.isEmpty else { return nil }
+        return PhoneticKey(revision: model.resultRevision, tables: model.tableRevision,
+                           character: model.selectedResultCharacter, initial: arrangement == "initial")
+    }
+    @MainActor private func arrange(_ key: PhoneticKey?) async {
+        guard let key else { phonetics = PhoneticOutput(); return }
+        guard phonetics.key != key else { return }
+        let rows = model.resultMode == .pronunciation ? model.results : model.characterGroups(key.character).flatMap(\.readings)
+        do {
+            let items = try await sorter.arrange(rows, tables: model.availableTables, key: key)
+            guard !Task.isCancelled, key == phoneticKey else { return }
+            phonetics = PhoneticOutput(key: key, items: items)
+        } catch {
+            if !Task.isCancelled && key == phoneticKey { phonetics = PhoneticOutput(key: key, failure: error.localizedDescription) }
         }
     }
     private var dictionaryBody: some View {
@@ -662,15 +682,13 @@ struct SearchView: View {
             List {
                 Group {
                 Section {
-                    if !compact { LookupModes(mode: $model.mode, words: $model.dictionaryWords) }
+                    if !compact { LookupModes(mode: $model.mode) }
                     HStack {
-                        TextField(ui("漢字、U+4E2D 或原始讀音"), text: $model.query).textFieldStyle(.roundedBorder)
+                        TextField(ui("漢字、U+4E2D 或原始讀音"), text: $model.query)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                             .focused($searchFocused).onSubmit { submitQuery() }
                         ReadingMarkerHelpButton()
                         Button(ui("查詢")) { submitQuery() }.disabled(model.searching).buttonStyle(.borderless)
-                        Button(ui("刪除")) { searchFocused = false; model.clearInput() }
-                            .foregroundStyle(.red).buttonStyle(.borderless).accessibilityIdentifier("clearDictionaryInput")
                     }.queryHistoryAnchor("dictionary")
                     if !compact { LanguageSelectionPanel(tables: model.installed?.tables ?? [], names: Binding(get: { model.selectedLanguageNames }, set: { model.selectLanguages($0) }), state: selector, entryID: "dictionaryLanguageSelection", finished: { if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { submitQuery() } }) }
                 }
@@ -686,6 +704,7 @@ struct SearchView: View {
                 }.listRowSeparator(.hidden).listSectionSeparator(.hidden)
             }.appPageStyle()
             .listStyle(.plain)
+            .task(id: phoneticKey) { [key = phoneticKey] in await arrange(key) }
             .queryHistoryOverlay("dictionary", presented: Binding(get: { searchFocused }, set: { searchFocused = $0 })) { entry in
                 model.query = entry.query; model.mode = SearchMode(rawValue: entry.mode) ?? .character; submitQuery()
             }
@@ -725,7 +744,12 @@ struct SearchView: View {
                         }
                         if !model.resultQuery.isEmpty {
                             if arrangement == "initial" || arrangement == "final" {
-                                PhoneticArrangement(rows: hasCharacters ? model.characterGroups(current).flatMap(\.readings) : model.results, byInitial: arrangement == "initial")
+                                if phonetics.key != phoneticKey { ProgressView() }
+                                else if let failure = phonetics.failure { Text(failure) }
+                                else if phonetics.items.isEmpty { Text(ui("沒有結果")) }
+                                else {
+                                    ForEach(phonetics.items) { item in PhoneticRow(item: item) }
+                                }
                             } else if arrangement != "list" { DictionaryResultTable(languagesAsRows: arrangement == "horizontal", viewportHeight: viewport.height) }
                             else if merged { MergedNotesView(rows: model.results) }
                             else if hasCharacters { CharacterResultsView(current: current) }

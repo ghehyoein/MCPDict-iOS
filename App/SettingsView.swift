@@ -14,6 +14,7 @@ struct SettingsView: View {
             Form {
                 Section {
                     NavigationLink { DataView() } label: { Text(ui("字表下載")) }
+                    NavigationLink(ui("詞表下載")) { WordDownloads() }
                 }
                 Section {
                     NavigationLink { ReferenceSettingsView() } label: { Text(ui("字頭資料顯示")).foregroundStyle(.primary) }

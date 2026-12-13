@@ -4,6 +4,7 @@ struct DictionaryLookupSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var model: AppModel
     @StateObject private var selector = LanguageSelectionState(namespace: "dictionaryInput")
+    @FocusState private var focused: Bool
     @State private var input: String
     @State private var field = "全部辭典"
     @State private var language = ""
@@ -19,41 +20,80 @@ struct DictionaryLookupSheet: View {
         self.choose = choose
     }
     var body: some View {
-        List {
-            Picker(ui("查詢方式"), selection: $field) {
-                ForEach(["全部辭典"] + CharacterReference.books + CharacterReference.fields + ["讀音候選"], id: \.self) {
-                    Text(CharacterReference.books.contains($0) ? contentUI($0) : ui($0)).tag($0)
-                }
-            }
-            if field == "讀音候選" {
-                SingleLanguageSelectionPanel(tables: model.installed?.tables ?? [], language: $language,
-                    state: selector, entryID: "inputReadingLanguage")
-            }
+        VStack(spacing: 12) {
             HStack {
                 TextField(ui("查詢"), text: $input).textInputAutocapitalization(.never)
-                    .autocorrectionDisabled().onSubmit { search() }.accessibilityIdentifier("lookupInput")
+                    .autocorrectionDisabled().focused($focused).submitLabel(.search)
+                    .onSubmit { search() }.accessibilityIdentifier("lookupInput")
                 Button(ui("查詢")) { search() }.accessibilityIdentifier("lookupSubmit")
-                    .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (field == "讀音候選" && language.isEmpty))
-            }
-            if busy { ProgressView() }
+                    .disabled(busy || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (field == "讀音候選" && language.isEmpty))
+            }.padding(.horizontal).padding(.top, 8)
+            VStack(spacing: 8) {
+                HStack {
+                    Label(ui("查詢方式"), systemImage: "book")
+                    Spacer()
+                    Picker(ui("查詢方式"), selection: $field) {
+                        Text(ui("全部辭典")).tag("全部辭典")
+                        Section {
+                            ForEach(CharacterReference.books, id: \.self) { Text(contentUI($0)).tag($0) }
+                        }
+                        Section {
+                            ForEach(CharacterReference.fields, id: \.self) { Text(ui($0)).tag($0) }
+                        }
+                        Text(ui("讀音候選")).tag("讀音候選")
+                    }.labelsHidden().pickerStyle(.menu)
+                }
+                if field == "讀音候選" {
+                    SingleLanguageSelectionPanel(tables: model.installed?.tables ?? [], language: $language,
+                        state: selector, entryID: "inputReadingLanguage")
+                }
+            }.padding(12).appPanelBackground(radius: 14).padding(.horizontal)
             if let failure { Text(failure).foregroundStyle(.secondary) }
-            ForEach(hits.indices, id: \.self) { i in
-                let hit = hits[i]
-                let hz = hit["hz"] ?? "", value = hit["value"] ?? ""
-                Button {
-                    dismiss()
-                    choose(field == "讀音候選" ? value : hz, field == "讀音候選" ? language : nil)
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(hz).font(.headline)
-                        Text((field == "全部辭典" ? contentUI(hit["field"] ?? "") + " · " : "") + value)
-                            .foregroundStyle(.secondary).lineLimit(4)
+            if busy { ProgressView() }
+            if hits.isEmpty && !busy && failure == nil {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 124), spacing: 12)], spacing: 12) {
+                        ForEach(CharacterReference.books, id: \.self) { book in
+                            Button {
+                                field = book
+                                focused = true
+                            } label: {
+                                VStack(spacing: 10) {
+                                    Image(systemName: field == book ? "book.fill" : "book.closed")
+                                        .font(.title2).foregroundStyle(AppAccent.color)
+                                    Text(contentUI(book)).font(.subheadline.weight(.medium)).multilineTextAlignment(.center)
+                                }.frame(maxWidth: .infinity, minHeight: 90).appPanelBackground(radius: 14)
+                            }.buttonStyle(.plain)
+                        }
+                    }.padding(.horizontal)
+                }
+            } else {
+                List {
+                    ForEach(hits.indices, id: \.self) { i in
+                        let hit = hits[i]
+                        let hz = hit["hz"] ?? "", value = hit["value"] ?? ""
+                        Button {
+                            dismiss()
+                            choose(field == "讀音候選" ? value : hz, field == "讀音候選" ? language : nil)
+                        } label: {
+                            HStack(alignment: .top, spacing: 14) {
+                                Text(hz).font(.title.bold()).foregroundStyle(AppAccent.color)
+                                    .frame(minWidth: 46, minHeight: 46)
+                                    .background(AppAccent.color.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+                                VStack(alignment: .leading, spacing: 5) {
+                                    if field == "全部辭典" { Text(contentUI(hit["field"] ?? "")).font(.caption).foregroundStyle(.secondary) }
+                                    Text(value).lineLimit(5)
+                                }
+                                Spacer(minLength: 0)
+                                Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.secondary)
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityIdentifier("lookupCandidate-" + hz)
                     }
-                }.accessibilityIdentifier("lookupCandidate-" + hz)
+                    if more { Button(ui("載入更多（每次 100 筆）")) { search(append: true) }.disabled(busy) }
+                }.listStyle(.plain).scrollDismissesKeyboard(.immediately)
             }
-            if more { Button(ui("載入更多（每次 100 筆）")) { search(append: true) }.disabled(busy) }
         }
-        .appPageStyle().navigationTitle(ui("字形與辭典檢索")).navigationBarTitleDisplayMode(.inline)
+        .appPageStyle().navigationTitle(ui("辭典查詢")).navigationBarTitleDisplayMode(.inline)
         .onChange(of: field) { _, _ in clear() }
         .onChange(of: language) { _, _ in clear() }
         .onChange(of: input) { _, _ in clear() }
@@ -63,7 +103,7 @@ struct DictionaryLookupSheet: View {
     private func search(append: Bool = false) {
         let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !busy, !query.isEmpty, field != "讀音候選" || !language.isEmpty else { return }
-        if !append { clear() }
+        if !append { focused = false; clear() }
         let request = generation, offset = hits.count, source = field, point = language
         busy = true
         Task {

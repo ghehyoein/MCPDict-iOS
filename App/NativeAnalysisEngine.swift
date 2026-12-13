@@ -5,20 +5,26 @@ import JavaScriptCore
 enum NativeAnalysisEngine {
     static func run(_ data: Data) async throws -> Data {
         try await Task.detached(priority: .userInitiated) {
-            guard let url = Bundle.main.url(forResource: "app", withExtension: "js", subdirectory: "YindianTools"),
-                  let context = JSContext() else { throw DictionaryFailure(message: "Analysis engine unavailable") }
-            if let formatURL = Bundle.main.url(forResource: "ReadingFormats", withExtension: "js"),
-               let dataURL = Bundle.main.url(forResource: "ReadingFormatsData", withExtension: "json") {
-                context.setObject(try JSONSerialization.jsonObject(with: Data(contentsOf: dataURL)), forKeyedSubscript: "FORMAT_DATA" as NSString)
-                context.evaluateScript(try String(contentsOf: formatURL, encoding: .utf8))
-            }
-            context.evaluateScript(try String(contentsOf: url, encoding: .utf8))
-            if let error = context.exception { throw DictionaryFailure(message: error.toString()) }
-            let input = try JSONSerialization.jsonObject(with: data)
-            guard let result = context.objectForKeyedSubscript("nativeAnalysis")?.call(withArguments: [input]), context.exception == nil,
-                  let value = result.toObject() else { throw DictionaryFailure(message: context.exception?.toString() ?? "Analysis failed") }
-            return try JSONSerialization.data(withJSONObject: value)
+            try evaluate(data, in: makeContext())
         }.value
+    }
+    static func makeContext() throws -> JSContext {
+        guard let url = Bundle.main.url(forResource: "app", withExtension: "js", subdirectory: "YindianTools"),
+              let context = JSContext() else { throw DictionaryFailure(message: "Analysis engine unavailable") }
+        if let formatURL = Bundle.main.url(forResource: "ReadingFormats", withExtension: "js"),
+           let dataURL = Bundle.main.url(forResource: "ReadingFormatsData", withExtension: "json") {
+            context.setObject(try JSONSerialization.jsonObject(with: Data(contentsOf: dataURL)), forKeyedSubscript: "FORMAT_DATA" as NSString)
+            context.evaluateScript(try String(contentsOf: formatURL, encoding: .utf8))
+        }
+        context.evaluateScript(try String(contentsOf: url, encoding: .utf8))
+        if let error = context.exception { throw DictionaryFailure(message: error.toString()) }
+        return context
+    }
+    static func evaluate(_ data: Data, in context: JSContext) throws -> Data {
+        let input = try JSONSerialization.jsonObject(with: data)
+        guard let result = context.objectForKeyedSubscript("nativeAnalysis")?.call(withArguments: [input]), context.exception == nil,
+              let value = result.toObject() else { throw DictionaryFailure(message: context.exception?.toString() ?? "Analysis failed") }
+        return try JSONSerialization.data(withJSONObject: value)
     }
 }
 struct EvolutionGroup: Decodable, Identifiable {

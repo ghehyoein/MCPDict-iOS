@@ -10,7 +10,7 @@ struct ToolsHomeView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 10)], spacing: 10) {
                     tile("猜方言", "location.circle") { GuessGameView(kind: .language) }
                     tile("猜字", "character.square") { GuessGameView(kind: .character) }
-                    tile("辭典查詢", "text.book.closed") {
+                    tile("辭典查詢", "book") {
                         DictionaryLookupSheet(initial: model.query) { text, language in
                             if let language {
                                 model.languageSelection.kind = .language
@@ -52,6 +52,13 @@ struct ToolsHomeView: View {
                             .overlay(alignment: .bottomTrailing) {
                                 Image(systemName: "questionmark.circle.fill").font(.caption.bold())
                                     .background(Color(uiColor: AppTheme.surface), in: Circle()).offset(x: 6, y: 4)
+                            }
+                    } else if title == "辭典查詢" {
+                        Image(systemName: icon).font(.system(size: 25, weight: .medium))
+                            .overlay(alignment: .bottomTrailing) {
+                                Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .bold))
+                                    .padding(2).background(Color(uiColor: AppTheme.surface), in: Circle())
+                                    .offset(x: 6, y: 5)
                             }
                     } else { Image(systemName: icon) }
                 }

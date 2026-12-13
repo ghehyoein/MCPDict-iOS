@@ -1686,3 +1686,9 @@ Copy readings of “%@” and sources for this language
 
 [複製「%@」的所有讀音及字表來源]
 Copy all readings of “%@” and their sources
+
+[字表]
+Character tables
+
+[尚未下載詞表]
+No word lists downloaded

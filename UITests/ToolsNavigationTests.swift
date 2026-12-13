@@ -31,6 +31,11 @@ final class ToolsNavigationTests: XCTestCase {
         app.buttons["resultArrangementMenu"].tap()
         app.buttons["呈縱向表格排列"].tap()
         XCTAssertTrue(app.scrollViews["dictionary-result-table"].exists)
+        for choice in ["按聲母排列", "按韻母排列", "按聲母排列"] {
+            app.buttons["resultArrangementMenu"].tap()
+            app.buttons[choice].tap()
+            XCTAssertTrue(app.staticTexts["phoneticGroup"].firstMatch.waitForExistence(timeout: 10))
+        }
         app.buttons["resultArrangementMenu"].tap()
         app.buttons["呈列排列"].tap()
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "dictionary-reading-示例語言點").firstMatch.waitForExistence(timeout: 10))
@@ -141,11 +146,12 @@ extension ToolsNavigationTests {
         for tab in ["字典", "地圖"] {
             XCTAssertTrue(app.tabBars.buttons[tab].waitForExistence(timeout: 15))
             app.tabBars.buttons[tab].tap()
-            let words = app.segmentedControls.buttons["詞表"]
+            let words = app.buttons["wordModeButton"]
             XCTAssertTrue(words.waitForExistence(timeout: 5))
             words.tap()
             XCTAssertTrue(app.textFields["詞語、讀音或解釋"].waitForExistence(timeout: 5))
-            app.segmentedControls.buttons["漢字"].tap()
+            XCTAssertFalse(app.buttons["詞表下載"].exists)
+            words.tap()
             XCTAssertTrue(app.buttons["查詢"].waitForExistence(timeout: 5))
         }
     }

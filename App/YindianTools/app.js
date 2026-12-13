@@ -1448,10 +1448,11 @@
       return input.rows.flatMap((row, index) => {
         const dialect = byName.get(row.language);
         const parts = analysisParts(row.reading, dialect);
-        if (!parts.length) return [{index, group: '—', base: row.reading, tone: ''}];
+        if (!parts.length) return [{index, group: '—', final: '—', base: row.reading, tone: ''}];
         return [{
           index,
           group: parts.map(p => input.byInitial ? p.initial : p.final).join(' · '),
+          final: parts.map(p => p.final).join(' · '),
           base: parts.map(p => p.base).join(' · '),
           tone: parts.map(p => dialect.toneConfig?.[p.tone]?.[3] || p.tone || '').join(' · ')
         }];
