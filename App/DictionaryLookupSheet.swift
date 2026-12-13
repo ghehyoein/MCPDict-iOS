@@ -22,6 +22,10 @@ struct DictionaryLookupSheet: View {
         _input = State(initialValue: initial)
         self.choose = choose
     }
+    private func title(_ key: String) -> String {
+        let titles = ["說文": "說文解字", "康熙": "康熙字典", "匯纂": "古音匯纂", "漢大": "漢語大字典"]
+        return ui(titles[key] ?? key)
+    }
     private var isBook: Bool { field == "全部辭典" || CharacterReference.books.contains(field) }
     private var prompt: String {
         switch field {
@@ -45,11 +49,11 @@ struct DictionaryLookupSheet: View {
                 Menu {
                     Picker(ui("查詢方式"), selection: $field) {
                         Text(ui("全部辭典")).tag("全部辭典")
-                        ForEach(CharacterReference.books, id: \.self) { Text(contentUI($0)).tag($0) }
+                        ForEach(CharacterReference.books, id: \.self) { Text(title($0)).tag($0) }
                     }
                 } label: {
                     HStack {
-                        Text(isBook && field != "全部辭典" ? contentUI(field) : ui(field))
+                        Text(title(field))
                         Image(systemName: "chevron.up.chevron.down").font(.caption)
                     }
                 }.accessibilityIdentifier("lookupBooks")
@@ -80,7 +84,7 @@ struct DictionaryLookupSheet: View {
         .onChange(of: characterRange) { _, _ in clear(); search() }
         .onChange(of: language) { _, _ in clear() }
         .onChange(of: input) { _, _ in clear() }
-        .onDisappear { task?.cancel() }
+        .onDisappear { task?.cancel(); busy = false }
     }
 
     private var bookResults: some View {

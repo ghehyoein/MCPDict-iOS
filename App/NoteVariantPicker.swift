@@ -62,18 +62,18 @@ enum ResultOrdering {
         guard rows.count > 1, !ranks.isEmpty else { return rows }
         // ranks() produces contiguous indices. Preserve SQL order inside a
         // language (including prefix matches) and among all unranked rows.
-        var buckets = Array(repeating: [Reading](), count: ranks.count + 1)
-        for row in rows {
+        var buckets = Array(repeating: [Int](), count: ranks.count + 1)
+        for (i, row) in rows.enumerated() {
             let rank = ranks[row.language] ?? ranks.count
             guard buckets.indices.contains(rank) else {
                 // Imported sparse ranks are not array indices.
                 return rows.sorted { (ranks[$0.language] ?? Int.max) < (ranks[$1.language] ?? Int.max) }
             }
-            buckets[rank].append(row)
+            buckets[rank].append(i)
         }
         var sorted = [Reading]()
         sorted.reserveCapacity(rows.count)
-        for bucket in buckets { sorted.append(contentsOf: bucket) }
+        for bucket in buckets { for i in bucket { sorted.append(rows[i]) } }
         return sorted
     }
 }

@@ -20,15 +20,15 @@ struct QueryButton: View {
 
 // Bound the number of row identities List has to resolve before it can show
 // the first screen. Extend only on demand, keeping all results for copy/map.
-struct ResultRows<Element, Content: View>: View {
-    let rows: [Element]
-    @ViewBuilder let content: (Element) -> Content
+struct ResultRows<Rows: RandomAccessCollection, Content: View>: View where Rows.Index == Int {
+    let rows: Rows
+    @ViewBuilder let content: (Rows.Element) -> Content
     @State private var count = 64
 
     var body: some View {
         let end = min(count, rows.count)
         ForEach(0..<end, id: \.self) { index in
-            content(rows[index])
+            content(rows[rows.startIndex + index])
                 .onAppear {
                     if index == end - 1, count == end, end < rows.count {
                         count += 128
@@ -38,16 +38,28 @@ struct ResultRows<Element, Content: View>: View {
     }
 }
 
+// Hold offsets into an immutable snapshot. A broad IPA query may return
+// hundreds of thousands of readings, most in one-element groups.
+struct ReadingSlice: RandomAccessCollection {
+    let source: [Reading]
+    let offsets: [Int]
+    var startIndex: Int { offsets.startIndex }
+    var endIndex: Int { offsets.endIndex }
+    subscript(index: Int) -> Reading { source[offsets[index]] }
+    var language: String { first?.language ?? "" }
+}
+
 struct PreparedDictionarySearch {
     typealias Request = (String, SearchMode, String, [String]?)
     let rows: [Reading]
+    let ranks: [String: Int]
     let characters: [String]
     let groups: [String: [CharacterReadingGroup]]
-    let homophones: [[Reading]]?
-    let notes: [CharacterReadingGroup]?
+    let homophones: [ReadingSlice]?
+    let notes: [ReadingSlice]?
 
     static func run(_ request: Request, tables: [TablePackage], range: CharacterSearchRange,
-                    repository: DictionaryRepository, previous: [Reading]) async throws -> Self {
+                    repository: DictionaryRepository, previous: [Reading], cachedRanks: [String: Int]? = nil) async throws -> Self {
         let (input, mode, language, selection) = request
         try Task.checkCancellation()
         var choices = [String]()
@@ -71,32 +83,31 @@ struct PreparedDictionarySearch {
             }
         }
         try Task.checkCancellation()
-        let ranks = ResultOrdering.ranks(tables, namespace: "dictionary")
+        let ranks = cachedRanks ?? ResultOrdering.ranks(tables, namespace: "dictionary")
         let sorted = ResultOrdering.sorted(matches, ranks: ranks)
         let rows = previous.isEmpty ? sorted : previous + sorted
         try Task.checkCancellation()
-        return Self(rows: rows, characters: choices, groups: mode == .pronunciation ? [:] : CharacterResults.index(rows),
+        return Self(rows: rows, ranks: ranks, characters: choices, groups: mode == .pronunciation ? [:] : CharacterResults.index(rows),
                     homophones: mode == .pronunciation ? groupPronunciations(rows) : nil,
                     notes: mode == .note ? groupNotes(rows) : nil)
     }
 
-    static func groupPronunciations(_ rows: [Reading]) -> [[Reading]] {
+    static func groupPronunciations(_ rows: [Reading]) -> [ReadingSlice] {
         struct Key: Hashable { let language: String; let pronunciation: String }
-        var positions = [Key: Int](), groups = [[Reading]]()
-        for row in rows {
-            let key = Key(language: row.language, pronunciation: row.pronunciation)
-            if let i = positions[key] { groups[i].append(row) }
-            else { positions[key] = groups.count; groups.append([row]) }
-        }
-        return groups
+        return indexed(rows) { Key(language: $0.language, pronunciation: $0.pronunciation) }
     }
 
-    static func groupNotes(_ rows: [Reading]) -> [CharacterReadingGroup] {
-        var seen = Set<String>()
-        let grouped = Dictionary(grouping: rows, by: \.language)
-        return rows.compactMap { row in
-            guard seen.insert(row.language).inserted else { return nil }
-            return CharacterReadingGroup(character: "", language: row.language, readings: grouped[row.language] ?? [])
+    static func groupNotes(_ rows: [Reading]) -> [ReadingSlice] {
+        indexed(rows) { $0.language }
+    }
+
+    private static func indexed<Key: Hashable>(_ rows: [Reading], by key: (Reading) -> Key) -> [ReadingSlice] {
+        var positions = [Key: Int](), offsets = [[Int]]()
+        for (i, row) in rows.enumerated() {
+            let value = key(row)
+            if let group = positions[value] { offsets[group].append(i) }
+            else { positions[value] = offsets.count; offsets.append([i]) }
         }
+        return offsets.map { ReadingSlice(source: rows, offsets: $0) }
     }
 }

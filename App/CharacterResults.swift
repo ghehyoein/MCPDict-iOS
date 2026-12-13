@@ -87,7 +87,7 @@ struct MergedNotesView: View {
             Button { model.tableDetail = model.table(named: language) } label: {
                 LanguageBadge(name: language, table: model.table(named: language))
             }.buttonStyle(.borderless)
-            ResultRows(rows: group.readings) { row in
+            ResultRows(rows: group) { row in
                 VStack(alignment: .leading) {
                     HStack(alignment: .firstTextBaseline) {
                         FavoriteButton(reading: row)

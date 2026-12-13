@@ -116,9 +116,18 @@ final class AppModel: ObservableObject {
         let choices = try await CharacterRangeIndex.shared.filter(characters, range: ranges)
         let rows = try await repository.searchAllCharacters(choices.joined(), language: language ?? scope?.2 ?? "",
                                                             languages: language.map { [$0] } ?? scope?.3)
-        let ranks = ResultOrdering.ranks(installed?.tables ?? [], namespace: "dictionary")
-        return ResultOrdering.sorted(rows, ranks: ranks)
+        let tables = installed?.tables ?? []
+        return await Task.detached(priority: .userInitiated) {
+            ResultOrdering.sorted(rows, ranks: ResultOrdering.ranks(tables, namespace: "dictionary"))
+        }.value
     }
+    private struct RankKey: Equatable {
+        let revision: Int
+        let kind: MapSearchKind
+        let grouping: TableGrouping
+        let schemes: CustomLanguageSchemes?
+    }
+    private var rankCache: (RankKey, [String: Int])?
     private var searchTask: Task<PreparedDictionarySearch, Error>?
     private var generation = 0 {
         didSet { searchTask?.cancel(); searchTask = nil }
@@ -246,9 +255,12 @@ final class AppModel: ObservableObject {
         let characterRange = CharacterSearchRange(rawValue: UserDefaults.standard.string(forKey: CharacterSearchRange.preferenceKey) ?? "") ?? .all
         let previous = more ? results : []
         let tables = installed?.tables ?? []
+        let rankKey = RankKey(revision: tableRevision, kind: languageSelection.kind, grouping: languageSelection.grouping,
+                              schemes: languageSelection.kind == .custom ? languageSelection.custom : nil)
+        let cachedRanks = rankCache?.0 == rankKey ? rankCache?.1 : nil
         let task = Task.detached(priority: .userInitiated) { [repository] in
             try await PreparedDictionarySearch.run(request, tables: tables, range: characterRange,
-                                                   repository: repository, previous: previous)
+                                                   repository: repository, previous: previous, cachedRanks: cachedRanks)
         }
         searchTask = task
         do {
@@ -256,6 +268,7 @@ final class AppModel: ObservableObject {
                 try await task.value
             } onCancel: { task.cancel() }
             guard token == generation, !Task.isCancelled else { return }
+            rankCache = (rankKey, prepared.ranks)
             results = prepared.rows
             characterGroupCache = prepared.groups
             homophoneCache = prepared.homophones
@@ -446,7 +459,7 @@ final class AppModel: ObservableObject {
         downloadTables(ids)
     }
     private var characterGroupCache = [String: [CharacterReadingGroup]]()
-    private var homophoneCache: [[Reading]]?
+    private var homophoneCache: [ReadingSlice]?
     private var savedMemberships = [ReadingContentKey: Set<UUID>]()
     func isSaved(_ reading: Reading) -> Bool {
         !notebook.selected.isEmpty && notebook.selected.isSubset(of: savedMemberships[ReadingContentKey(reading)] ?? [])
@@ -457,14 +470,14 @@ final class AppModel: ObservableObject {
         characterGroupCache[character] = groups
         return groups
     }
-    func homophoneGroups() -> [[Reading]] {
+    func homophoneGroups() -> [ReadingSlice] {
         if let homophoneCache { return homophoneCache }
         let values = PreparedDictionarySearch.groupPronunciations(results)
         homophoneCache = values
         return values
     }
-    private var noteCache: [CharacterReadingGroup]?
-    func mergedNotes() -> [CharacterReadingGroup] {
+    private var noteCache: [ReadingSlice]?
+    func mergedNotes() -> [ReadingSlice] {
         if let noteCache { return noteCache }
         let values = PreparedDictionarySearch.groupNotes(results)
         noteCache = values
@@ -661,7 +674,7 @@ struct SearchView: View {
                            character: model.selectedResultCharacter, initial: arrangement == "initial")
     }
     @MainActor private func arrange(_ key: PhoneticKey?) async {
-        guard let key else { phonetics = PhoneticOutput(); return }
+        guard let key else { phonetics = PhoneticOutput(); sorter = PhoneticSorter(); return }
         guard phonetics.key != key else { return }
         let rows = model.resultMode == .pronunciation ? model.results : model.characterGroups(key.character).flatMap(\.readings)
         do {

@@ -32,10 +32,30 @@ final class Version110Tests: XCTestCase {
         XCTAssertEqual(Array(sounds.prefix(100)), paged)
         XCTAssertEqual(sounds.count, 9918)
         XCTAssertTrue(sounds.prefix(names.count).allSatisfy { $0.pronunciation == "a1" })
+        let grouped = PreparedDictionarySearch.groupPronunciations(sounds)
+        XCTAssertEqual(grouped.count, names.count * 3)
+        XCTAssertEqual(grouped.flatMap { $0.map(\.id) }, sounds.map(\.id))
         let notes = try await repo.searchAll("詞 例", mode: .note, language: "", languages: names)
         XCTAssertEqual(PreparedDictionarySearch.groupNotes(notes).count, names.count)
         let map = try await repo.mapSearch("中", mode: .character, names: Set(names))
         XCTAssertEqual(map.groups["中"]?.count, names.count)
+    }
+
+    func testCancelledStatementDoesNotPoisonNextQuery() async throws {
+        let repo = DictionaryRepository()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let db = try SQLiteConnection(url: url, readOnly: false)
+        _ = try db.rows("CREATE VIRTUAL TABLE langs USING fts5(字組, 語言, 讀音, 註釋)")
+        _ = try db.rows("INSERT INTO langs VALUES ('中', '甲', 'tung1', '')")
+        try await repo.open(url)
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await repo.searchAllCharacters("中", language: "")
+        }
+        do { _ = try await task.value; XCTFail("Expected cancellation") } catch is CancellationError {}
+        let fresh = try await repo.searchAllCharacters("中", language: "")
+        XCTAssertEqual(fresh.count, 1)
     }
 
     func testBookRangeIsAppliedBeforePagination() async throws {

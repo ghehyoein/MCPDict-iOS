@@ -211,7 +211,7 @@ struct HomophoneResultsView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject private var selector: LanguageSelectionState
     @AppStorage("uniqueSchemeRows") private var unique = false
-    private var groups: [[Reading]] {
+    private var groups: [ReadingSlice] {
         let groups = model.homophoneGroups()
         return selector.kind == .custom ? selector.custom.inDisplayOrder(groups, language: { $0.first?.language ?? "" }, unique: unique) : groups
     }
@@ -222,7 +222,7 @@ struct HomophoneResultsView: View {
                     Button { model.tableDetail = model.table(named: first.language) } label: { LanguageBadge(name: first.language, table: model.table(named: first.language), grouping: palette == "atlas" ? .atlas : .dictionary) }.buttonStyle(.plain)
                     PronunciationView(raw: first.pronunciation, table: model.table(named: first.language), wrapReadings: true).font(.title3)
                         .textSelection(.enabled)
-                    ForEach(rows) { row in
+                    ResultRows(rows: rows) { row in
                         HStack(alignment: .top) {
                             FavoriteButton(reading: row)
                             DictionaryReadingActions(reading: row)
