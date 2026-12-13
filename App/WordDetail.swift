@@ -24,12 +24,22 @@ struct WordProfile {
         func alias(_ key: String, _ aliases: [String]) {
             if values[key] == nil { values[key] = aliases.compactMap { values[$0] }.first }
         }
-        alias("詞表來源", ["來源", "字表來源"])
+        // Resolve aliases within each source first, otherwise an Atlas
+        // citation can hide an MCPDict citation stored under an older key.
+        func collect(_ keys: [String]) -> String? {
+            var seen = Set<String>()
+            let parts = sources.compactMap { source in
+                keys.compactMap { source.metadata?[$0]?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .first { !["", "/", "null"].contains($0) }
+            }.filter { seen.insert($0).inserted }
+            return parts.isEmpty ? nil : parts.joined(separator: "\n")
+        }
+        values["詞表來源"] = collect(["詞表來源", "來源", "字表來源"])
         alias("詞表來源網址", ["來源網址", "字表來源網址"])
         alias("詞表修改情況", ["字表修改情況"])
         alias("詞表品質", ["字表品質"])
         alias("詞表品質說明", ["詞表品質説明", "字表品質説明", "字表品質說明"])
-        alias("詞表說明", ["詞表説明", "词表说明", "說明", "説明", "说明"])
+        values["詞表說明"] = collect(["詞表說明", "詞表説明", "词表说明", "說明", "説明", "说明"])
         values["名稱"] = values["語言"] ?? primary?.name ?? table.name
         if values["地點"] == nil {
             let address = ["省", "市", "縣", "鎮", "村", "自然村"].compactMap { values[$0] }.joined()
@@ -112,7 +122,12 @@ struct WordDetail: View {
         if let value = profile.fields[key], !value.isEmpty {
             let prefix = ui(key) + "："
             let url = key == "文件名" ? profile.file : WordProfile.link(profile.fields[key + "網址"])
-            SystemText(prefix + MetadataText.plain(value), boldPrefix: prefix, detectLinks: url == nil, linkURL: url)
+            if let url, value.contains("\n") {
+                SystemText(prefix + MetadataText.plain(value), boldPrefix: prefix, detectLinks: true)
+                Link(url.absoluteString, destination: url)
+            } else {
+                SystemText(prefix + MetadataText.plain(value), boldPrefix: prefix, detectLinks: url == nil, linkURL: url)
+            }
             forLinks(value)
         }
     }

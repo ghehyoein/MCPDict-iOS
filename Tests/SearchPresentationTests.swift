@@ -35,6 +35,20 @@ final class SearchPresentationTests: XCTestCase {
             }
         }
     }
+    @MainActor func testPartialCatalogAndMergedWordCredits() throws {
+        let first = WordTable(source: .mcp, name: "甲", location: nil, area: "",
+                              metadata: ["來源": "書", "說明": "舊版說明"])
+        let second = WordTable(source: .atlas, name: "甲", location: nil, area: "",
+                               metadata: ["詞表來源": "田調", "詞表說明": "附註"])
+        XCTAssertEqual(WordLibrary.missingSources(in: [first]), [.atlas])
+        XCTAssertEqual(WordLibrary.missingSources(in: [second]), [.mcp])
+        XCTAssertTrue(WordLibrary.missingSources(in: [first, second]).isEmpty)
+        let sources = [second, first]
+        let table = try XCTUnwrap(WordDirectory(sources, reference: []).byName["甲"])
+        let profile = WordProfile(table: table, archives: sources)
+        XCTAssertEqual(profile.fields["詞表來源"], "書\n田調")
+        XCTAssertEqual(profile.fields["詞表說明"], "舊版說明\n附註")
+    }
     func testMergedProfileSourcesAndTSV() async throws {
         let mcp = WordTable(source: .mcp, name: "甲", location: nil, area: "", file: "https://example.org/table.tsv",
                             metadata: ["語言": "甲話", "來源": "書", "字表來源": "備用", "字表品質説明": "備註"])

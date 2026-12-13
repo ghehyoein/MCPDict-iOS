@@ -59,6 +59,7 @@ enum WordFeed {
             let location_name: String
             let longitude, latitude: Double
             let entry_count: Int
+            let vocabulary_source, description: String?
             let province, city, county, town, administrative_village, natural_village, atlas_region, yindian_region: String?
         }
         let points: [Point]
@@ -90,7 +91,8 @@ enum WordFeed {
                                  area: area, count: point.entry_count, metadata: [
                                     "省": point.province ?? "", "市": point.city ?? "", "縣": point.county ?? "",
                                     "鎮": point.town ?? "", "村": point.administrative_village ?? "", "自然村": point.natural_village ?? "",
-                                    "地圖集二分區": point.atlas_region ?? "", "音典分區": point.yindian_region ?? ""
+                                    "地圖集二分區": point.atlas_region ?? "", "音典分區": point.yindian_region ?? "",
+                                    "詞表來源": point.vocabulary_source ?? "", "詞表說明": point.description ?? ""
                                  ])
             }
         }

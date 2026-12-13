@@ -48,12 +48,18 @@ struct WordModeButton: View {
         } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
 
-    func refresh() async {
-        guard !busy else { return }
+    static func missingSources(in catalog: [WordTable]) -> [WordSource] {
+        let available = Set(catalog.map(\.source))
+        return WordSource.allCases.filter { !available.contains($0) }
+    }
+
+    func refresh(missingOnly: Bool = false) async {
+        let sources = missingOnly ? Self.missingSources(in: catalog) : WordSource.allCases
+        guard !busy, !sources.isEmpty else { return }
         refreshing = true
         defer { refreshing = false; atlasRetry = nil }
         var errors = [String]()
-        for source in WordSource.allCases {
+        for source in sources {
             do {
                 let items = try await WordFeed.catalog(source) { until in
                     await MainActor.run { self.atlasRetry = until }
@@ -233,7 +239,11 @@ struct WordDownloads: View {
         .alert(ui("提示"), isPresented: Binding(get: { library.error != nil }, set: { if !$0 { library.error = nil } })) {
             Button(ui("好")) { library.error = nil }
         } message: { Text(library.error ?? "") }
-        .task { await library.reload(); if library.catalog.isEmpty { await library.refresh() } }
+        .task {
+            await library.reload()
+            guard !Task.isCancelled else { return }
+            await library.refresh(missingOnly: true)
+        }
         .task(id: key) {
             let value = await key.build(model.availableTables)
             guard !Task.isCancelled else { return }

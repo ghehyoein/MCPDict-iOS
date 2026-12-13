@@ -40,7 +40,17 @@ struct LanguageSelectionPanel: View {
             if alwaysExpanded || state.expanded { controls }
         }
         .onAppear { if languageOnly { state.kind = .language }; restoreInitial() }
-        .onChange(of: tables) { _, _ in restoreInitial(); syncCustom() }
+        .onChange(of: tables) { old, current in
+            if restored, state.namespace == "wordDownloads", state.kind != .custom,
+               let saved = cache.load(state.key) {
+                // Each host can finish at a different time. Restore only points
+                // newly available, keeping edits to the already visible rows.
+                let added = Set(current.map(\.name)).subtracting(old.map(\.name))
+                names.formUnion(restoredNames(saved.intersection(added)))
+            }
+            restoreInitial()
+            syncCustom()
+        }
         .onChange(of: state.custom) { _, _ in syncCustom() }
         .onChange(of: state.flags) { _, _ in syncCustom() }
         .onChange(of: state.includeTransitions) { _, _ in syncCustom() }
@@ -111,7 +121,9 @@ struct LanguageSelectionPanel: View {
     private func restoreInitial() {
         guard !restored, !tables.isEmpty else { return }
         names = state.kind == .custom ? customNames : restoredNames(cache.load(state.key) ?? names)
-        cache.save(names, for: state.key)
+        // The word catalogue can be temporarily incomplete when one host
+        // is offline. Only an explicit selection should overwrite saved points.
+        if state.namespace != "wordDownloads" { cache.save(names, for: state.key) }
         restored = true
     }
     private func restoredNames(_ saved: Set<String>) -> Set<String> {
