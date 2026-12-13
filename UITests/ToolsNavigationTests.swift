@@ -126,6 +126,7 @@ extension ToolsNavigationTests {
         let input = app.textFields["lookupInput"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         input.tap()
+        XCTAssertEqual(input.placeholderValue, "請輸入漢字")
         input.typeText("天地")
         app.buttons["lookupSubmit"].tap()
         let candidate = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "lookupCandidate-")).firstMatch
@@ -134,7 +135,7 @@ extension ToolsNavigationTests {
         candidate.tap()
         XCTAssertTrue(app.buttons["lookupOpen"].waitForExistence(timeout: 5))
         app.buttons["lookupOpen"].tap()
-        let field = app.textFields["請輸入漢字"]
+        let field = app.textFields["請輸入漢字或 Unicode 碼"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertEqual(field.value as? String, character)
     }
@@ -145,7 +146,7 @@ extension ToolsNavigationTests {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-fixture", "--reset-selection", "--dense-map-fixture", "--dense-dictionary-fixture"]
         app.launch()
-        let input = app.textFields["請輸入漢字"]
+        let input = app.textFields["請輸入漢字或 Unicode 碼"]
         XCTAssertTrue(input.waitForExistence(timeout: 15))
         input.tap()
         input.typeText("中")
@@ -172,6 +173,14 @@ extension ToolsNavigationTests {
         XCTAssertTrue(app.staticTexts["落雨"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.staticTexts.matching(identifier: "日頭").count, 1)
         XCTAssertTrue(app.staticTexts["月光"].exists)
+        app.buttons.matching(identifier: "wordPoint-示例語言點").firstMatch.tap()
+        let count = app.textViews["wordEntryCount"]
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+        XCTAssertEqual(count.label, "詞條數：3")
+        app.buttons["completeWordList"].tap()
+        XCTAssertTrue(app.textViews["落雨"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["完成"].tap()
         app.buttons["wordSearch"].tap()
         XCTAssertTrue(app.buttons["check-示例語言點"].waitForExistence(timeout: 5))
         app.buttons["finishLanguages"].tap()
@@ -181,6 +190,18 @@ extension ToolsNavigationTests {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "網上詞表 1 份 · 本地詞表 1 份")).firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["check-示例語言點"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons.matching(identifier: "check-示例語言點").count, 1)
+        let check = app.buttons["check-示例語言點"]
+        if check.value as? String != "checked" { check.tap() }
+        let remove = app.buttons["removeWords"]
+        remove.tap()
+        let confirm = app.alerts["是否確定移除所選詞表？"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.buttons["取消"].tap()
+        XCTAssertTrue(remove.isEnabled)
+        remove.tap()
+        confirm.buttons["詞表移除"].tap()
+        XCTAssertTrue(app.textViews["wordTableCounts"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textViews["wordTableCounts"].label, "網上詞表 1 份 · 本地詞表 0 份")
     }
 
     @MainActor func testWordModeOnBothTabs() {

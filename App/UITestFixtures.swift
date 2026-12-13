@@ -25,6 +25,14 @@ enum UITestFixtures {
                 }
             }
         }
+        if ProcessInfo.processInfo.arguments.contains("--grid-fixture") {
+            for (language, first) in [("甲", "k"), ("乙", "t"), ("丙", "p")] {
+                for char in ["中", "文"] {
+                    let note = char == "文" && language == "乙" ? String(repeating: "廣韻長註", count: 12) : language + char
+                    _ = try db.rows("INSERT INTO langs VALUES (?,?,?,?)", [char, language, first + "a1", note])
+                }
+            }
+        }
         if ProcessInfo.processInfo.arguments.contains("--long-results-fixture") {
             for index in 0..<35 {
                 _ = try db.rows("INSERT INTO langs VALUES (?,?,?,?)", ["中", "示例語言點", "a\(index)", String(repeating: "完整注釋內容", count: 20)])
@@ -44,6 +52,13 @@ enum UITestFixtures {
         let commit = String(repeating: "a", count: 40)
         let table = TablePackage(id: String(repeating: "a", count: 24), name: "示例語言點", fullName: "示例語言點", atlas: ["漢語", "官話", "北京"], dictionary: ["漢語"], administrative: ["北京", "", "東城", "示例街道"], source: "UI test", sourceCommit: commit, recordCount: 1, size: 100, sha256: String(repeating: "b", count: 64), url: URL(string: "https://github.com/example/data/releases/download/test/test.db")!, metadata: ["省":"北京", "市":"", "縣":"東城", "鎮":"示例街道", "維護人":"測試維護人", "簡稱":"示例語言點"], location: TableLocation(longitude: 116.4, latitude: 39.9), atlasColor: "#008080", dictionaryColor: "#008080")
         var tables = [table]
+        if ProcessInfo.processInfo.arguments.contains("--grid-fixture") {
+            tables = ["甲", "乙", "丙"].map { name in
+                TablePackage(id: name, name: name, fullName: name, atlas: ["漢語"], dictionary: ["漢語"],
+                             administrative: [], source: "UI test", sourceCommit: commit,
+                             recordCount: 2, size: 100, sha256: table.sha256, url: table.url)
+            }
+        }
         if ProcessInfo.processInfo.arguments.contains("--multi-correspondence-fixture") {
             for (index, name) in ["示例語言點乙", "示例語言點丙"].enumerated() {
                 tables.append(TablePackage(id: String(repeating: String(index + 1), count: 24), name: name, fullName: name,

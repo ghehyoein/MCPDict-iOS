@@ -3,7 +3,7 @@ import SwiftUI
 extension SearchMode {
     var prompt: String {
         switch self {
-        case .character: return ui("請輸入漢字")
+        case .character: return ui("請輸入漢字或 Unicode 碼")
         case .pronunciation: return ui("請輸入讀音")
         case .note: return ui("請輸入註釋")
         }

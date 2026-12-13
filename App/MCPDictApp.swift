@@ -8,6 +8,10 @@ struct MCPDictApp: App {
     var body: some Scene {
         WindowGroup { RootView().environmentObject(model)
             .task { CacheMaintenance.scheduled(); try? RecentDeletions.shared.prune(); await model.start() }
+            // Keep native editing, marked text, selection, and SwiftUI bindings.
+            .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { event in
+                (event.object as? UITextField)?.clearButtonMode = .whileEditing
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                 CacheMaintenance.releaseMemory()
             }
@@ -678,21 +682,22 @@ struct SearchView: View {
         guard phonetics.key != key else { return }
         let rows = model.resultMode == .pronunciation ? model.results : model.characterGroups(key.character).flatMap(\.readings)
         do {
-            let items = try await sorter.arrange(rows, tables: model.availableTables, key: key)
+            let output = try await sorter.output(rows, tables: model.availableTables, key: key)
             guard !Task.isCancelled, key == phoneticKey else { return }
-            phonetics = PhoneticOutput(key: key, items: items)
+            phonetics = output
         } catch {
             if !Task.isCancelled && key == phoneticKey { phonetics = PhoneticOutput(key: key, failure: error.localizedDescription) }
         }
     }
     private var dictionaryBody: some View {
             GeometryReader { viewport in
+            ScrollViewReader { proxy in
             List {
                 Group {
                 Section {
                     if !compact { LookupModes(mode: $model.mode) }
                     HStack {
-                        TextField(model.mode.prompt, text: $model.query)
+                        TextField(model.mode.prompt, text: $model.query).textFieldStyle(.roundedBorder)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                             .focused($searchFocused).onSubmit { submitQuery() }
                         ReadingMarkerHelpButton()
@@ -712,6 +717,15 @@ struct SearchView: View {
                 }.listRowSeparator(.hidden).listSectionSeparator(.hidden)
             }.appPageStyle()
             .listStyle(.plain)
+            .overlay(alignment: .trailing) {
+                if let key = phoneticKey, phonetics.key == key, !phonetics.groups.isEmpty, !searchFocused {
+                    PhoneticIndex(groups: phonetics.groups) { title in
+                        proxy.scrollTo(PhoneticAnchor(title: title), anchor: .top)
+                    }
+                    .id(key.initial)
+                }
+            }
+            }
             .task(id: phoneticKey) { [key = phoneticKey] in await arrange(key) }
             .queryHistoryOverlay("dictionary", presented: Binding(get: { searchFocused }, set: { searchFocused = $0 })) { entry in
                 model.query = entry.query; model.mode = SearchMode(rawValue: entry.mode) ?? .character; submitQuery()
@@ -756,7 +770,13 @@ struct SearchView: View {
                                 else if let failure = phonetics.failure { Text(failure) }
                                 else if phonetics.items.isEmpty { Text(ui("沒有結果")) }
                                 else {
-                                    ResultRows(rows: phonetics.items) { item in PhoneticRow(item: item) }
+                                    ForEach(phonetics.groups) { group in
+                                        PhoneticRow(item: phonetics.items[group.start])
+                                            .id(group.id)
+                                        ResultRows(rows: phonetics.items[(group.start + 1)..<group.end]) { item in
+                                            PhoneticRow(item: item)
+                                        }
+                                    }
                                 }
                             } else if arrangement != "list" { DictionaryResultTable(languagesAsRows: arrangement == "horizontal", viewportHeight: viewport.height) }
                             else if merged { MergedNotesView() }

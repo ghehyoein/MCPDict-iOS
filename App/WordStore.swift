@@ -13,6 +13,12 @@ struct WordTable: Codable, Identifiable, Hashable {
     var count: Int?
     var id: String { source.rawValue + "/" + name }
     var metadata: [String: String]?
+
+    func needsDownload(over local: WordTable?) -> Bool {
+        guard let local else { return true }
+        if source == .atlas { return count != local.count }
+        return file != local.file
+    }
 }
 
 struct WordEntry: Identifiable {
@@ -30,6 +36,7 @@ struct WordQuery: Equatable {
     var pointNames = [String: String]()
     var byLanguage = false
     var exact: String?
+    var sourceOrder = false
 }
 
 struct WordMatches {
@@ -251,7 +258,7 @@ actor WordStore {
         let union = "(SELECT w.rowid AS entryID" + source + "0" + filter
             + " UNION ALL SELECT min(w.rowid)" + source + "1" + filter + " GROUP BY point,head,ipa,note,spelling)"
         args = args + args
-        let order = query.byLanguage ? "point,head,entryID" : "head,point,entryID"
+        let order = query.sourceOrder ? "entryID" : (query.byLanguage ? "point,head,entryID" : "head,point,entryID")
         var matches = WordMatches()
         if offset == 0 {
             for row in try db.rows("SELECT point,count(*) AS n FROM " + union + " GROUP BY point", args) {

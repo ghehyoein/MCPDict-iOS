@@ -85,7 +85,7 @@ struct WithdrawnTablesView: View {
         }
         .appPageStyle()
         .navigationTitle(ui("已撤字表")).navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog(ui("字表移除"), isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }), titleVisibility: .visible, presenting: pendingRemoval) { table in
+        .confirmationDialog(ui("是否確定移除所選字表？"), isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }), titleVisibility: .visible, presenting: pendingRemoval) { table in
             Button(ui("字表移除"), role: .destructive) { model.removeTables([table.id]); pendingRemoval = nil }
                 .disabled(model.updating)
             Button(ui("取消"), role: .cancel) { pendingRemoval = nil }
@@ -99,21 +99,57 @@ struct TableActions: View {
     var body: some View {
         let online = model.downloadableIDs(selection)
         let local = selection.intersection(Set(model.installed?.tables.map(\.id) ?? []))
+        DownloadActions(words: false, selected: selection.count, local: local,
+                        canDownload: !online.isEmpty, updating: model.updating, downloading: model.downloading,
+                        removing: model.removing, status: model.status, completed: model.downloadedCount,
+                        progress: model.tableProgress, cancel: model.cancelDownload,
+                        install: { model.downloadTables(online) }, remove: model.removeTables)
+    }
+}
+
+struct DownloadActions: View {
+    let words: Bool
+    let selected: Int
+    let local: Set<String>
+    let canDownload, updating, downloading, removing: Bool
+    let status: String
+    let completed: Int
+    let progress: Double
+    let cancel, install: () -> Void
+    let remove: (Set<String>) -> Void
+    @State private var pending: Set<String>?
+    private var removeTitle: String { ui(words ? "詞表移除" : "字表移除") }
+    private var info: String {
+        if removing { return ui("正在移除") }
+        if downloading { return ui("已下載 \(completed) 份") }
+        return ui(updating ? status : "已選 \(selected) 份")
+    }
+
+    var body: some View {
         HStack(spacing: 10) {
             Spacer(minLength: 0)
-            SystemText(ui(model.removing ? "正在移除" : model.downloading ? "已下載 \(model.downloadedCount) 份" : model.updating ? model.status : "已選 \(selection.count) 份"), color: .white).accessibilityIdentifier("downloadCount")
-            if model.updating {
-                ProgressView(value: model.tableProgress).progressViewStyle(.linear).frame(width: 60)
-                    .accessibilityLabel(ui("字表處理進度")).accessibilityIdentifier("tableProcessingProgress")
+            SystemText(info, color: .white).accessibilityIdentifier("downloadCount")
+            if updating {
+                ProgressView(value: progress).progressViewStyle(.linear).frame(width: 60)
+                    .accessibilityLabel(ui(words ? "詞表處理進度" : "字表處理進度")).accessibilityIdentifier("tableProcessingProgress")
             }
-            if model.downloading {
-                Button(ui("取消下載")) { model.cancelDownload() }.accessibilityIdentifier("cancelDownload")
+            if downloading {
+                Button(ui("取消下載"), action: cancel).accessibilityIdentifier("cancelDownload")
             } else {
-                Button(ui("字表下載")) { model.downloadTables(online) }.disabled(model.updating || online.isEmpty).accessibilityIdentifier("downloadTables")
+                Button(ui(words ? "詞表下載" : "字表下載"), action: install)
+                    .disabled(updating || !canDownload).accessibilityIdentifier(words ? "downloadWords" : "downloadTables")
             }
-            Button(ui("字表移除"), role: .destructive) { model.removeTables(local) }.disabled(model.updating || local.isEmpty).accessibilityIdentifier("removeTables")
+            Button(removeTitle, role: .destructive) { pending = local }
+                .tint(.red).foregroundStyle(.red).disabled(updating || local.isEmpty)
+                .accessibilityIdentifier(words ? "removeWords" : "removeTables")
         }.font(.subheadline).buttonStyle(.bordered).padding(.horizontal, 10).padding(.vertical, 4)
             .background(.ultraThinMaterial).background(Color.black.opacity(0.45))
+            .alert(ui(words ? "是否確定移除所選詞表？" : "是否確定移除所選字表？"),
+                   isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+                   presenting: pending) { ids in
+                Button(removeTitle, role: .destructive) { remove(ids) }.disabled(updating)
+                Button(ui("取消"), role: .cancel) {}
+            }
     }
 }
 

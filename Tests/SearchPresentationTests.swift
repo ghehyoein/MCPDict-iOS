@@ -1,0 +1,56 @@
+import XCTest
+@testable import MCPDictIOS
+
+final class SearchPresentationTests: XCTestCase {
+    @MainActor func testTableWindowBounds() {
+        XCTAssertEqual(DictionaryResultTable.columnWindow(first: 0, width: 390, count: 0), 0..<0)
+        XCTAssertEqual(DictionaryResultTable.columnWindow(first: 0, width: 390, count: 10), 0..<10)
+        for i in [0, 500, 3305] {
+            let window = DictionaryResultTable.columnWindow(first: i, width: 390, count: 3306)
+            XCTAssertTrue(window.contains(i))
+            XCTAssertLessThan(window.count, 12)
+        }
+    }
+    func testUnicodeAndPhoneticIndex() async throws {
+        XCTAssertEqual(CharacterVariants.pickerChoices("U+4E2D"), CharacterVariants.pickerChoices("中"))
+        XCTAssertEqual(CharacterVariants.pickerChoices("u+20000").first, "𠀀")
+        let sorter = PhoneticSorter()
+        let rows = (0..<1000).map { i in
+            Reading(id: Int64(i), characters: "字", language: "甲", pronunciation: ["ka1", "tu2", "pa3", "ko4"][i % 4], note: "")
+        }
+        for initial in [true, false] {
+            let key = PhoneticKey(revision: 1, tables: 0, character: "字", initial: initial)
+            let result = try await sorter.output(rows, tables: [], key: key)
+            XCTAssertGreaterThan(result.groups.count, 1)
+            XCTAssertEqual(result.groups.flatMap { Array($0.start..<$0.end) }, Array(result.items.indices))
+            for group in result.groups {
+                XCTAssertEqual(result.items[group.start].title, group.id.title)
+            }
+        }
+    }
+    func testMergedProfileSourcesAndTSV() async throws {
+        let mcp = WordTable(source: .mcp, name: "甲", location: nil, area: "", file: "https://example.org/table.tsv",
+                            metadata: ["語言": "甲話", "來源": "書", "字表來源": "備用", "字表品質説明": "備註"])
+        let atlas = WordTable(source: .atlas, name: "甲", location: nil, area: "", count: 2, metadata: ["省": "乙"])
+        let list = [atlas, mcp]
+        let point = try XCTUnwrap(WordDirectory(list, reference: []).byName["甲"])
+        let profile = WordProfile(table: point, archives: list)
+        XCTAssertEqual(profile.fields["名稱"], "甲話")
+        XCTAssertEqual(profile.fields["詞表來源"], "書")
+        XCTAssertEqual(profile.fields["詞表品質說明"], "備註")
+        XCTAssertEqual(profile.fields["地點"], "乙")
+        XCTAssertEqual(profile.fields["文件名"], "table.tsv")
+        XCTAssertTrue(mcp.needsDownload(over: nil))
+        XCTAssertFalse(mcp.needsDownload(over: mcp))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = WordStore(url: url)
+        let row = ["字", "t", "例\n\"例\"", ""]
+        try await store.replace(mcp, rows: [row])
+        try await store.replace(atlas, rows: [row, ["文", "v", "", ""]])
+        let total = try await store.search(profile.query, limit: 0)
+        XCTAssertEqual(total.total, 2)
+        let data = try await store.exportWords(XCTUnwrap(profile.fileQuery))
+        XCTAssertEqual(String(decoding: data, as: UTF8.self), "#詞語\t音標\t解釋\t拼音\n字\tt\t\"例\n\"\"例\"\"\"\t\n")
+    }
+}

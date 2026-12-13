@@ -68,6 +68,8 @@ struct DictionaryResultTable: View {
     @AppStorage("uniqueSchemeRows") private var unique = false
     let languagesAsRows: Bool
     var viewportHeight: CGFloat = 500
+    @State private var firstColumn = 0
+    @Namespace private var gridSpace
     @State private var excluded = Set<String>()
     @State private var includeNotes = false
     @State private var exporting = false
@@ -152,25 +154,47 @@ struct DictionaryResultTable: View {
         let languages = index.visibleLanguages(for: Set(characters))
         let rows = languagesAsRows ? languages : characters
         let columns = languagesAsRows ? characters : languages
-        return ScrollView([.horizontal, .vertical]) {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                LazyHStack(alignment: .top, spacing: 0) {
-                    Text("").frame(width: 150)
-                    ForEach(columns.indices, id: \.self) { i in header(columns[i], language: !languagesAsRows).frame(width: 180).padding(8) }
-                }.background(Color(uiColor: AppTheme.inset))
-                ForEach(rows.indices, id: \.self) { i in
-                    let row = rows[i]
-                    LazyHStack(alignment: .top, spacing: 0) {
-                        header(row, language: languagesAsRows).frame(width: 134).padding(8)
-                        ForEach(columns.indices, id: \.self) { i in
-                            let column = columns[i]
-                            cell(index, language: languagesAsRows ? row : column, character: languagesAsRows ? column : row)
+        // LazyHStack can report the height of only its first cell. Measure
+        // every visible cell together, including multiline selectable notes.
+        // Pad skipped columns to keep horizontal scrolling cheap and stable.
+        return GeometryReader { viewport in
+            let window = Self.columnWindow(first: firstColumn, width: viewport.size.width, count: columns.count)
+            ScrollView([.horizontal, .vertical]) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .top, spacing: 0) {
+                        Text("").frame(width: 150)
+                        ForEach(window, id: \.self) { i in
+                            header(columns[i], language: !languagesAsRows).frame(width: 180).padding(8)
                         }
+                    }.padding(.leading, CGFloat(window.lowerBound) * 196)
+                        .background(Color(uiColor: AppTheme.inset))
+                    ForEach(rows.indices, id: \.self) { i in
+                        let row = rows[i]
+                        HStack(alignment: .top, spacing: 0) {
+                            header(row, language: languagesAsRows).frame(width: 134).padding(8)
+                            Color.clear.frame(width: CGFloat(window.lowerBound) * 196, height: 0)
+                            ForEach(window, id: \.self) { j in
+                                let column = columns[j]
+                                cell(index, language: languagesAsRows ? row : column, character: languagesAsRows ? column : row)
+                            }
+                        }.fixedSize(horizontal: false, vertical: true)
                     }
                 }
-            }
+                .frame(width: 150 + CGFloat(columns.count) * 196, alignment: .leading)
+                .onGeometryChange(for: Int.self) { geometry in
+                    max(0, Int((-geometry.frame(in: .named(gridSpace)).minX - 150) / 196))
+                } action: { firstColumn = $0 }
+            }.coordinateSpace(name: gridSpace)
         }.frame(height: max(240, viewportHeight * 0.65)).accessibilityIdentifier("dictionary-result-table")
     }
+
+    static func columnWindow(first: Int, width: CGFloat, count: Int) -> Range<Int> {
+        if count <= 24 { return 0..<count }
+        let visible = max(1, Int(ceil(width / 196)) + 1)
+        let start = min(max(0, first), max(0, count - visible))
+        return max(0, start - 3)..<min(count, start + visible + 3)
+    }
+
     private func cell(_ index: ResultTableIndex, language: String, character: String) -> some View {
         let readings = index.cells[language]?[character] ?? []
         return VStack(alignment: .leading, spacing: 6) {
@@ -181,9 +205,10 @@ struct DictionaryResultTable: View {
                     FavoriteButton(reading: reading)
                     PronunciationView(raw: reading.pronunciation, table: model.table(named: language), wrapReadings: true)
                 }
-                if !reading.displayNote.isEmpty { SystemText(reading.displayNote, color: .secondaryLabel) }
+                if !reading.displayNote.isEmpty { SystemText(reading.displayNote, color: .secondaryLabel)
+                        .fixedSize(horizontal: false, vertical: true) }
             }
-        }.frame(width: 180, alignment: .leading).padding(8)
+        }.frame(width: 180, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(8)
     }
     @ViewBuilder private func header(_ value: String, language: Bool) -> some View {
         if language {

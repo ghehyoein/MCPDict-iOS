@@ -1,0 +1,50 @@
+import XCTest
+
+final class SearchPresentationUITests: XCTestCase {
+    @MainActor func testClearAndConfirmWithoutRemoval() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection"]
+        app.launch()
+        let field = app.textFields["請輸入漢字或 Unicode 碼"]
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.tap()
+        field.typeText("U+4E2D")
+        let clear = field.buttons.firstMatch
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        clear.tap()
+        XCTAssertEqual(field.value as? String, field.placeholderValue)
+        field.typeText("U+4E2D")
+        app.buttons["查詢"].tap()
+        XCTAssertTrue(app.buttons["中"].firstMatch.waitForExistence(timeout: 8))
+        app.tabBars.buttons["設定"].tap()
+        app.buttons["字表下載"].tap()
+        app.buttons["selectAllLanguages"].tap()
+        app.buttons["removeTables"].tap()
+        let alert = app.alerts["是否確定移除所選字表？"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["取消"].tap()
+        XCTAssertTrue(app.buttons["removeTables"].isEnabled)
+    }
+
+    @MainActor func testBothTableOrientationsAndIndex() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--grid-fixture", "--reset-selection"]
+        app.launch()
+        let input = app.textFields["請輸入漢字或 Unicode 碼"]
+        XCTAssertTrue(input.waitForExistence(timeout: 15))
+        input.tap()
+        input.typeText("中文")
+        app.buttons["查詢"].tap()
+        for title in ["呈橫向表格排列", "呈縱向表格排列", "按聲母排列", "按韻母排列"] {
+            app.buttons["resultArrangementMenu"].tap()
+            app.buttons[title].tap()
+            if title.hasPrefix("呈") {
+                let note = app.textViews[String(repeating: "廣韻長註", count: 12)]
+                XCTAssertTrue(note.waitForExistence(timeout: 8))
+                XCTAssertGreaterThan(note.frame.height, 50)
+            } else {
+                XCTAssertTrue(app.staticTexts["phoneticGroup"].firstMatch.waitForExistence(timeout: 8))
+            }
+        }
+    }
+}

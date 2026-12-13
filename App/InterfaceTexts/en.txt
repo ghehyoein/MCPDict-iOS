@@ -1719,3 +1719,60 @@ Enter an input code
 
 [請輸入筆順]
 Enter the stroke sequence
+
+[請輸入漢字或 Unicode 碼]
+Enter characters or a Unicode code point
+
+[快速索引]
+Quick index
+
+[是否確定移除所選詞表？]
+Remove the selected word lists?
+
+[是否確定移除所選字表？]
+Remove the selected character tables?
+
+[已撤詞表]
+Withdrawn word lists
+
+[沒有已撤詞表]
+No withdrawn word lists
+
+[以下詞表不在目前目錄中，可能已撤下或改名。已下載資料仍保留；向左滑動可手動移除。]
+These word lists are missing from the current catalog. They may have been withdrawn or renamed. Your downloads are kept. Swipe left to remove a list.
+
+[正在取得詞表目錄…]
+Fetching word list catalog…
+
+[詞表處理進度]
+Word list progress
+
+[音典過渡分區]
+Transitional MCPDict classification
+
+[作者]
+Author
+
+[詞表來源]
+Word list source
+
+[補充閲讀]
+Further reading
+
+[發音合作人]
+Pronunciation contributors
+
+[詞表修改情況]
+Word list revisions
+
+[詞表品質]
+Word list quality
+
+[詞表品質說明]
+Word list quality notes
+
+[詞條數]
+Entry count
+
+[查看完整詞表]
+View full word list

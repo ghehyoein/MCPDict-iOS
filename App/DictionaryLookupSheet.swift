@@ -34,7 +34,7 @@ struct DictionaryLookupSheet: View {
         case "總筆畫數": return ui("請輸入總筆畫數")
         case "部首餘筆": return ui("請輸入部首餘筆")
         case "五筆畫": return ui("請輸入筆順")
-        default: return ui(isBook ? "請輸入繁體或簡體正文" : "請輸入編碼")
+        default: return ui(isBook ? "請輸入漢字" : "請輸入編碼")
         }
     }
     var body: some View {

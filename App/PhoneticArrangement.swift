@@ -7,7 +7,16 @@ struct PhoneticKey: Equatable {
     let initial: Bool
 }
 
+struct PhoneticAnchor: Hashable { let title: String }
+
 struct PhoneticOutput {
+    struct Group: Identifiable {
+        let id: PhoneticAnchor
+        let start: Int
+        var end: Int
+    }
+    var groups = [Group]()
+
     struct Item: Identifiable {
         let id: Int
         let reading: Reading
@@ -33,6 +42,19 @@ actor PhoneticSorter {
     private var cachedKey: PhoneticKey?
     private var expanded = [Reading]()
     private var matches = [Match]()
+
+    // Build jumping targets alongside the sorted results, off the main thread.
+    // Each group's first row is addressable before its remaining rows appear.
+    func output(_ rows: [Reading], tables: [TablePackage], key: PhoneticKey) throws -> PhoneticOutput {
+        let items = try arrange(rows, tables: tables, key: key)
+        var groups = [PhoneticOutput.Group]()
+        for (i, item) in items.enumerated() {
+            guard let title = item.title else { continue }
+            if !groups.isEmpty { groups[groups.count - 1].end = i }
+            groups.append(.init(id: PhoneticAnchor(title: title), start: i, end: items.count))
+        }
+        return PhoneticOutput(groups: groups, key: key, items: items)
+    }
 
     func arrange(_ rows: [Reading], tables: [TablePackage], key: PhoneticKey) throws -> [PhoneticOutput.Item] {
         try Task.checkCancellation()
@@ -118,6 +140,58 @@ struct PhoneticRow: View {
                 Spacer()
                 DictionaryReadingActions(reading: reading)
             }
-        }
+        }.padding(.trailing, 26)
+    }
+}
+
+// Sample only the labels on a crowded rail. Finger position still addresses
+// the entire sorted sequence, including sections not rendered by List yet.
+struct PhoneticIndex: View {
+    let groups: [PhoneticOutput.Group]
+    let jump: (String) -> Void
+    @State private var active: Int?
+
+    var body: some View {
+        GeometryReader { geometry in
+            let slots = min(groups.count, max(1, Int(geometry.size.height / 20)))
+            let height = min(geometry.size.height, CGFloat(slots) * 26)
+            VStack(spacing: 0) {
+                ForEach(0..<slots, id: \.self) { i in
+                    let index = Int((Double(i) * Double(groups.count - 1) / Double(max(1, slots - 1))).rounded())
+                    Text(label(index)).font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1).minimumScaleFactor(0.55)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .foregroundStyle(AppAccent.color)
+            .frame(width: 38, height: height)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                let ratio = min(1, max(0, value.location.y / max(1, height)))
+                let index = min(groups.count - 1, Int(ratio * CGFloat(groups.count)))
+                if active != index { active = index; jump(groups[index].id.title) }
+            }.onEnded { _ in active = nil })
+            .overlay(alignment: .trailing) {
+                if let active, groups.indices.contains(active) {
+                    Text(label(active)).font(.title.bold()).fixedSize().padding(12)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .offset(x: -48).allowsHitTesting(false)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityIdentifier("phoneticIndex")
+            .accessibilityLabel(ui("快速索引"))
+            .accessibilityRepresentation {
+                ForEach(groups) { group in
+                    Button(group.id.title.isEmpty ? "∅" : group.id.title) { jump(group.id.title) }
+                }
+            }
+            .frame(maxHeight: .infinity)
+        }.frame(width: 38).padding(.vertical, 12)
+    }
+
+    private func label(_ index: Int) -> String {
+        let title = groups[index].id.title
+        return title.isEmpty ? "∅" : title
     }
 }

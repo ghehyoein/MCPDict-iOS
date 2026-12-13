@@ -138,7 +138,7 @@ final class NavigationTests: XCTestCase {
     @MainActor func testTreeSelectionBlankStartAndSettings() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-fixture", "--reset-selection"]; app.launch()
-        XCTAssertEqual(app.textFields.firstMatch.value as? String, "請輸入漢字")
+        XCTAssertEqual(app.textFields.firstMatch.value as? String, "請輸入漢字或 Unicode 碼")
         tab(app, "設定").tap(); app.buttons["字表下載"].tap()
         XCTAssertFalse(app.buttons["downloadLanguageSelection"].exists)
         app.buttons["selectAllLanguages"].tap()
@@ -238,7 +238,7 @@ final class NavigationTests: XCTestCase {
         app.segmentedControls.buttons["語言"].tap()
         XCTAssertEqual(app.buttons["check-漢語"].value as? String, "checked")
         app.buttons["finishLanguages"].tap()
-        let input = app.textFields["請輸入漢字"]
+        let input = app.textFields["請輸入漢字或 Unicode 碼"]
         input.tap(); input.typeText("中")
         app.buttons["查詢"].tap()
         let reading = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24)).firstMatch
@@ -298,11 +298,11 @@ final class NavigationTests: XCTestCase {
         func query(_ hint: String, _ value: String) {
             let field = app.textFields[hint]
             field.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-            if hint != "請輸入漢字" { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2)) }
+            if hint != "請輸入漢字或 Unicode 碼" { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2)) }
             field.typeText(value); app.buttons["查詢"].tap()
         }
         let mark = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24)).firstMatch
-        query("請輸入漢字", "中输")
+        query("請輸入漢字或 Unicode 碼", "中输")
         XCTAssertTrue(app.buttons["輸"].waitForExistence(timeout: 8))
         app.buttons["輸"].tap()
         XCTAssertEqual(mark.label, "su1")
@@ -365,7 +365,7 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.segmentedControls.buttons["漢字"].isHittable)
         XCTAssertTrue(app.segmentedControls.buttons["發音"].isHittable)
         XCTAssertTrue(app.segmentedControls.buttons["註釋"].isHittable)
-        app.textFields["請輸入漢字"].tap(); app.textFields["請輸入漢字"].typeText("中")
+        app.textFields["請輸入漢字或 Unicode 碼"].tap(); app.textFields["請輸入漢字或 Unicode 碼"].typeText("中")
         app.buttons["mapLanguageSelection"].tap(); app.segmentedControls.buttons["語言"].tap()
         XCTAssertTrue(app.buttons["selectAllLanguages"].isHittable)
         XCTAssertTrue(app.buttons["finishLanguages"].isHittable)
@@ -620,7 +620,7 @@ final class NavigationTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-fixture", "--reset-selection", "--map-search-fixture"]; app.launch()
         tab(app, "地圖").tap()
-        let input = app.textFields["請輸入漢字"]
+        let input = app.textFields["請輸入漢字或 Unicode 碼"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         XCTAssertGreaterThan(app.buttons["mapLanguageSelection"].frame.minY, input.frame.maxY)
         input.tap(); input.typeText("输")
@@ -664,7 +664,7 @@ final class NavigationTests: XCTestCase {
         app.buttons["expand-漢語"].tap()
         app.navigationBars.buttons.firstMatch.tap()
         tab(app, "地圖").tap()
-        let input = app.textFields["請輸入漢字"]
+        let input = app.textFields["請輸入漢字或 Unicode 碼"]
         input.tap(); input.typeText("中")
         XCTAssertTrue(app.buttons["查詢"].isEnabled)
         app.buttons["查詢"].tap()

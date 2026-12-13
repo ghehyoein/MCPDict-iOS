@@ -40,7 +40,7 @@ final class AppearanceUITests: XCTestCase {
         capture(app, "light-language-selection")
         app.buttons["finishLanguages"].tap()
         app.tabBars.buttons["地圖"].tap()
-        let mapInput = app.textFields["請輸入漢字"]
+        let mapInput = app.textFields["請輸入漢字或 Unicode 碼"]
         XCTAssertTrue(mapInput.waitForExistence(timeout: 5))
         mapInput.tap(); mapInput.typeText("中"); app.buttons["查詢"].tap()
         let reading = app.descendants(matching: .any)["map-reading-" + String(repeating: "a", count: 24)]

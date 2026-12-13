@@ -5,7 +5,7 @@ final class Version0107UITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-fixture", "--reset-selection"]
         app.launch()
-        let input = app.textFields["請輸入漢字"]
+        let input = app.textFields["請輸入漢字或 Unicode 碼"]
         XCTAssertTrue(input.waitForExistence(timeout: 15))
         input.tap(); input.typeText("中")
         app.buttons["查詢"].tap()
@@ -29,7 +29,7 @@ final class Version0107UITests: XCTestCase {
         app.launchArguments = ["--ui-fixture", "--reset-selection"]; app.launch()
         XCTAssertTrue(app.tabBars.buttons["地圖"].waitForExistence(timeout: 15))
         app.tabBars.buttons["地圖"].tap()
-        let input = app.textFields["請輸入漢字"]
+        let input = app.textFields["請輸入漢字或 Unicode 碼"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.tap(); input.typeText("好"); app.buttons["查詢"].tap()
         let selector = app.buttons["mapLanguageSelection"]
