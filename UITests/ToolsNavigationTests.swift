@@ -165,6 +165,7 @@ extension ToolsNavigationTests {
         app.buttons["resultArrangementMenu"].tap()
         app.buttons["呈列排列"].tap()
         XCTAssertTrue(first.waitForExistence(timeout: 10))
+        if !app.segmentedControls.buttons["發音"].isHittable { app.swipeDown() }
         app.segmentedControls.buttons["發音"].tap()
         XCTAssertTrue(app.textFields["請輸入讀音"].waitForExistence(timeout: 5))
     }

@@ -7,7 +7,10 @@ struct PhoneticKey: Equatable {
     let initial: Bool
 }
 
-struct PhoneticAnchor: Hashable { let title: String }
+struct PhoneticAnchor: Hashable {
+    let title: String
+    var offset = 0
+}
 
 struct PhoneticOutput {
     struct Group: Identifiable {
@@ -16,6 +19,7 @@ struct PhoneticOutput {
         var end: Int
     }
     var groups = [Group]()
+    var blocks = [Group]()
 
     struct Item: Identifiable {
         let id: Int
@@ -53,7 +57,19 @@ actor PhoneticSorter {
             if !groups.isEmpty { groups[groups.count - 1].end = i }
             groups.append(.init(id: PhoneticAnchor(title: title), start: i, end: items.count))
         }
-        return PhoneticOutput(groups: groups, key: key, items: items)
+        // A jump to a distant group must not cause a preceding group's
+        // onAppear to insert rows above the destination. Give List stable
+        // identities for every block while keeping row creation lazy.
+        var blocks = [PhoneticOutput.Group]()
+        for group in groups {
+            try Task.checkCancellation()
+            blocks.append(.init(id: group.id, start: group.start, end: group.start + 1))
+            for start in stride(from: group.start + 1, to: group.end, by: 8) {
+                let id = PhoneticAnchor(title: group.id.title, offset: start - group.start)
+                blocks.append(.init(id: id, start: start, end: min(start + 8, group.end)))
+            }
+        }
+        return PhoneticOutput(groups: groups, blocks: blocks, key: key, items: items)
     }
 
     func arrange(_ rows: [Reading], tables: [TablePackage], key: PhoneticKey) throws -> [PhoneticOutput.Item] {

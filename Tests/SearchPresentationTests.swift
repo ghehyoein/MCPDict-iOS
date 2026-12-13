@@ -27,6 +27,9 @@ final class SearchPresentationTests: XCTestCase {
             let result = try await sorter.output(rows, tables: [], key: key)
             XCTAssertGreaterThan(result.groups.count, 1)
             XCTAssertEqual(result.groups.flatMap { Array($0.start..<$0.end) }, Array(result.items.indices))
+            XCTAssertEqual(result.blocks.flatMap { Array($0.start..<$0.end) }, Array(result.items.indices))
+            XCTAssertEqual(Set(result.blocks.map(\.id)).count, result.blocks.count)
+            XCTAssertEqual(result.blocks.filter { $0.id.offset == 0 }.map(\.id), result.groups.map(\.id))
             for group in result.groups {
                 XCTAssertEqual(result.items[group.start].title, group.id.title)
             }

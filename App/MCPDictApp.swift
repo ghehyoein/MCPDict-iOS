@@ -720,7 +720,7 @@ struct SearchView: View {
             .overlay(alignment: .trailing) {
                 if let key = phoneticKey, phonetics.key == key, !phonetics.groups.isEmpty, !searchFocused {
                     PhoneticIndex(groups: phonetics.groups) { title in
-                        proxy.scrollTo(PhoneticAnchor(title: title), anchor: .top)
+                        proxy.scrollTo(PhoneticAnchor(title: title), anchor: UnitPoint(x: 0.5, y: 0.25))
                     }
                     .id(key.initial)
                 }
@@ -770,11 +770,11 @@ struct SearchView: View {
                                 else if let failure = phonetics.failure { Text(failure) }
                                 else if phonetics.items.isEmpty { Text(ui("沒有結果")) }
                                 else {
-                                    ForEach(phonetics.groups) { group in
-                                        PhoneticRow(item: phonetics.items[group.start])
-                                            .id(group.id)
-                                        ResultRows(rows: phonetics.items[(group.start + 1)..<group.end]) { item in
-                                            PhoneticRow(item: item)
+                                    ForEach(phonetics.blocks) { block in
+                                        VStack(alignment: .leading, spacing: 20) {
+                                            ForEach(phonetics.items[block.start..<block.end]) { item in
+                                                PhoneticRow(item: item)
+                                            }
                                         }
                                     }
                                 }
