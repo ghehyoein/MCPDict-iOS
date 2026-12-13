@@ -132,13 +132,36 @@ extension ToolsNavigationTests {
         XCTAssertTrue(candidate.waitForExistence(timeout: 20))
         let character = String(candidate.identifier.dropFirst("lookupCandidate-".count))
         candidate.tap()
-        let field = app.textFields["漢字、U+4E2D 或原始讀音"]
+        XCTAssertTrue(app.buttons["lookupOpen"].waitForExistence(timeout: 5))
+        app.buttons["lookupOpen"].tap()
+        let field = app.textFields["請輸入漢字"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertEqual(field.value as? String, character)
     }
 }
 
 extension ToolsNavigationTests {
+    @MainActor func testDenseDictionaryRemainsInteractive() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection", "--dense-map-fixture", "--dense-dictionary-fixture"]
+        app.launch()
+        let input = app.textFields["請輸入漢字"]
+        XCTAssertTrue(input.waitForExistence(timeout: 15))
+        input.tap()
+        input.typeText("中")
+        app.buttons["查詢"].tap()
+        let first = app.descendants(matching: .any).matching(identifier: "dictionary-reading-點0").firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 15))
+        app.buttons["resultArrangementMenu"].tap()
+        app.buttons["按聲母排列"].tap()
+        XCTAssertTrue(app.staticTexts["phoneticGroup"].firstMatch.waitForExistence(timeout: 15))
+        app.buttons["resultArrangementMenu"].tap()
+        app.buttons["呈列排列"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        app.segmentedControls.buttons["發音"].tap()
+        XCTAssertTrue(app.textFields["請輸入讀音"].waitForExistence(timeout: 5))
+    }
+
     @MainActor func testWordUnionSelectorAndSettings() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-fixture", "--reset-selection", "--word-fixture"]
@@ -155,6 +178,7 @@ extension ToolsNavigationTests {
         app.tabBars.buttons["設定"].tap()
         XCTAssertTrue(app.buttons["詞表下載"].waitForExistence(timeout: 5))
         app.buttons["詞表下載"].tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "網上詞表 1 份 · 本地詞表 1 份")).firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["check-示例語言點"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons.matching(identifier: "check-示例語言點").count, 1)
     }
@@ -169,7 +193,7 @@ extension ToolsNavigationTests {
             let words = app.buttons["wordModeButton"]
             XCTAssertTrue(words.waitForExistence(timeout: 5))
             words.tap()
-            XCTAssertTrue(app.textFields["詞語、讀音或解釋"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.textFields["請輸入詞語、讀音、拼音或解釋"].waitForExistence(timeout: 5))
             XCTAssertFalse(app.buttons["詞表下載"].exists)
             words.tap()
             XCTAssertTrue(app.buttons["查詢"].waitForExistence(timeout: 5))

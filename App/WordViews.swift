@@ -153,6 +153,11 @@ struct WordDownloads: View {
         let online = Set(library.catalog.map(\.id))
         return DirectoryKey(tables: library.catalog + library.installed.filter { !online.contains($0.id) }, revision: model.tableRevision)
     }
+    private var summary: String {
+        let online = Set(library.catalog.compactMap { directory.pointNames[$0.id] }).count
+        let local = Set(library.installed.compactMap { directory.pointNames[$0.id] }).count
+        return ui("網上詞表 \(online) 份 · 本地詞表 \(local) 份")
+    }
     private var states: [String: TableDownloadState] {
         let local = Dictionary(uniqueKeysWithValues: library.installed.map { ($0.id, $0) })
         return directory.archives.mapValues { archives in
@@ -168,6 +173,7 @@ struct WordDownloads: View {
         let ids = Set(selected.flatMap { directory.archives[$0] ?? [] }.map(\.id))
         let downloads = library.catalog.filter { ids.contains($0.id) }
         List {
+            SystemText(summary).font(.caption).accessibilityIdentifier("wordTableCounts")
             if refreshing { ProgressView() }
             WordSelector(tables: directory.packages, names: $selected, selector: selector, download: true)
                 .environment(\.tableDownloadStates, states)
@@ -227,9 +233,9 @@ struct WordSearchScreen: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack {
-                TextField(ui("詞語、讀音或解釋"), text: $draft)
+                TextField(ui("請輸入詞語、讀音、拼音或解釋"), text: $draft)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().focused($focused).onSubmit(submit)
-                Button(ui("查詢"), action: submit)
+                QueryButton(action: submit)
                 Menu {
                     Toggle(ui("按語言顯示"), isOn: $library.request.byLanguage)
                     Toggle(ui("顯示拼音"), isOn: $spelling)

@@ -11,6 +11,12 @@ enum CharacterResults {
     static func index(_ rows: [Reading]) -> [String: [CharacterReadingGroup]] {
         var values = [String: [String: [Reading]]](), order = [String: [String]]()
         for row in rows {
+            if !row.characters.isEmpty && !row.characters.contains(where: { $0.isWhitespace }) {
+                let character = row.characters
+                if values[character]?[row.language] == nil { order[character, default: []].append(row.language) }
+                values[character, default: [:]][row.language, default: []].append(row)
+                continue
+            }
             for character in Set(row.characters.split(whereSeparator: { $0.isWhitespace }).map(String.init)) {
                 if values[character]?[row.language] == nil { order[character, default: []].append(row.language) }
                 values[character, default: [:]][row.language, default: []].append(Reading(id: row.id, characters: character, language: row.language, pronunciation: row.pronunciation, note: row.note))
@@ -50,7 +56,7 @@ struct CharacterResultsView: View {
             let matches = model.characterGroups(current)
             let groups = selector.kind == .custom ? selector.custom.inDisplayOrder(matches, language: { $0.language }, unique: unique) : matches
             if groups.isEmpty { SystemText(ui("此字在已下載字表中沒有讀音"), color: .secondaryLabel) }
-            ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+            ResultRows(rows: groups) { group in
                 HStack(alignment: .top, spacing: 12) {
                     Button { model.tableDetail = model.table(named: group.language) } label: { LanguageBadge(name: group.language, table: model.table(named: group.language), grouping: palette == "atlas" ? .atlas : .dictionary) }.buttonStyle(.plain)
                     LazyVStack(alignment: .leading, spacing: 8) {
@@ -71,19 +77,17 @@ struct CharacterResultsView: View {
 struct MergedNotesView: View {
     @EnvironmentObject private var selector: LanguageSelectionState
     @AppStorage("uniqueSchemeRows") private var unique = false
-    let rows: [Reading]
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        let groups = Dictionary(grouping: rows, by: \.language)
-        var seen = Set<String>()
-        let languages = rows.compactMap { seen.insert($0.language).inserted ? $0.language : nil }
-        let display = selector.kind == .custom ? selector.custom.inDisplayOrder(languages, language: { $0 }, unique: unique) : languages
-        ForEach(Array(display.enumerated()), id: \.offset) { _, language in
+        let groups = model.mergedNotes()
+        let display = selector.kind == .custom ? selector.custom.inDisplayOrder(groups, language: { $0.language }, unique: unique) : groups
+        ResultRows(rows: display) { group in
+            let language = group.language
             Button { model.tableDetail = model.table(named: language) } label: {
                 LanguageBadge(name: language, table: model.table(named: language))
             }.buttonStyle(.borderless)
-            ForEach(groups[language] ?? []) { row in
+            ResultRows(rows: group.readings) { row in
                 VStack(alignment: .leading) {
                     HStack(alignment: .firstTextBaseline) {
                         FavoriteButton(reading: row)

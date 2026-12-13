@@ -29,11 +29,12 @@ actor CharacterReferenceIndex {
         }
         return character
     }
-    func reverseLookup(field: String, input: String, offset: Int) throws -> [[String: String]] {
+    func reverseLookup(field: String, input: String, offset: Int, allowed: Set<String>? = nil) throws -> [[String: String]] {
         let books = CharacterReference.books
         let words = input.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         guard !words.isEmpty, field == "全部辭典" || (books + CharacterReference.fields).contains(field) else { return [] }
         let connection = try referenceDatabase()
+        connection.enableCancellation()
         let fields = field == "全部辭典" ? books : [field]
         var bindings = fields
         var conditions = ["field IN (" + fields.map { _ in "?" }.joined(separator: ",") + ")"]
@@ -58,6 +59,10 @@ actor CharacterReferenceIndex {
                 let key = field == "部首餘筆" ? value.replacingOccurrences(of: "-", with: "f") : value
                 return " " + key.lowercased() + (prefix ? "" : " ")
             }
+        }
+        if let allowed {
+            conditions.append("hz IN (SELECT value FROM json_each(?))")
+            bindings.append(String(decoding: try JSONEncoder().encode(allowed), as: UTF8.self))
         }
         return try connection.rows("SELECT hz, field, value FROM entries WHERE " + conditions.joined(separator: " AND ")
             + " ORDER BY hz,field LIMIT 101 OFFSET ?", bindings + [String(offset)])

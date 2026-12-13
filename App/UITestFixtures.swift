@@ -17,6 +17,14 @@ enum UITestFixtures {
         _ = try db.rows("CREATE VIRTUAL TABLE IF NOT EXISTS langs USING fts5(字組, 語言, 讀音, 註釋)")
         _ = try db.rows("DELETE FROM langs")
         _ = try db.rows("INSERT INTO langs VALUES (?,?,?,?)", ["中", "示例語言點", "tɕiɔŋ1", ""])
+        if ProcessInfo.processInfo.arguments.contains("--dense-dictionary-fixture") {
+            _ = try db.rows("DELETE FROM langs")
+            try db.transaction {
+                try db.batch("INSERT INTO langs VALUES ('中', ?, 'tɕiɔŋ1', '')") { insert in
+                    for i in 0..<3306 { try insert(["點\(i)"]) }
+                }
+            }
+        }
         if ProcessInfo.processInfo.arguments.contains("--long-results-fixture") {
             for index in 0..<35 {
                 _ = try db.rows("INSERT INTO langs VALUES (?,?,?,?)", ["中", "示例語言點", "a\(index)", String(repeating: "完整注釋內容", count: 20)])

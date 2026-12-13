@@ -51,7 +51,8 @@ final class SQLiteConnection {
     }
     deinit { sqlite3_close(db) }
 
-    func rows(_ sql: String, _ values: [String] = []) throws -> [[String: String]] {
+    private func withStatement<T>(_ sql: String, _ values: [String], _ consume: (OpaquePointer) throws -> T) throws -> T {
+        try Task.checkCancellation()
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
             throw DictionaryFailure(message: String(cString: sqlite3_errmsg(db)))
@@ -63,18 +64,54 @@ final class SQLiteConnection {
             }
             guard result == SQLITE_OK else { throw DictionaryFailure(message: "查詢參數綁定失敗") }
         }
-        let columns = (0..<sqlite3_column_count(stmt)).map { String(cString: sqlite3_column_name(stmt, $0)) }
-        var result = [[String: String]]()
-        while true {
-            try Task.checkCancellation()
-            let code = sqlite3_step(stmt)
-            if code == SQLITE_DONE { return result }
-            guard code == SQLITE_ROW else { try Task.checkCancellation(); throw DictionaryFailure(message: String(cString: sqlite3_errmsg(db))) }
-            var row = [String: String]()
-            for (index, key) in columns.enumerated() {
-                row[key] = sqlite3_column_text(stmt, Int32(index)).map { String(cString: $0) } ?? ""
+        guard let stmt else { throw DictionaryFailure(message: "Empty SQL statement") }
+        return try consume(stmt)
+    }
+
+    // Decode the five fixed columns directly, without a dictionary and a
+    // decimal conversion of the row ID for every match.
+    func readings(_ sql: String, _ values: [String], characters: Set<String>?, prefix: String?) throws -> [Reading] {
+        enableCancellation()
+        defer { sqlite3_progress_handler(db, 0, nil, nil) }
+        return try withStatement(sql, values) { stmt in
+            func text(_ column: Int32) -> String {
+                sqlite3_column_text(stmt, column).map { String(cString: $0) } ?? ""
             }
-            result.append(row)
+            var results = [Reading](), suffix = [Reading]()
+            while true {
+                let code = sqlite3_step(stmt)
+                try Task.checkCancellation()
+                if code == SQLITE_DONE { break }
+                guard code == SQLITE_ROW else { throw DictionaryFailure(message: String(cString: sqlite3_errmsg(db))) }
+                var group = text(1)
+                if let characters, !characters.contains(group) {
+                    group = group.split(whereSeparator: { $0.isWhitespace }).filter { characters.contains(String($0)) }.joined(separator: " ")
+                }
+                let row = Reading(id: sqlite3_column_int64(stmt, 0), characters: group,
+                                  language: text(2), pronunciation: text(3), note: text(4))
+                if let prefix, !row.pronunciation.utf8.starts(with: prefix.utf8) { suffix.append(row) }
+                else { results.append(row) }
+            }
+            results.append(contentsOf: suffix)
+            return results
+        }
+    }
+
+    func rows(_ sql: String, _ values: [String] = []) throws -> [[String: String]] {
+        try withStatement(sql, values) { stmt in
+            let columns = (0..<sqlite3_column_count(stmt)).map { String(cString: sqlite3_column_name(stmt, $0)) }
+            var result = [[String: String]]()
+            while true {
+                try Task.checkCancellation()
+                let code = sqlite3_step(stmt)
+                if code == SQLITE_DONE { return result }
+                guard code == SQLITE_ROW else { try Task.checkCancellation(); throw DictionaryFailure(message: String(cString: sqlite3_errmsg(db))) }
+                var row = [String: String]()
+                for (index, key) in columns.enumerated() {
+                    row[key] = sqlite3_column_text(stmt, Int32(index)).map { String(cString: $0) } ?? ""
+                }
+                result.append(row)
+            }
         }
     }
 
@@ -304,8 +341,13 @@ actor DictionaryRepository {
         }
         if mode == .note && text.contains(where: { $0.isWhitespace }) {
             let fragments = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-            sql = "SELECT rowid AS id, 字組, 語言, 讀音, 註釋 FROM langs WHERE NOT EXISTS (SELECT 1 FROM json_each(?) term WHERE instr(註釋, term.value) = 0)"
-            bindings = [String(decoding: try JSONEncoder().encode(fragments), as: UTF8.self)]
+            if fragments.count <= 64 {
+                sql = "SELECT rowid AS id, 字組, 語言, 讀音, 註釋 FROM langs WHERE " + fragments.map { _ in "instr(註釋, ?) > 0" }.joined(separator: " AND ")
+                bindings = fragments
+            } else {
+                sql = "SELECT rowid AS id, 字組, 語言, 讀音, 註釋 FROM langs WHERE NOT EXISTS (SELECT 1 FROM json_each(?) term WHERE instr(註釋, term.value) = 0)"
+                bindings = [String(decoding: try JSONEncoder().encode(fragments), as: UTF8.self)]
+            }
         }
         if languages?.isEmpty == true { return [] }
         if mode != .character, let candidates = languageCandidates(languages ?? (language.isEmpty ? [] : [language])) {
@@ -316,18 +358,17 @@ actor DictionaryRepository {
             sql += " AND 語言 IN (SELECT value FROM json_each(?))"
             bindings.append(String(data: try JSONEncoder().encode(languages), encoding: .utf8)!)
         } else if !language.isEmpty { sql += " AND 語言 = ?"; bindings.append(language) }
-        if mode == .pronunciation {
+        // Paginated requests require SQL ordering before LIMIT. Full searches
+        // can partition in rowid order as they stream, avoiding a temporary sort.
+        let partition = mode == .pronunciation && limit < 0 && offset == 0
+        if mode == .pronunciation && !partition {
             sql += " ORDER BY CASE WHEN instr(讀音, ?) = 1 THEN 0 ELSE 1 END, rowid LIMIT ? OFFSET ?"
             bindings.append(text)
         } else { sql += " ORDER BY rowid LIMIT ? OFFSET ?" }
         bindings.append(String(limit < 0 ? -1 : max(1, limit)))
         bindings.append(String(max(0, offset)))
-        let termSet = Set(terms)
-        return try connection.rows(sql, bindings).map {
-            let group = $0["字組"] ?? ""
-            let displayed = mode == .character ? group.split(whereSeparator: { $0.isWhitespace }).filter { termSet.contains(String($0)) }.joined(separator: " ") : group
-            return Reading(id: Int64($0["id"] ?? "0") ?? 0, characters: displayed, language: $0["語言"] ?? "", pronunciation: $0["讀音"] ?? "", note: $0["註釋"] ?? "")
-        }
+        return try connection.readings(sql, bindings, characters: mode == .character ? Set(terms) : nil,
+                                       prefix: partition ? text : nil)
     }
     func searchAllCharacters(_ input: String, language: String, languages: [String]? = nil) throws -> [Reading] {
         try search(input, mode: .character, language: language, languages: languages, limit: -1)

@@ -123,7 +123,7 @@ struct LanguageDropdown: View {
     var body: some View {
         VStack(alignment: .leading) {
             HStack {
-                TextField(ui("搜尋語言或分區"), text: $state.filter).textFieldStyle(.roundedBorder)
+                TextField(ui(["dictionary", "wordSearch"].contains(state.namespace) ? "請輸入語言或分區" : "搜尋語言或分區"), text: $state.filter).textFieldStyle(.roundedBorder)
                 if let submitted { Button(ui("提交"), action: submitted).disabled(names.isEmpty).accessibilityIdentifier("submitGuessLanguage") }
             }
             if state.kind != .administrative && state.kind != .custom {
@@ -216,7 +216,7 @@ struct HomophoneResultsView: View {
         return selector.kind == .custom ? selector.custom.inDisplayOrder(groups, language: { $0.first?.language ?? "" }, unique: unique) : groups
     }
     var body: some View {
-        ForEach(Array(groups.enumerated()), id: \.offset) { _, rows in
+        ResultRows(rows: groups) { rows in
             if let first = rows.first {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     Button { model.tableDetail = model.table(named: first.language) } label: { LanguageBadge(name: first.language, table: model.table(named: first.language), grouping: palette == "atlas" ? .atlas : .dictionary) }.buttonStyle(.plain)

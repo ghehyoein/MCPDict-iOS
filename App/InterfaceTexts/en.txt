@@ -1692,3 +1692,30 @@ Character tables
 
 [尚未下載詞表]
 No word lists downloaded
+
+[網上詞表 {0} 份 · 本地詞表 {1} 份]
+Word lists online: {0} · On this device: {1}
+
+[請輸入詞語、讀音、拼音或解釋]
+Enter a word, pronunciation, pinyin or definition
+
+[請輸入語言或分區]
+Enter a language or classification
+
+[請輸入繁體或簡體正文]
+Enter definition text in traditional or simplified Chinese
+
+[請輸入部件]
+Enter components
+
+[請輸入總筆畫數]
+Enter the stroke count
+
+[請輸入部首餘筆]
+Enter the radical and remaining strokes
+
+[請輸入編碼]
+Enter an input code
+
+[請輸入筆順]
+Enter the stroke sequence

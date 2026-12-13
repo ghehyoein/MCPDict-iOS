@@ -138,7 +138,7 @@ final class NavigationTests: XCTestCase {
     @MainActor func testTreeSelectionBlankStartAndSettings() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-fixture", "--reset-selection"]; app.launch()
-        XCTAssertEqual(app.textFields.firstMatch.value as? String, "漢字、U+4E2D 或原始讀音")
+        XCTAssertEqual(app.textFields.firstMatch.value as? String, "請輸入漢字")
         tab(app, "設定").tap(); app.buttons["字表下載"].tap()
         XCTAssertFalse(app.buttons["downloadLanguageSelection"].exists)
         app.buttons["selectAllLanguages"].tap()

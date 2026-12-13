@@ -5,7 +5,7 @@ final class Version0107UITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-fixture", "--reset-selection"]
         app.launch()
-        let input = app.textFields["漢字、U+4E2D 或原始讀音"]
+        let input = app.textFields["請輸入漢字"]
         XCTAssertTrue(input.waitForExistence(timeout: 15))
         input.tap(); input.typeText("中")
         app.buttons["查詢"].tap()

@@ -26,7 +26,7 @@ enum CharacterSearchRange: String, CaseIterable, Identifiable {
 actor CharacterRangeIndex {
     static let shared = CharacterRangeIndex()
     private var members: [String: Set<String>]?
-    private func allowed(_ range: CharacterSearchRange) throws -> Set<String> {
+    func allowed(_ range: CharacterSearchRange) throws -> Set<String> {
         if members == nil {
             guard let url = Bundle.main.url(forResource: "character-ranges", withExtension: "json", subdirectory: "BundledTables") else { throw DictionaryFailure(message: "缺少漢字範圍資料") }
             members = try JSONDecoder().decode([String: [String]].self, from: Data(contentsOf: url)).mapValues { Set($0) }

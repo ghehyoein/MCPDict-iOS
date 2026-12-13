@@ -8,7 +8,10 @@ struct DictionaryLookupSheet: View {
     @State private var input: String
     @State private var field = "全部辭典"
     @State private var language = ""
+    @AppStorage(CharacterSearchRange.preferenceKey) private var characterRange = ""
     @State private var hits = [[String: String]]()
+    @State private var active = ""
+    @State private var task: Task<Void, Never>?
     @State private var more = false
     @State private var busy = false
     @State private var failure: String?
@@ -19,94 +22,119 @@ struct DictionaryLookupSheet: View {
         _input = State(initialValue: initial)
         self.choose = choose
     }
+    private var isBook: Bool { field == "全部辭典" || CharacterReference.books.contains(field) }
+    private var prompt: String {
+        switch field {
+        case "異體字", "字形變體", "讀音候選": return ui("請輸入漢字")
+        case "部件檢索", "字形描述", "兩分": return ui("請輸入部件")
+        case "總筆畫數": return ui("請輸入總筆畫數")
+        case "部首餘筆": return ui("請輸入部首餘筆")
+        case "五筆畫": return ui("請輸入筆順")
+        default: return ui(isBook ? "請輸入繁體或簡體正文" : "請輸入編碼")
+        }
+    }
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 8) {
             HStack {
-                TextField(ui("查詢"), text: $input).textInputAutocapitalization(.never)
+                TextField(prompt, text: $input).textInputAutocapitalization(.never)
                     .autocorrectionDisabled().focused($focused).submitLabel(.search)
                     .onSubmit { search() }.accessibilityIdentifier("lookupInput")
-                Button(ui("查詢")) { search() }.accessibilityIdentifier("lookupSubmit")
-                    .disabled(busy || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (field == "讀音候選" && language.isEmpty))
-            }.padding(.horizontal).padding(.top, 8)
-            VStack(spacing: 8) {
-                HStack {
-                    Label(ui("查詢方式"), systemImage: "book")
-                    Spacer()
+                QueryButton { search() }.accessibilityIdentifier("lookupSubmit")
+            }.padding(.horizontal)
+            HStack {
+                Menu {
                     Picker(ui("查詢方式"), selection: $field) {
                         Text(ui("全部辭典")).tag("全部辭典")
-                        Section {
-                            ForEach(CharacterReference.books, id: \.self) { Text(contentUI($0)).tag($0) }
-                        }
-                        Section {
-                            ForEach(CharacterReference.fields, id: \.self) { Text(ui($0)).tag($0) }
-                        }
-                        Text(ui("讀音候選")).tag("讀音候選")
-                    }.labelsHidden().pickerStyle(.menu)
-                }
-                if field == "讀音候選" {
-                    SingleLanguageSelectionPanel(tables: model.installed?.tables ?? [], language: $language,
-                        state: selector, entryID: "inputReadingLanguage")
-                }
-            }.padding(12).appPanelBackground(radius: 14).padding(.horizontal)
-            if let failure { Text(failure).foregroundStyle(.secondary) }
-            if busy { ProgressView() }
-            if hits.isEmpty && !busy && failure == nil {
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 124), spacing: 12)], spacing: 12) {
-                        ForEach(CharacterReference.books, id: \.self) { book in
-                            Button {
-                                field = book
-                                focused = true
-                            } label: {
-                                VStack(spacing: 10) {
-                                    Image(systemName: field == book ? "book.fill" : "book.closed")
-                                        .font(.title2).foregroundStyle(AppAccent.color)
-                                    Text(contentUI(book)).font(.subheadline.weight(.medium)).multilineTextAlignment(.center)
-                                }.frame(maxWidth: .infinity, minHeight: 90).appPanelBackground(radius: 14)
-                            }.buttonStyle(.plain)
-                        }
-                    }.padding(.horizontal)
-                }
-            } else {
-                List {
-                    ForEach(hits.indices, id: \.self) { i in
-                        let hit = hits[i]
-                        let hz = hit["hz"] ?? "", value = hit["value"] ?? ""
-                        Button {
-                            dismiss()
-                            choose(field == "讀音候選" ? value : hz, field == "讀音候選" ? language : nil)
-                        } label: {
-                            HStack(alignment: .top, spacing: 14) {
-                                Text(hz).font(.title.bold()).foregroundStyle(AppAccent.color)
-                                    .frame(minWidth: 46, minHeight: 46)
-                                    .background(AppAccent.color.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
-                                VStack(alignment: .leading, spacing: 5) {
-                                    if field == "全部辭典" { Text(contentUI(hit["field"] ?? "")).font(.caption).foregroundStyle(.secondary) }
-                                    Text(value).lineLimit(5)
-                                }
-                                Spacer(minLength: 0)
-                                Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.secondary)
-                            }.contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityIdentifier("lookupCandidate-" + hz)
+                        ForEach(CharacterReference.books, id: \.self) { Text(contentUI($0)).tag($0) }
                     }
-                    if more { Button(ui("載入更多（每次 100 筆）")) { search(append: true) }.disabled(busy) }
-                }.listStyle(.plain).scrollDismissesKeyboard(.immediately)
+                } label: {
+                    HStack {
+                        Text(isBook && field != "全部辭典" ? contentUI(field) : ui(field))
+                        Image(systemName: "chevron.up.chevron.down").font(.caption)
+                    }
+                }.accessibilityIdentifier("lookupBooks")
+                Spacer()
+                if isBook { CharacterRangeButton() }
+            }.padding(.horizontal)
+            if field == "讀音候選" {
+                SingleLanguageSelectionPanel(tables: model.installed?.tables ?? [], language: $language,
+                    state: selector, entryID: "inputReadingLanguage").padding(.horizontal)
             }
+            if busy { ProgressView() }
+            if let failure { Text(failure).foregroundStyle(.secondary) }
+            if isBook && !hits.isEmpty { bookResults }
+            else if !isBook { candidates }
+            else { Spacer() }
         }
         .appPageStyle().navigationTitle(ui("辭典查詢")).navigationBarTitleDisplayMode(.inline)
-        .onChange(of: field) { _, _ in clear() }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    ForEach(CharacterReference.fields + ["讀音候選"], id: \.self) { key in
+                        Button(ui(key)) { field = key }
+                    }
+                } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel(ui("字形與辭典檢索"))
+            }
+        }
+        .onChange(of: field) { _, _ in clear(); if isBook { search() } }
+        .onChange(of: characterRange) { _, _ in clear(); search() }
         .onChange(of: language) { _, _ in clear() }
         .onChange(of: input) { _, _ in clear() }
-        .onDisappear { clear() }
+        .onDisappear { task?.cancel() }
     }
-    private func clear() { generation += 1; hits = []; more = false; busy = false; failure = nil }
+
+    private var bookResults: some View {
+        var seen = Set<String>()
+        let choices = hits.compactMap { $0["hz"] }.filter { seen.insert($0).inserted }
+        return VStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack {
+                    ForEach(choices, id: \.self) { hz in
+                        Button { active = hz } label: { GlyphChoiceText(hz) }
+                            .buttonStyle(.bordered).tint(active == hz ? AppAccent.color : .gray)
+                            .accessibilityIdentifier("lookupCandidate-" + hz)
+                    }
+                    if more { Button(ui("載入更多（每次 100 筆）")) { search(append: true) }.disabled(busy) }
+                }.padding(.horizontal)
+            }.fixedSize(horizontal: false, vertical: true)
+            if !active.isEmpty {
+                LookupReadings(character: active, entries: hits.filter { $0["hz"] == active }) {
+                    dismiss()
+                    choose(active, nil)
+                }
+            }
+        }
+    }
+
+    private var candidates: some View {
+        List {
+            ForEach(hits.indices, id: \.self) { i in
+                let hit = hits[i]
+                let hz = hit["hz"] ?? "", value = hit["value"] ?? ""
+                Button {
+                    dismiss()
+                    choose(field == "讀音候選" ? value : hz, field == "讀音候選" ? language : nil)
+                } label: {
+                    HStack {
+                        Text(hz).font(.title2.bold()).foregroundStyle(AppAccent.color)
+                        Text(value).foregroundStyle(.primary)
+                    }
+                }.accessibilityIdentifier("lookupCandidate-" + hz)
+            }
+            if more { Button(ui("載入更多（每次 100 筆）")) { search(append: true) }.disabled(busy) }
+        }.listStyle(.plain)
+    }
+    private func clear() {
+        task?.cancel()
+        generation += 1; hits = []; active = ""; more = false; busy = false; failure = nil
+    }
     private func search(append: Bool = false) {
         let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !busy, !query.isEmpty, field != "讀音候選" || !language.isEmpty else { return }
         if !append { focused = false; clear() }
         let request = generation, offset = hits.count, source = field, point = language
         busy = true
-        Task {
+        task = Task {
             do {
                 let rows: [[String: String]]
                 if source == "讀音候選" {
@@ -122,14 +150,81 @@ struct DictionaryLookupSheet: View {
                         } as [[String: String]]
                     }
                 } else {
-                    rows = try await CharacterReferenceIndex.shared.reverseLookup(field: source, input: query, offset: offset)
+                    let range = CharacterSearchRange(rawValue: characterRange) ?? .all
+                    let allowed = range == .all ? nil : try await CharacterRangeIndex.shared.allowed(range)
+                    rows = try await CharacterReferenceIndex.shared.reverseLookup(field: source, input: query, offset: offset, allowed: allowed)
                 }
-                guard request == generation else { return }
+                guard request == generation, !Task.isCancelled else { return }
                 more = source != "讀音候選" && rows.count > 100
                 hits.append(contentsOf: more ? Array(rows.prefix(100)) : rows)
+                if active.isEmpty { active = hits.first?["hz"] ?? "" }
                 if hits.isEmpty { failure = ui("沒有結果") }
-            } catch { if request == generation { failure = error.localizedDescription } }
+            } catch { if request == generation && !Task.isCancelled { failure = error.localizedDescription } }
             if request == generation { busy = false }
+        }
+    }
+}
+
+private struct LookupReadings: View {
+    let character: String
+    let entries: [[String: String]]
+    let open: () -> Void
+    @EnvironmentObject private var model: AppModel
+    @State private var readings = [Reading]()
+    @State private var loaded = ""
+    @State private var reference: ReferencePage?
+
+    var body: some View {
+        List {
+            HStack {
+                Text(character).font(.largeTitle.bold())
+                Spacer()
+                Button(action: open) { Label(ui("字典"), systemImage: "book") }
+                    .accessibilityIdentifier("lookupOpen").buttonStyle(.borderless)
+            }
+            ForEach(entries.indices, id: \.self) { i in
+                let entry = entries[i]
+                if let book = entry["field"], let value = entry["value"] {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Button(contentUI(book)) {
+                            var data = CharacterReference(character: character)
+                            data.values[book] = value
+                            reference = ReferencePage(data: data, book: book)
+                        }.buttonStyle(.borderless)
+                        Text(value).lineLimit(4).textSelection(.enabled)
+                    }
+                }
+            }
+            if loaded == character {
+                ResultRows(rows: readings) { row in
+                    HStack(alignment: .top) {
+                        let table = model.table(named: row.language)
+                        Button { model.tableDetail = table } label: {
+                            LanguageBadge(name: row.language, table: table)
+                        }.buttonStyle(.borderless)
+                        FavoriteButton(reading: row)
+                        VStack(alignment: .leading) {
+                            PronunciationView(raw: row.pronunciation, table: table, wrapReadings: true)
+                            if !row.displayNote.isEmpty { SystemText(row.displayNote, color: .secondaryLabel) }
+                        }
+                    }
+                }
+            } else { ProgressView() }
+        }.listStyle(.plain).scrollDismissesKeyboard(.immediately)
+        .sheet(item: $reference) { CharacterReferenceDetail(page: $0) }
+        .task(id: character) {
+            do {
+                let found = try await model.repository.searchAllCharacters(character, language: model.language, languages: model.selectedLanguages)
+                let tables = model.installed?.tables ?? []
+                let rows = await Task.detached(priority: .userInitiated) {
+                    ResultOrdering.sorted(found, ranks: ResultOrdering.ranks(tables, namespace: "dictionary"))
+                }.value
+                guard !Task.isCancelled else { return }
+                readings = rows
+                loaded = character
+            } catch {
+                if !Task.isCancelled { loaded = character; readings = []; model.error = error.localizedDescription }
+            }
         }
     }
 }

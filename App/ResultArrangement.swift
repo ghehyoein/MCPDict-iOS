@@ -74,8 +74,24 @@ struct DictionaryResultTable: View {
     @AppStorage("toneStyle") private var toneStyle = "baSheng"
     @AppStorage("pitchStyle") private var pitchStyle = "curve"
     @State private var inspected: String?
+    @State private var prepared: ResultTableIndex?
+    @State private var revision = -1
     var body: some View {
-        let index = tableIndex()
+        VStack(alignment: .leading) {
+            if let index = prepared, revision == model.resultRevision {
+                table(tableIndex(index))
+            } else { ProgressView() }
+        }.task(id: model.resultRevision) {
+            let token = model.resultRevision, rows = model.results
+            let index = await Task.detached(priority: .userInitiated) { ResultTableIndex(rows) }.value
+            guard !Task.isCancelled, token == model.resultRevision else { return }
+            prepared = index
+            excluded = []
+            revision = token
+        }
+    }
+
+    private func table(_ index: ResultTableIndex) -> some View {
         VStack(alignment: .leading) {
             HStack {
                 characterSelection(index.characters)
@@ -107,7 +123,7 @@ struct DictionaryResultTable: View {
     }
     private func characterSelection(_ characters: [String]) -> some View {
         ScrollView(.horizontal) {
-            HStack {
+            LazyHStack {
                 ForEach(characters, id: \.self) { character in
                     Button { if !excluded.insert(character).inserted { excluded.remove(character) } } label: {
                         Label(character, systemImage: excluded.contains(character) ? "square" : "checkmark.square.fill")
@@ -116,8 +132,8 @@ struct DictionaryResultTable: View {
             }
         }
     }
-    private func tableIndex() -> ResultTableIndex {
-        var index = ResultTableIndex(model.results)
+    private func tableIndex(_ original: ResultTableIndex) -> ResultTableIndex {
+        var index = original
         if selector.kind == .custom {
             index.languages = selector.custom.inDisplayOrder(index.languages, language: { $0 }, unique: unique)
         }
@@ -138,14 +154,16 @@ struct DictionaryResultTable: View {
         let columns = languagesAsRows ? characters : languages
         return ScrollView([.horizontal, .vertical]) {
             LazyVStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top, spacing: 0) {
+                LazyHStack(alignment: .top, spacing: 0) {
                     Text("").frame(width: 150)
-                    ForEach(Array(columns.enumerated()), id: \.offset) { _, column in header(column, language: !languagesAsRows).frame(width: 180).padding(8) }
+                    ForEach(columns.indices, id: \.self) { i in header(columns[i], language: !languagesAsRows).frame(width: 180).padding(8) }
                 }.background(Color(uiColor: AppTheme.inset))
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    HStack(alignment: .top, spacing: 0) {
+                ForEach(rows.indices, id: \.self) { i in
+                    let row = rows[i]
+                    LazyHStack(alignment: .top, spacing: 0) {
                         header(row, language: languagesAsRows).frame(width: 134).padding(8)
-                        ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
+                        ForEach(columns.indices, id: \.self) { i in
+                            let column = columns[i]
                             cell(index, language: languagesAsRows ? row : column, character: languagesAsRows ? column : row)
                         }
                     }

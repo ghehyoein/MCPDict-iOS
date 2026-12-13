@@ -69,7 +69,9 @@ extension DictionaryRepository {
         var known = Set(result.choices)
         var seen = [String: [String: Set<MapSearchResult.Line>]]()
         for row in rows {
-            for char in row.characters.filter({ !$0.isWhitespace }).map(String.init) {
+            try Task.checkCancellation()
+            for scalar in row.characters where !scalar.isWhitespace {
+                let char = String(scalar)
                 let key = mode == .pronunciation ? "" : char
                 if mode == .note, known.insert(char).inserted { result.choices.append(char) }
                 let line = MapSearchResult.Line(text: mode == .pronunciation ? char : row.pronunciation,

@@ -7,7 +7,7 @@ struct NoteVariantPicker: View {
     var body: some View {
         let inputCharacters = Array(query)
         ScrollView(.horizontal) {
-            HStack {
+            LazyHStack {
                 ForEach(Array(choices.enumerated()), id: \.offset) { index, variants in
                     ForEach(variants, id: \.self) { variant in
                         Button {
@@ -59,9 +59,21 @@ enum ResultOrdering {
         return Dictionary(ordered.enumerated().map { ($0.element.name, $0.offset) }, uniquingKeysWith: min)
     }
     static func sorted(_ rows: [Reading], ranks: [String: Int]) -> [Reading] {
-        rows.enumerated().sorted {
-            let a = ranks[$0.element.language] ?? Int.max, b = ranks[$1.element.language] ?? Int.max
-            return a == b ? $0.offset < $1.offset : a < b
-        }.map(\.element)
+        guard rows.count > 1, !ranks.isEmpty else { return rows }
+        // ranks() produces contiguous indices. Preserve SQL order inside a
+        // language (including prefix matches) and among all unranked rows.
+        var buckets = Array(repeating: [Reading](), count: ranks.count + 1)
+        for row in rows {
+            let rank = ranks[row.language] ?? ranks.count
+            guard buckets.indices.contains(rank) else {
+                // Imported sparse ranks are not array indices.
+                return rows.sorted { (ranks[$0.language] ?? Int.max) < (ranks[$1.language] ?? Int.max) }
+            }
+            buckets[rank].append(row)
+        }
+        var sorted = [Reading]()
+        sorted.reserveCapacity(rows.count)
+        for bucket in buckets { sorted.append(contentsOf: bucket) }
+        return sorted
     }
 }

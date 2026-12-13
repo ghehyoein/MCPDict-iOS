@@ -80,7 +80,7 @@ final class AppModel: ObservableObject {
     @Published var catalog: TableCatalog? { didSet { rebuildTableLookup() } }
     @Published var languages = [String]() { didSet { if selectedLanguages == nil { selectedLanguageNames = Set(languages) } } }
     private(set) var resultRevision = 0
-    @Published var results = [Reading]() { didSet { resultRevision += 1; characterGroupCache = [:]; homophoneCache = nil } }
+    @Published var results = [Reading]() { didSet { resultRevision += 1; characterGroupCache = [:]; homophoneCache = nil; noteCache = nil } }
     @Published var resultMode: SearchMode = .character
     @Published var resultQuery = ""
     @Published var resultCharacters = [String]()
@@ -119,7 +119,10 @@ final class AppModel: ObservableObject {
         let ranks = ResultOrdering.ranks(installed?.tables ?? [], namespace: "dictionary")
         return ResultOrdering.sorted(rows, ranks: ranks)
     }
-    private var generation = 0
+    private var searchTask: Task<PreparedDictionarySearch, Error>?
+    private var generation = 0 {
+        didSet { searchTask?.cancel(); searchTask = nil }
+    }
     private var started = false
     private var updateTask: Task<Void, Never>?
     private var latestDownloadedCount = 0
@@ -236,43 +239,34 @@ final class AppModel: ObservableObject {
         generation += 1
         let token = generation
         searching = true
-        defer { if token == generation { searching = false } }
+        defer { if token == generation { searching = false; searchTask = nil } }
         // Selecting a result variant must never overwrite the editable input.
         let input = (queryOverride ?? query, modeOverride ?? mode, language, selectedLanguages)
         let request = more ? (lastSearch ?? input) : input
         let characterRange = CharacterSearchRange(rawValue: UserDefaults.standard.string(forKey: CharacterSearchRange.preferenceKey) ?? "") ?? .all
-        let ranks = ResultOrdering.ranks(installed?.tables ?? [], namespace: "dictionary")
+        let previous = more ? results : []
+        let tables = installed?.tables ?? []
+        let task = Task.detached(priority: .userInitiated) { [repository] in
+            try await PreparedDictionarySearch.run(request, tables: tables, range: characterRange,
+                                                   repository: repository, previous: previous)
+        }
+        searchTask = task
         do {
-            let found: [Reading]
-            let variants = request.1 == .character ? CharacterVariants.pickerChoices(request.0) : []
-            if request.1 == .character {
-                let searchable = try await CharacterRangeIndex.shared.filter(variants, range: characterRange)
-                found = try await repository.searchAllCharacters(searchable.joined(), language: request.2, languages: request.3)
-            }
-            else {
-                let rows = try await repository.searchAll(request.0, mode: request.1, language: request.2, languages: request.3)
-                found = request.1 == .pronunciation ? try await CharacterRangeIndex.shared.filter(rows, range: characterRange) : rows
-            }
-            guard token == generation else { return }
-            let previous = more ? results : []
-            let prepared = await Task.detached {
-                let ordered = previous + ResultOrdering.sorted(found, ranks: ranks)
-                var choices = [String](), seen = Set<String>()
-                if request.1 == .note {
-                    for row in found { for char in row.characters where !char.isWhitespace {
-                        let value = String(char); if seen.insert(value).inserted { choices.append(value) }
-                    } }
-                }
-                return (ordered, request.1 == .pronunciation ? [:] : CharacterResults.index(ordered), choices)
-            }.value
-            guard token == generation else { return }
-            results = prepared.0; characterGroupCache = prepared.1
+            let prepared = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: { task.cancel() }
+            guard token == generation, !Task.isCancelled else { return }
+            results = prepared.rows
+            characterGroupCache = prepared.groups
+            homophoneCache = prepared.homophones
+            noteCache = prepared.notes
             lastSearch = request
             resultMode = request.1; resultQuery = request.0
-            resultCharacters = request.1 == .note ? prepared.2 : variants
-            selectedResultCharacter = (request.1 == .character ? variants.first { prepared.1[$0] != nil } : nil) ?? resultCharacters.first ?? ""
+            resultCharacters = prepared.characters
+            selectedResultCharacter = (request.1 == .character ? prepared.characters.first { prepared.groups[$0] != nil } : nil) ?? resultCharacters.first ?? ""
             hasMore = false
-        } catch { if token == generation { self.error = error.localizedDescription } }
+        } catch is CancellationError { return }
+        catch { if token == generation { self.error = error.localizedDescription } }
     }
     func clearInput() {
         generation += 1
@@ -465,14 +459,15 @@ final class AppModel: ObservableObject {
     }
     func homophoneGroups() -> [[Reading]] {
         if let homophoneCache { return homophoneCache }
-        var order = [String](), groups = [String: [Reading]]()
-        for row in results {
-            let key = row.language + "\u{0}" + row.pronunciation
-            if groups[key] == nil { order.append(key) }
-            groups[key, default: []].append(row)
-        }
-        let values = order.compactMap { groups[$0] }
+        let values = PreparedDictionarySearch.groupPronunciations(results)
         homophoneCache = values
+        return values
+    }
+    private var noteCache: [CharacterReadingGroup]?
+    func mergedNotes() -> [CharacterReadingGroup] {
+        if let noteCache { return noteCache }
+        let values = PreparedDictionarySearch.groupNotes(results)
+        noteCache = values
         return values
     }
     func restoreNotebook() throws {
@@ -684,11 +679,11 @@ struct SearchView: View {
                 Section {
                     if !compact { LookupModes(mode: $model.mode) }
                     HStack {
-                        TextField(ui("漢字、U+4E2D 或原始讀音"), text: $model.query)
+                        TextField(model.mode.prompt, text: $model.query)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                             .focused($searchFocused).onSubmit { submitQuery() }
                         ReadingMarkerHelpButton()
-                        Button(ui("查詢")) { submitQuery() }.disabled(model.searching).buttonStyle(.borderless)
+                        QueryButton { submitQuery() }
                     }.queryHistoryAnchor("dictionary")
                     if !compact { LanguageSelectionPanel(tables: model.installed?.tables ?? [], names: Binding(get: { model.selectedLanguageNames }, set: { model.selectLanguages($0) }), state: selector, entryID: "dictionaryLanguageSelection", finished: { if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { submitQuery() } }) }
                 }
@@ -748,10 +743,10 @@ struct SearchView: View {
                                 else if let failure = phonetics.failure { Text(failure) }
                                 else if phonetics.items.isEmpty { Text(ui("沒有結果")) }
                                 else {
-                                    ForEach(phonetics.items) { item in PhoneticRow(item: item) }
+                                    ResultRows(rows: phonetics.items) { item in PhoneticRow(item: item) }
                                 }
                             } else if arrangement != "list" { DictionaryResultTable(languagesAsRows: arrangement == "horizontal", viewportHeight: viewport.height) }
-                            else if merged { MergedNotesView(rows: model.results) }
+                            else if merged { MergedNotesView() }
                             else if hasCharacters { CharacterResultsView(current: current) }
                             else { HomophoneResultsView() }
                         }
@@ -764,12 +759,12 @@ struct SearchView: View {
                             if hasCharacters && !merged {
                                 HStack(spacing: 4) {
                                 ScrollView(.horizontal) {
-                                    HStack {
+                                    LazyHStack {
                                         ForEach(chars, id: \.self) { char in
                                             Button { model.selectedResultCharacter = char } label: { GlyphChoiceText(char) }.buttonStyle(.bordered).tint(char == current ? AppAccent.color : .gray)
                                         }
                                     }
-                                }
+                                }.fixedSize(horizontal: false, vertical: true)
                                 CharacterRangeButton()
                                 }
                             }
