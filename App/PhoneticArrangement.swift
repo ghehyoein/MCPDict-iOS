@@ -150,6 +150,14 @@ struct PhoneticIndex: View {
     let groups: [PhoneticOutput.Group]
     let jump: (String) -> Void
     @State private var active: Int?
+    @State private var focused = 0
+
+    // Each displayed label is a stop at the centre of its slot. Interpolate
+    // between stops so that dragging can also reach the omitted labels.
+    static func position(_ fraction: CGFloat, slots: Int, count: Int) -> Int {
+        let proportion = slots < 2 ? fraction : (fraction * CGFloat(slots) - 0.5) / CGFloat(slots - 1)
+        return Int((min(1, max(0, proportion)) * CGFloat(max(0, count - 1))).rounded())
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -157,7 +165,7 @@ struct PhoneticIndex: View {
             let height = min(geometry.size.height, CGFloat(slots) * 26)
             VStack(spacing: 0) {
                 ForEach(0..<slots, id: \.self) { i in
-                    let index = Int((Double(i) * Double(groups.count - 1) / Double(max(1, slots - 1))).rounded())
+                    let index = Self.position((CGFloat(i) + 0.5) / CGFloat(slots), slots: slots, count: groups.count)
                     Text(label(index)).font(.system(size: 12, weight: .semibold))
                         .lineLimit(1).minimumScaleFactor(0.55)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -168,8 +176,8 @@ struct PhoneticIndex: View {
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                 let ratio = min(1, max(0, value.location.y / max(1, height)))
-                let index = min(groups.count - 1, Int(ratio * CGFloat(groups.count)))
-                if active != index { active = index; jump(groups[index].id.title) }
+                let index = Self.position(ratio, slots: slots, count: groups.count)
+                if active != index { active = index; focused = index; jump(groups[index].id.title) }
             }.onEnded { _ in active = nil })
             .overlay(alignment: .trailing) {
                 if let active, groups.indices.contains(active) {
@@ -181,10 +189,11 @@ struct PhoneticIndex: View {
             .accessibilityElement(children: .ignore)
             .accessibilityIdentifier("phoneticIndex")
             .accessibilityLabel(ui("快速索引"))
-            .accessibilityRepresentation {
-                ForEach(groups) { group in
-                    Button(group.id.title.isEmpty ? "∅" : group.id.title) { jump(group.id.title) }
-                }
+            .accessibilityValue(label(min(focused, groups.count - 1)))
+            .accessibilityAdjustableAction { direction in
+                let next = direction == .increment ? focused + 1 : focused - 1
+                focused = min(groups.count - 1, max(0, next))
+                jump(groups[focused].id.title)
             }
             .frame(maxHeight: .infinity)
         }.frame(width: 38).padding(.vertical, 12)

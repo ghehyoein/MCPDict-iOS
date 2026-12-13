@@ -5,6 +5,10 @@ final class SearchPresentationTests: XCTestCase {
     @MainActor func testTableWindowBounds() {
         XCTAssertEqual(DictionaryResultTable.columnWindow(first: 0, width: 390, count: 0), 0..<0)
         XCTAssertEqual(DictionaryResultTable.columnWindow(first: 0, width: 390, count: 10), 0..<10)
+        for i in 0..<100 {
+            let fraction = (0.5 + CGFloat(i) * 19 / 99) / 20
+            XCTAssertEqual(PhoneticIndex.position(fraction, slots: 20, count: 100), i)
+        }
         for i in [0, 500, 3305] {
             let window = DictionaryResultTable.columnWindow(first: i, width: 390, count: 3306)
             XCTAssertTrue(window.contains(i))
@@ -48,6 +52,16 @@ final class SearchPresentationTests: XCTestCase {
         let row = ["字", "t", "例\n\"例\"", ""]
         try await store.replace(mcp, rows: [row])
         try await store.replace(atlas, rows: [row, ["文", "v", "", ""]])
+        var revision = mcp
+        revision.gitBlob = "unchanged"
+        var other = revision
+        other.file = "https://example.org/next/table.tsv"
+        XCTAssertFalse(other.needsDownload(over: revision))
+        other.gitBlob = "updated"
+        XCTAssertTrue(other.needsDownload(over: revision))
+        revision.metadata?["錄入人"] = "甲"
+        let synced = try await store.refreshProfiles([revision])
+        XCTAssertEqual(synced.first(where: { $0.id == mcp.id })?.metadata?["錄入人"], "甲")
         let total = try await store.search(profile.query, limit: 0)
         XCTAssertEqual(total.total, 2)
         let data = try await store.exportWords(XCTUnwrap(profile.fileQuery))

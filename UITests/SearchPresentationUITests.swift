@@ -42,6 +42,11 @@ final class SearchPresentationUITests: XCTestCase {
                 let note = app.textViews[String(repeating: "廣韻長註", count: 12)]
                 XCTAssertTrue(note.waitForExistence(timeout: 8))
                 XCTAssertGreaterThan(note.frame.height, 50)
+                for key in title == "呈橫向表格排列" ? ["甲文", "丙文"] : ["乙中"] {
+                    let adjacent = app.textViews[key]
+                    XCTAssertTrue(adjacent.exists)
+                    XCTAssertFalse(note.frame.intersects(adjacent.frame))
+                }
             } else {
                 XCTAssertTrue(app.staticTexts["phoneticGroup"].firstMatch.waitForExistence(timeout: 8))
             }

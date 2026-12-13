@@ -55,6 +55,7 @@ struct WordModeButton: View {
             do {
                 let items = try await WordFeed.catalog(source)
                 guard !items.isEmpty, Set(items.map(\.id)).count == items.count else { throw WordFeed.invalid }
+                installed = try await WordStore.shared.refreshProfiles(items)
                 catalog.removeAll { $0.source == source }
                 catalog += items.sorted { $0.name < $1.name }
             } catch {

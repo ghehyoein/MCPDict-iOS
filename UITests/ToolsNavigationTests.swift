@@ -156,6 +156,12 @@ extension ToolsNavigationTests {
         app.buttons["resultArrangementMenu"].tap()
         app.buttons["按聲母排列"].tap()
         XCTAssertTrue(app.staticTexts["phoneticGroup"].firstMatch.waitForExistence(timeout: 15))
+        let rail = app.descendants(matching: .any).matching(identifier: "phoneticIndex").firstMatch
+        XCTAssertTrue(rail.waitForExistence(timeout: 5))
+        rail.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).tap()
+        XCTAssertTrue(app.textViews["末組定位"].waitForExistence(timeout: 8))
+        rail.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        XCTAssertTrue(app.staticTexts["phoneticGroup"].firstMatch.waitForExistence(timeout: 8))
         app.buttons["resultArrangementMenu"].tap()
         app.buttons["呈列排列"].tap()
         XCTAssertTrue(first.waitForExistence(timeout: 10))

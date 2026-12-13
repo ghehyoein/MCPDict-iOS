@@ -13,10 +13,17 @@ struct WordTable: Codable, Identifiable, Hashable {
     var count: Int?
     var id: String { source.rawValue + "/" + name }
     var metadata: [String: String]?
+    var gitBlob: String?
 
     func needsDownload(over local: WordTable?) -> Bool {
         guard let local else { return true }
         if source == .atlas { return count != local.count }
+        // The download URL contains the *repository* revision. Prefer the
+        // individual TSV identity; older installations have only manuscript IDs.
+        if let gitBlob, let saved = local.gitBlob { return gitBlob != saved }
+        if let hash = metadata?["原稿SHA256"], hash.count == 64, let saved = local.metadata?["原稿SHA256"] {
+            return hash != saved
+        }
         return file != local.file
     }
 }
@@ -103,12 +110,19 @@ enum WordFeed {
         let base = URL(string: "https://raw.githubusercontent.com/osfans/MCPDict/\(commit.sha)/wordtools/tables/")!
         let data = try await get(base.appendingPathComponent("_詞表檔案.json"))
         guard let catalog = try JSONSerialization.jsonObject(with: data) as? [String: [String: Any]] else { throw invalid }
+        struct File: Decodable { let name: String; let sha: String }
+        let listing = URL(string: "https://api.github.com/repos/osfans/MCPDict/contents/wordtools/tables/data?ref=\(commit.sha)")!
+        // If GitHub's directory API is unavailable the original registry can
+        // still be used to download and inspect word lists.
+        let files = try? JSONDecoder().decode([File].self, from: await UpstreamTables.get(listing))
+        try Task.checkCancellation()
+        let hashes = Dictionary((files ?? []).map { ($0.name, $0.sha) }, uniquingKeysWith: { first, _ in first })
         return try catalog.map { name, fields in
             guard let file = fields["文件名"] as? String, file.hasSuffix(".tsv"), !file.contains("/") else { throw invalid }
             let area = ["地點", "地圖集二分區", "音典分區"].compactMap { fields[$0] as? String }.joined(separator: " · ")
             return WordTable(source: source, name: name, location: TableLocation.parse(fields["經緯度"] as? String ?? ""),
                              area: area, file: base.appendingPathComponent("data").appendingPathComponent(file).absoluteString,
-                             metadata: UpstreamTables.metadataStrings(fields))
+                             metadata: UpstreamTables.metadataStrings(fields), gitBlob: hashes[file])
         }
     }
 
@@ -198,6 +212,25 @@ actor WordStore {
             try JSONDecoder().decode(WordTable.self, from: Data(($0["data"] ?? "").utf8))
         }
     }
+    // Refresh profiles without deleting or replacing any local word entries.
+    func refreshProfiles(_ catalog: [WordTable]) throws -> [WordTable] {
+        let online = Dictionary(uniqueKeysWithValues: catalog.map { ($0.id, $0) })
+        var local = try installed()
+        let db = try database()
+        try db.transaction {
+            for i in local.indices {
+                guard var item = online[local[i].id], !item.needsDownload(over: local[i]) else { continue }
+                item.count = local[i].count
+                if item.gitBlob == nil { item.gitBlob = local[i].gitBlob }
+                guard item != local[i] else { continue }
+                let data = String(decoding: try JSONEncoder().encode(item), as: UTF8.self)
+                _ = try db.rows("UPDATE sources SET data=? WHERE id=?", [data, item.id])
+                local[i] = item
+            }
+        }
+        return local
+    }
+
     func remove(_ ids: Set<String>) throws {
         let db = try database()
         try db.transaction {
