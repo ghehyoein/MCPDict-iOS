@@ -40,7 +40,7 @@ struct DictionaryLookupSheet: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack {
-                TextField(prompt, text: $input).textInputAutocapitalization(.never)
+                TextField(prompt, text: $input).queryInputBox().textInputAutocapitalization(.never)
                     .autocorrectionDisabled().focused($focused).submitLabel(.search)
                     .onSubmit { search() }.accessibilityIdentifier("lookupInput")
                 QueryButton { search() }.accessibilityIdentifier("lookupSubmit")

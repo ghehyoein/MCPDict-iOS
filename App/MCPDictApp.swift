@@ -8,10 +8,9 @@ struct MCPDictApp: App {
     var body: some Scene {
         WindowGroup { RootView().environmentObject(model)
             .task { CacheMaintenance.scheduled(); try? RecentDeletions.shared.prune(); await model.start() }
-            // Keep native editing, marked text, selection, and SwiftUI bindings.
-            .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { event in
-                (event.object as? UITextField)?.clearButtonMode = .whileEditing
-            }
+            .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification), perform: InputClearButton.update)
+            .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidChangeNotification), perform: InputClearButton.update)
+            .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidEndEditingNotification), perform: InputClearButton.update)
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                 CacheMaintenance.releaseMemory()
             }
@@ -697,7 +696,7 @@ struct SearchView: View {
                 Section {
                     if !compact { LookupModes(mode: $model.mode) }
                     HStack {
-                        TextField(model.mode.prompt, text: $model.query).textFieldStyle(.roundedBorder)
+                        TextField(model.mode.prompt, text: $model.query).queryInputBox()
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                             .focused($searchFocused).onSubmit { submitQuery() }
                         ReadingMarkerHelpButton()

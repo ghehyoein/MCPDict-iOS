@@ -157,7 +157,7 @@ struct DialectMapView: View {
     private var searchBar: some View {
         VStack(spacing: 0) {
                 HStack {
-                    TextField(mode.prompt, text: $character).textFieldStyle(.roundedBorder).focused($inputFocused).onSubmit { Task { await query() } }
+                    TextField(mode.prompt, text: $character).queryInputBox().focused($inputFocused).onSubmit { Task { await query() } }
                     ReadingMarkerHelpButton()
                     QueryButton { Task { await query(replaceInFlight: true) } }
                 }.queryHistoryAnchor("map").padding(.horizontal)

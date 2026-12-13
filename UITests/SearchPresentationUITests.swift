@@ -1,6 +1,42 @@
 import XCTest
 
 final class SearchPresentationUITests: XCTestCase {
+    @MainActor func testClearInMapAndLookup() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection"]
+        app.launch()
+        let map = app.tabBars.buttons["地圖"]
+        XCTAssertTrue(map.waitForExistence(timeout: 15))
+        map.tap()
+        let input = app.textFields["請輸入漢字或 Unicode 碼"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        input.tap()
+        input.typeText("中")
+        let clear = app.buttons["clearInput"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        clear.tap()
+        XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(input.value as? String, input.placeholderValue)
+        input.typeText("好")
+        app.buttons["查詢"].tap()
+        XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
+        input.tap()
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        app.buttons["查詢"].tap()
+        app.tabBars.buttons["工具"].tap()
+        app.buttons["dictionaryInputLookup"].tap()
+        let lookup = app.textFields["lookupInput"]
+        XCTAssertTrue(lookup.waitForExistence(timeout: 10))
+        lookup.tap()
+        lookup.typeText("天地")
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        clear.tap()
+        XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(lookup.value as? String, lookup.placeholderValue)
+        lookup.typeText("天")
+        XCTAssertEqual(lookup.value as? String, "天")
+    }
+
     @MainActor func testClearAndConfirmWithoutRemoval() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-fixture", "--reset-selection"]
