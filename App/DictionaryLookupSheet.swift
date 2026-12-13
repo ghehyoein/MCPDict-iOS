@@ -1,5 +1,22 @@
 import SwiftUI
 
+// A page can end in the middle of a character's dictionary entries.
+// Preserve the SQL order and use the row count, not the character count, for OFFSET.
+struct LookupBookPages {
+    private(set) var characters = [String]()
+    private(set) var entries = [String: [[String: String]]]()
+    private(set) var count = 0
+
+    mutating func append(_ page: ArraySlice<[String: String]>) {
+        for hit in page {
+            guard let character = hit["hz"] else { continue }
+            if entries[character] == nil { characters.append(character) }
+            entries[character, default: []].append(hit)
+        }
+        count += page.count
+    }
+}
+
 struct DictionaryLookupSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var model: AppModel
@@ -10,6 +27,7 @@ struct DictionaryLookupSheet: View {
     @State private var language = ""
     @AppStorage(CharacterSearchRange.preferenceKey) private var characterRange = ""
     @State private var hits = [[String: String]]()
+    @State private var books = LookupBookPages()
     @State private var active = ""
     @State private var task: Task<Void, Never>?
     @State private var more = false
@@ -73,7 +91,7 @@ struct DictionaryLookupSheet: View {
             }
             if busy { ProgressView() }
             if let failure { Text(failure).foregroundStyle(.secondary) }
-            if isBook && !hits.isEmpty { bookResults }
+            if isBook && !books.characters.isEmpty { bookResults }
             else if !isBook { candidates }
             else { Spacer() }
         }
@@ -86,12 +104,10 @@ struct DictionaryLookupSheet: View {
     }
 
     private var bookResults: some View {
-        var seen = Set<String>()
-        let choices = hits.compactMap { $0["hz"] }.filter { seen.insert($0).inserted }
-        return VStack(spacing: 6) {
+        VStack(spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack {
-                    ForEach(choices, id: \.self) { hz in
+                    ForEach(books.characters, id: \.self) { hz in
                         Button { active = hz } label: { GlyphChoiceText(hz) }
                             .buttonStyle(.bordered).tint(active == hz ? AppAccent.color : .gray)
                             .accessibilityIdentifier("lookupCandidate-" + hz)
@@ -100,7 +116,7 @@ struct DictionaryLookupSheet: View {
                 }.padding(.horizontal)
             }.fixedSize(horizontal: false, vertical: true)
             if !active.isEmpty {
-                LookupReadings(character: active, entries: hits.filter { $0["hz"] == active }) {
+                LookupReadings(character: active, entries: books.entries[active] ?? []) {
                     dismiss()
                     choose(active, nil)
                 }
@@ -128,29 +144,23 @@ struct DictionaryLookupSheet: View {
     }
     private func clear() {
         task?.cancel()
-        generation += 1; hits = []; active = ""; more = false; busy = false; failure = nil
+        generation += 1
+        hits = []; books = LookupBookPages(); active = ""
+        more = false; busy = false; failure = nil
     }
     private func search(append: Bool = false) {
         let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !busy, !query.isEmpty, field != "讀音候選" || !language.isEmpty else { return }
         if !append { focused = false; clear() }
-        let request = generation, offset = hits.count, source = field, point = language
+        let request = generation, offset = isBook ? books.count : hits.count, source = field, point = language
+        failure = nil
         busy = true
         task = Task {
             do {
                 let rows: [[String: String]]
                 if source == "讀音候選" {
-                    let forms = CharacterVariants.pickerChoices(query)
-                    let range = CharacterSearchRange(rawValue: UserDefaults.standard.string(forKey: CharacterSearchRange.preferenceKey) ?? "") ?? .all
-                    let filtered = try await CharacterRangeIndex.shared.filter(forms, range: range)
-                    let found = try await model.repository.searchAllCharacters(filtered.joined(), language: point)
-                    var seen = Set<String>()
-                    rows = found.flatMap { reading in
-                        reading.pronunciation.components(separatedBy: "\t").compactMap { ipa in
-                            guard !ipa.isEmpty, seen.insert(reading.characters + "\u{0}" + ipa).inserted else { return nil }
-                            return ["hz": reading.characters, "value": ipa]
-                        } as [[String: String]]
-                    }
+                    let range = CharacterSearchRange(rawValue: characterRange) ?? .all
+                    rows = try await Self.readingCandidates(query, point: point, range: range, repository: model.repository)
                 } else {
                     let range = CharacterSearchRange(rawValue: characterRange) ?? .all
                     let allowed = range == .all ? nil : try await CharacterRangeIndex.shared.allowed(range)
@@ -158,12 +168,36 @@ struct DictionaryLookupSheet: View {
                 }
                 guard request == generation, !Task.isCancelled else { return }
                 more = source != "讀音候選" && rows.count > 100
-                hits.append(contentsOf: more ? Array(rows.prefix(100)) : rows)
-                if active.isEmpty { active = hits.first?["hz"] ?? "" }
-                if hits.isEmpty { failure = ui("沒有結果") }
+                let page = rows.prefix(more ? 100 : rows.count)
+                if isBook {
+                    books.append(page)
+                    if active.isEmpty { active = books.characters.first ?? "" }
+                } else {
+                    hits.append(contentsOf: page)
+                }
+                if offset == 0 && rows.isEmpty { failure = ui("沒有結果") }
             } catch { if request == generation && !Task.isCancelled { failure = error.localizedDescription } }
             if request == generation { busy = false }
         }
+    }
+
+    nonisolated private static func readingCandidates(_ query: String, point: String, range: CharacterSearchRange,
+                                                      repository: DictionaryRepository) async throws -> [[String: String]] {
+        try Task.checkCancellation()
+        let forms = CharacterVariants.pickerChoices(query)
+        let filtered = try await CharacterRangeIndex.shared.filter(forms, range: range)
+        let found = try await repository.searchAllCharacters(filtered.joined(), language: point)
+        var seen = Set<String>(), rows = [[String: String]]()
+        for reading in found {
+            try Task.checkCancellation()
+            for part in reading.pronunciation.split(separator: "\t") {
+                let ipa = String(part)
+                if seen.insert(reading.characters + "\u{0}" + ipa).inserted {
+                    rows.append(["hz": reading.characters, "value": ipa])
+                }
+            }
+        }
+        return rows
     }
 }
 

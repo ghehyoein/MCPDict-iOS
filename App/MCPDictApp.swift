@@ -83,7 +83,7 @@ final class AppModel: ObservableObject {
     @Published var catalog: TableCatalog? { didSet { rebuildTableLookup() } }
     @Published var languages = [String]() { didSet { if selectedLanguages == nil { selectedLanguageNames = Set(languages) } } }
     private(set) var resultRevision = 0
-    @Published var results = [Reading]() { didSet { resultRevision += 1; characterGroupCache = [:]; homophoneCache = nil; noteCache = nil } }
+    @Published var results = [Reading]() { didSet { resultRevision += 1; characterGroupCache = [:]; completeCharacterIndex = false; homophoneCache = nil; noteCache = nil } }
     @Published var resultMode: SearchMode = .character
     @Published var resultQuery = ""
     @Published var resultCharacters = [String]()
@@ -274,6 +274,7 @@ final class AppModel: ObservableObject {
             rankCache = (rankKey, prepared.ranks)
             results = prepared.rows
             characterGroupCache = prepared.groups
+            completeCharacterIndex = request.1 != .pronunciation
             homophoneCache = prepared.homophones
             noteCache = prepared.notes
             lastSearch = request
@@ -461,6 +462,7 @@ final class AppModel: ObservableObject {
         }
         downloadTables(ids)
     }
+    private var completeCharacterIndex = false
     private var characterGroupCache = [String: [CharacterReadingGroup]]()
     private var homophoneCache: [ReadingSlice]?
     private var savedMemberships = [ReadingContentKey: Set<UUID>]()
@@ -469,6 +471,7 @@ final class AppModel: ObservableObject {
     }
     func characterGroups(_ character: String) -> [CharacterReadingGroup] {
         if let cached = characterGroupCache[character] { return cached }
+        if completeCharacterIndex { return [] }
         let groups = CharacterResults.groups(results, character: character)
         characterGroupCache[character] = groups
         return groups

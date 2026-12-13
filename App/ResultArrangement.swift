@@ -23,10 +23,25 @@ struct ResultTableIndex {
     var characters = [String]()
     var cells = [String: [String: [Reading]]]()
     init(_ readings: [Reading]) {
-        var langs = Set<String>(), chars = Set<String>()
+        var chars = Set<String>()
+        append(readings[...], seen: &chars)
+    }
+
+    // Structured work stops with the view when another query supersedes it.
+    static func prepare(_ readings: [Reading]) async -> Self? {
+        var index = Self([]), chars = Set<String>()
+        for start in stride(from: 0, to: readings.count, by: 512) {
+            guard !Task.isCancelled else { return nil }
+            index.append(readings[start...].prefix(512), seen: &chars)
+        }
+        return index
+    }
+
+    private mutating func append(_ readings: ArraySlice<Reading>, seen chars: inout Set<String>) {
         for row in readings {
-            if langs.insert(row.language).inserted { languages.append(row.language) }
-            for c in row.characters.split(whereSeparator: { $0.isWhitespace }).map(String.init) {
+            for part in row.characters.split(whereSeparator: { $0.isWhitespace }) {
+                if cells[row.language] == nil { languages.append(row.language) }
+                let c = String(part)
                 if chars.insert(c).inserted { characters.append(c) }
                 cells[row.language, default: [:]][c, default: []].append(row)
             }
@@ -85,8 +100,9 @@ struct DictionaryResultTable: View {
             } else { ProgressView() }
         }.task(id: model.resultRevision) {
             let token = model.resultRevision, rows = model.results
-            let index = await Task.detached(priority: .userInitiated) { ResultTableIndex(rows) }.value
-            guard !Task.isCancelled, token == model.resultRevision else { return }
+            prepared = nil
+            guard let index = await ResultTableIndex.prepare(rows),
+                  !Task.isCancelled, token == model.resultRevision else { return }
             prepared = index
             excluded = []
             revision = token
@@ -150,8 +166,8 @@ struct DictionaryResultTable: View {
         }
     }
     private func grid(_ index: ResultTableIndex) -> some View {
-        let characters = index.characters.filter { !excluded.contains($0) }
-        let languages = index.visibleLanguages(for: Set(characters))
+        let characters = excluded.isEmpty ? index.characters : index.characters.filter { !excluded.contains($0) }
+        let languages = excluded.isEmpty ? index.languages : index.visibleLanguages(for: Set(characters))
         let rows = languagesAsRows ? languages : characters
         let columns = languagesAsRows ? characters : languages
         // LazyHStack can report the height of only its first cell. Measure

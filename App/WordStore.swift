@@ -261,15 +261,21 @@ actor WordStore {
         // Only overlapping archives need a grouping sort. Start with the small
         // selection so SQLite can seek each archive via word_source.
         let filter = clauses.isEmpty ? "" : " AND " + clauses.joined(separator: " AND ")
-        let source = ",point,head,ipa,note,spelling FROM lookup CROSS JOIN words w ON w.source=archive WHERE merged="
-        let union = "(SELECT w.rowid AS entryID" + source + "0" + filter
-            + " UNION ALL SELECT min(w.rowid)" + source + "1" + filter + " GROUP BY point,head,ipa,note,spelling)"
+        let fields = ",point,head,ipa,note,spelling FROM lookup CROSS JOIN words w ON w.source=archive WHERE merged="
+        let single = "SELECT w.rowid AS entryID" + fields + "0" + filter
+        let merged = "SELECT min(w.rowid) AS entryID" + fields + "1" + filter + " GROUP BY point,head,ipa,note,spelling"
+        let union = "(" + single + " UNION ALL " + merged + ")"
         args = args + args
         let order = query.sourceOrder ? "entryID" : (query.byLanguage ? "point,head,entryID" : "head,point,entryID")
         var matches = WordMatches()
         if offset == 0 {
-            for row in try db.rows("SELECT point,count(*) AS n FROM " + union + " GROUP BY point", args) {
-                if let id = row["point"] { matches.counts[id] = Int(row["n"] ?? "") }
+            // Count single-source points by archive using the word_source index.
+            // Only merged points need full entries for de-duplication.
+            let counts = "SELECT point,(SELECT count(*) FROM words w WHERE w.source=archive" + filter
+                + ") AS n FROM lookup WHERE merged=0 UNION ALL SELECT point,count(*) AS n FROM ("
+                + merged + ") GROUP BY point"
+            for row in try db.rows(counts, args) {
+                if let id = row["point"], let count = Int(row["n"] ?? ""), count > 0 { matches.counts[id] = count }
             }
         }
         guard limit > 0 else { return matches }

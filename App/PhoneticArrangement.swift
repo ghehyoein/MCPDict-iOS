@@ -44,7 +44,10 @@ actor PhoneticSorter {
         let title, base, tone: String
     }
     private var cachedKey: PhoneticKey?
-    private var expanded = [Reading]()
+    private var expanded = [(reading: Reading, match: Int)]()
+    #if DEBUG
+    var analyzedCount: Int { matches.count }
+    #endif
     private var matches = [Match]()
 
     // Build jumping targets alongside the sorted results, off the main thread.
@@ -53,6 +56,7 @@ actor PhoneticSorter {
         let items = try arrange(rows, tables: tables, key: key)
         var groups = [PhoneticOutput.Group]()
         for (i, item) in items.enumerated() {
+            if i.isMultiple(of: 512) { try Task.checkCancellation() }
             guard let title = item.title else { continue }
             if !groups.isEmpty { groups[groups.count - 1].end = i }
             groups.append(.init(id: PhoneticAnchor(title: title), start: i, end: items.count))
@@ -82,15 +86,38 @@ actor PhoneticSorter {
             let context = try NativeAnalysisEngine.makeContext()
             var configs = [String: String]()
             for table in tables { configs[table.name] = table.metadata?["聲調"] ?? "" }
-            for row in rows {
-                for part in row.pronunciation.components(separatedBy: "\t") {
-                    expanded.append(Reading(id: row.id, characters: row.characters, language: row.language,
-                                            pronunciation: part, note: row.note))
+            // Rows arrive in language order. A repeated pronunciation has
+            // identical analysis within one language, but not across dialects.
+            // Retain every original row and note, sharing just the parse result.
+            defer {
+                if cachedKey == nil { expanded = []; matches = [] }
+            }
+            var unique = [(language: String, pronunciation: String)]()
+            var positions = [String: Int]()
+            var language: String?
+            expanded.reserveCapacity(rows.count)
+            for (i, row) in rows.enumerated() {
+                if i.isMultiple(of: 256) { try Task.checkCancellation() }
+                if language != row.language {
+                    language = row.language
+                    positions.removeAll(keepingCapacity: true)
+                }
+                let multiple = row.pronunciation.contains("\t")
+                for part in multiple ? row.pronunciation.components(separatedBy: "\t") : [row.pronunciation] {
+                    let index = positions[part] ?? unique.count
+                    if index == unique.count {
+                        positions[part] = index
+                        unique.append((row.language, part))
+                    }
+                    let reading = multiple ? Reading(id: row.id, characters: row.characters, language: row.language,
+                                                      pronunciation: part, note: row.note) : row
+                    expanded.append((reading, index))
                 }
             }
-            for start in stride(from: 0, to: expanded.count, by: 256) {
+            matches.reserveCapacity(unique.count)
+            for start in stride(from: 0, to: unique.count, by: 256) {
                 try Task.checkCancellation()
-                let batch = expanded[start...].prefix(256)
+                let batch = unique[start...].prefix(256)
                 let parsed: [Match] = try autoreleasepool {
                     let languages = Set(batch.map(\.language)).map { name in
                         ["label": name, "formatKey": ReadingFormatEngine.key(for: name) ?? "", "toneConfig": configs[name] ?? ""]
@@ -107,20 +134,23 @@ actor PhoneticSorter {
         }
         try Task.checkCancellation()
         var groups = [Bucket: [Int]]()
-        for (index, match) in matches.enumerated() {
+        for (index, entry) in expanded.enumerated() {
+            if index.isMultiple(of: 512) { try Task.checkCancellation() }
+            let match = matches[entry.match]
             let bucket = Bucket(title: key.initial ? match.group : match.final, base: match.base, tone: match.tone)
             groups[bucket, default: []].append(index)
         }
         let keys = groups.keys.sorted { ($0.title, $0.base, $0.tone) < ($1.title, $1.base, $1.tone) }
         var result = [PhoneticOutput.Item]()
-        result.reserveCapacity(matches.count)
+        result.reserveCapacity(expanded.count)
         var previous: String?
         for bucket in keys {
             try Task.checkCancellation()
             guard let indices = groups[bucket] else { continue }
-            for index in indices {
-                result.append(.init(id: index, reading: expanded[index], title: bucket.title == previous ? nil : bucket.title,
-                                    base: index == indices.first ? bucket.base : nil, tone: bucket.tone, count: indices.count))
+            for (offset, index) in indices.enumerated() {
+                if offset.isMultiple(of: 512) { try Task.checkCancellation() }
+                result.append(.init(id: index, reading: expanded[index].reading, title: bucket.title == previous ? nil : bucket.title,
+                                    base: offset == 0 ? bucket.base : nil, tone: bucket.tone, count: indices.count))
                 previous = bucket.title
             }
         }
