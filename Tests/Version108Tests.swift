@@ -43,6 +43,16 @@ final class Version108Tests: XCTestCase {
         XCTAssertEqual(directory.byName["廣州"]?.location, site)
     }
 
+    func testWordRegionPaletteAndLegacyCatalog() throws {
+        let old = Data(#"{"source":"方音圖鑑","name":"乙","area":"北京 · 漢語-官話-北京 · 漢語"}"#.utf8)
+        let legacy = try JSONDecoder().decode(WordTable.self, from: old)
+        let directory = WordDirectory([legacy], reference: UITestFixtures.catalog.tables)
+        let package = try XCTUnwrap(directory.byName["乙"])
+        XCTAssertEqual(package.atlasColor, "#008080")
+        XCTAssertEqual(package.dictionaryColor, "#008080")
+        XCTAssertEqual(package.administrative, ["北京"])
+    }
+
     func testLargePhoneticArrangement() async throws {
         let sorter = PhoneticSorter()
         let rows = (0..<3200).map { Reading(id: Int64($0), characters: "字", language: "甲", pronunciation: "ha1\tta2", note: "") }

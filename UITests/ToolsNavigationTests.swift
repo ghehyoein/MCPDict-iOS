@@ -139,6 +139,26 @@ extension ToolsNavigationTests {
 }
 
 extension ToolsNavigationTests {
+    @MainActor func testWordUnionSelectorAndSettings() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection", "--word-fixture"]
+        app.launch()
+        XCTAssertTrue(app.buttons["wordModeButton"].waitForExistence(timeout: 15))
+        app.buttons["wordModeButton"].tap()
+        XCTAssertTrue(app.buttons["wordSearch"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["落雨"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts.matching(identifier: "日頭").count, 1)
+        XCTAssertTrue(app.staticTexts["月光"].exists)
+        app.buttons["wordSearch"].tap()
+        XCTAssertTrue(app.buttons["check-示例語言點"].waitForExistence(timeout: 5))
+        app.buttons["finishLanguages"].tap()
+        app.tabBars.buttons["設定"].tap()
+        XCTAssertTrue(app.buttons["詞表下載"].waitForExistence(timeout: 5))
+        app.buttons["詞表下載"].tap()
+        XCTAssertTrue(app.buttons["check-示例語言點"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(identifier: "check-示例語言點").count, 1)
+    }
+
     @MainActor func testWordModeOnBothTabs() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-fixture", "--reset-selection"]

@@ -33,8 +33,12 @@ struct WordModeButton: View {
 
     func reload() async {
         do {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--word-fixture"), installed.isEmpty {
+                catalog = try await UITestFixtures.installWords()
+            }
+            #endif
             installed = try await WordStore.shared.installed()
-
         } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
 
@@ -64,9 +68,15 @@ struct WordModeButton: View {
         download = Task {
             defer { progress = nil; download = nil }
             var errors = [String]()
-            for (index, table) in tables.enumerated() {
+            let plan = Dictionary(grouping: tables) { names[$0.id] ?? $0.name }
+            let points = plan.keys.sorted()
+            let queue = points.enumerated().flatMap { index, point in
+                (plan[point] ?? []).map { (index, point, $0) }
+            }
+            for (index, step) in queue.enumerated() {
+                let (pointIndex, name, table) = step
                 if Task.isCancelled { break }
-                status = "\(index + 1)/\(tables.count)  " + (names[table.id] ?? table.name)
+                status = "\(pointIndex + 1)/\(points.count)  " + name
                 progress = Double(index) / Double(tables.count)
                 do {
                     let rows = try await WordFeed.fetch(table) { fraction in
@@ -76,13 +86,13 @@ struct WordModeButton: View {
                     try await WordStore.shared.replace(table, rows: rows)
                     var saved = table
                     saved.count = rows.count
-                    installed.removeAll { $0.id == table.id }
-                    installed.append(saved)
-                    installed.sort { $0.id < $1.id }
+                    var local = installed.filter { $0.id != table.id }
+                    local.append(saved)
+                    installed = local.sorted { $0.id < $1.id }
                     revision = UUID()
                 } catch {
                     if Task.isCancelled { break }
-                    errors.append((names[table.id] ?? table.name) + " · " + error.localizedDescription)
+                    errors.append(name + " · " + error.localizedDescription)
                     if error is UpstreamRateLimit { break }
                 }
             }
@@ -105,7 +115,8 @@ private struct DirectoryKey: Equatable {
     let revision: Int
 
     func build(_ reference: [TablePackage]) async -> WordDirectory {
-        await Task.detached(priority: .userInitiated) { WordDirectory(tables, reference: reference) }.value
+        guard !tables.isEmpty else { return WordDirectory([], reference: []) }
+        return await Task.detached(priority: .userInitiated) { WordDirectory(tables, reference: reference) }.value
     }
 }
 
@@ -242,7 +253,7 @@ struct WordSearchScreen: View {
             if library.request.tables == nil && !value.packages.isEmpty {
                 let saved = LanguageSelectionCache().load(library.selector.key)
                 library.names = (saved ?? Set(value.byName.keys)).intersection(value.byName.keys)
-                library.request.tables = saved == nil ? nil : library.names
+                library.request.tables = library.names
             } else {
                 library.names.formIntersection(value.byName.keys)
             }
@@ -301,7 +312,7 @@ private struct WordResults: View {
                             if !item.ipa.isEmpty { SystemText(item.ipa) }
                             if spelling && !item.spelling.isEmpty { SystemText(item.spelling, color: .secondaryLabel) }
                             if !item.note.isEmpty { SystemText(item.note) }
-                        }.listRowSeparator(.hidden)
+                        }.accessibilityElement(children: .contain).listRowSeparator(.hidden)
                     }
                     if matches.entries.count < matches.total {
                         Button(ui("載入更多（每次 100 筆）")) {
@@ -312,7 +323,10 @@ private struct WordResults: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: Request(query: query, revision: library.revision)) { await load(more: false) }
+        .task(id: Request(query: query, revision: library.revision)) {
+            if library.progress != nil { try? await Task.sleep(for: .milliseconds(600)) }
+            if !Task.isCancelled { await load(more: false) }
+        }
         .sheet(item: $selected) { table in
             NavigationStack {
                 WordResults(query: forPoint(table), map: false, directory: directory).navigationTitle(table.name)

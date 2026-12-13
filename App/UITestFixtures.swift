@@ -2,6 +2,15 @@
 import Foundation
 
 enum UITestFixtures {
+    static func installWords() async throws -> [WordTable] {
+        let tables = WordSource.allCases.map {
+            WordTable(source: $0, name: "示例語言點", location: catalog.tables[0].location, area: "")
+        }
+        let common = ["日頭", "jit", "太陽", ""]
+        try await WordStore.shared.replace(tables[0], rows: [common, ["月光", "ŋyt", "月亮", ""]])
+        try await WordStore.shared.replace(tables[1], rows: [common, ["落雨", "lok", "下雨", ""]])
+        return tables
+    }
     static func database() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ui-fixture.db")
         let db = try SQLiteConnection(url: url, readOnly: false)

@@ -168,7 +168,12 @@ enum WordFeed {
 }
 
 actor WordStore {
+    #if DEBUG
+    static let shared = ProcessInfo.processInfo.arguments.contains("--word-fixture")
+        ? WordStore(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)) : WordStore()
+    #else
     static let shared = WordStore()
+    #endif
     private let url: URL
     init(url: URL = URL.applicationSupportDirectory.appendingPathComponent("wordlists.sqlite")) { self.url = url }
 
@@ -224,10 +229,11 @@ actor WordStore {
         db.enableCancellation()
         var clauses = [String](), args = [String]()
         let points = query.pointNames.isEmpty ? WordDirectory(try installed(), reference: []).pointNames : query.pointNames
-        _ = try db.rows("CREATE TEMP TABLE lookup (archive TEXT PRIMARY KEY, point TEXT NOT NULL)")
-        try db.batch("INSERT INTO lookup VALUES (?,?)") { insert in
+        let multiplicity = Dictionary(grouping: points.values, by: { $0 }).mapValues(\.count)
+        _ = try db.rows("CREATE TEMP TABLE lookup (archive TEXT PRIMARY KEY, point TEXT NOT NULL, merged INTEGER)")
+        try db.batch("INSERT INTO lookup VALUES (?,?,?)") { insert in
             for (id, point) in points where query.tables?.contains(point) ?? true {
-                try insert([id, point])
+                try insert([id, point, multiplicity[point] == 1 ? "0" : "1"])
             }
         }
         if let exact = query.exact {
@@ -238,11 +244,13 @@ actor WordStore {
             clauses.append("instr(searchable,?)>0")
             args.append(normalized(String(part)))
         }
-        let filter = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
-        // Union before counts and pagination. Keep variants in pronunciation,
-        // definition and spelling, even when the headword is identical.
-        let union = "(SELECT min(w.rowid) AS entryID,point,head,ipa,note,spelling FROM lookup JOIN words w ON w.source=archive"
-            + filter + " GROUP BY point,head,ipa,note,spelling)"
+        // Only overlapping archives need a grouping sort. Start with the small
+        // selection so SQLite can seek each archive via word_source.
+        let filter = clauses.isEmpty ? "" : " AND " + clauses.joined(separator: " AND ")
+        let source = ",point,head,ipa,note,spelling FROM lookup CROSS JOIN words w ON w.source=archive WHERE merged="
+        let union = "(SELECT w.rowid AS entryID" + source + "0" + filter
+            + " UNION ALL SELECT min(w.rowid)" + source + "1" + filter + " GROUP BY point,head,ipa,note,spelling)"
+        args = args + args
         let order = query.byLanguage ? "point,head,entryID" : "head,point,entryID"
         var matches = WordMatches()
         if offset == 0 {
