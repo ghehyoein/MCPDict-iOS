@@ -165,6 +165,8 @@ struct PhoneticRow: View {
 struct PhoneticIndex: View {
     let groups: [PhoneticOutput.Group]
     let jump: (String) -> Void
+    @GestureState private var fingerY: CGFloat?
+    @State private var expanded = false
     @State private var active: Int?
     @State private var focused = 0
 
@@ -190,16 +192,33 @@ struct PhoneticIndex: View {
             .foregroundStyle(AppAccent.color)
             .frame(width: 38, height: height)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                let ratio = min(1, max(0, value.location.y / max(1, height)))
-                let index = Self.position(ratio, slots: slots, count: groups.count)
-                if active != index { active = index; focused = index; jump(groups[index].id.title) }
-            }.onEnded { _ in active = nil })
+            .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                .updating($fingerY) { value, y, _ in y = value.location.y }
+                .onChanged { value in select(value.location.y, height: height, slots: slots) }
+                .onEnded { value in
+                    select(value.location.y, height: height, slots: slots)
+                    active = nil
+                })
+            .onChange(of: fingerY != nil) { _, touching in
+                if !touching { active = nil; expanded = false }
+            }
+            .task(id: fingerY != nil) {
+                guard fingerY != nil else { return }
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                if !Task.isCancelled { expanded = true }
+            }
             .overlay(alignment: .trailing) {
-                if let active, groups.indices.contains(active) {
-                    Text(label(active)).font(.title.bold()).fixedSize().padding(12)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                        .offset(x: -48).allowsHitTesting(false)
+                if let y = fingerY, let active, groups.indices.contains(active) {
+                    let limit = max(0, geometry.size.height / 2 - (expanded ? 58 : 32))
+                    VStack(spacing: 4) {
+                        if expanded { neighbor(active - 1) }
+                        Text(label(active)).font(.title.bold()).foregroundStyle(AppAccent.color)
+                        if expanded { neighbor(active + 1) }
+                    }
+                    .fixedSize().padding(12)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .offset(x: -48, y: min(limit, max(-limit, y - height / 2)))
+                    .allowsHitTesting(false)
                 }
             }
             .accessibilityElement(children: .ignore)
@@ -213,6 +232,19 @@ struct PhoneticIndex: View {
             }
             .frame(maxHeight: .infinity)
         }.frame(width: 38).padding(.vertical, 12)
+    }
+
+    private func select(_ y: CGFloat, height: CGFloat, slots: Int) {
+        let index = Self.position(y / max(1, height), slots: slots, count: groups.count)
+        guard groups.indices.contains(index), active != index else { return }
+        active = index
+        focused = index
+        jump(groups[index].id.title)
+    }
+
+    private func neighbor(_ index: Int) -> some View {
+        Text(groups.indices.contains(index) ? label(index) : " ")
+            .font(.subheadline).foregroundStyle(.secondary)
     }
 
     private func label(_ index: Int) -> String {
