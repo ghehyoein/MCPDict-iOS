@@ -69,7 +69,11 @@ struct LookupModes: View {
                     }
                     try Task.checkCancellation()
                     try await WordStore.shared.replace(table, rows: rows)
-                    await reload()
+                    var saved = table
+                    saved.count = rows.count
+                    installed.removeAll { $0.id == table.id }
+                    installed.append(saved)
+                    installed.sort { $0.id < $1.id }
                     revision = UUID()
                 } catch {
                     if Task.isCancelled { break }
@@ -108,6 +112,7 @@ struct WordDownloads: View {
         let visible = tables
         let installed = local
         let downloads = library.catalog.filter { selected.contains($0.id) }
+        let counts = Dictionary(uniqueKeysWithValues: library.installed.map { ($0.id, $0.count ?? 0) })
         List {
             if refreshing { ProgressView() }
             ForEach(WordSource.allCases, id: \.self) { source in
@@ -122,7 +127,9 @@ struct WordDownloads: View {
                                     Text(table.area).font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                if installed.contains(table.id) { Text(ui("已下載")).font(.caption) }
+                                if let count = counts[table.id] {
+                                    Text(ui("已下載") + " (\(count))").font(.caption)
+                                }
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
                     }
@@ -198,10 +205,11 @@ struct WordSearchScreen<Header: View>: View {
                         Image(systemName: "chevron.down")
                     }
                     Spacer()
+                    NavigationLink { WordDownloads() } label: { Image(systemName: "arrow.down.circle") }
+                        .accessibilityLabel(ui("詞表下載"))
                     Menu {
                         Toggle(ui("按語言顯示"), isOn: $library.request.byLanguage)
                         Toggle(ui("顯示拼音"), isOn: $spelling)
-                        NavigationLink(ui("詞表下載")) { WordDownloads() }
                     } label: { Image(systemName: "ellipsis.circle") }
                 }.padding(.horizontal)
                 WordResults(query: library.request, map: map)
@@ -316,7 +324,7 @@ private struct WordResults: View {
         loadingMore = more
         defer { if token == generation { loading = false; loadingMore = false } }
         do {
-            let result = try await WordStore.shared.search(query, offset: more ? matches.entries.count : 0, limit: 100)
+            let result = try await WordStore.shared.search(query, offset: more ? matches.entries.count : 0, limit: map ? 0 : 100)
             guard token == generation, !Task.isCancelled else { return }
             if more { matches.entries += result.entries } else { matches = result; fit += 1 }
         } catch { if token == generation && !Task.isCancelled { failure = error.localizedDescription } }
@@ -328,12 +336,18 @@ private struct WordResults: View {
     }
     private func forPoint(_ point: WordTable) -> WordQuery {
         var value = query
-        value.tables = [point.id]
+        // Two archives can refer to exactly the same site. Show both sources at that coordinate.
+        let colocated = library.installed.filter { $0.location == point.location && matches.counts[$0.id] != nil }
+        value.tables = Set(colocated.map(\.id))
         return value
     }
     private var points: [DialectPoint] {
-        library.installed.compactMap { table in
-            guard let location = table.location, location.valid, let count = matches.counts[table.id] else { return nil }
+        var seen = Set<TableLocation>()
+        let groups = Dictionary(grouping: library.installed.filter { matches.counts[$0.id] != nil }, by: \.location)
+        return library.installed.compactMap { table in
+            guard let location = table.location, location.valid, matches.counts[table.id] != nil,
+                  seen.insert(location).inserted else { return nil }
+            let count = (groups[location] ?? []).reduce(0) { $0 + (matches.counts[$1.id] ?? 0) }
             return DialectPoint(id: table.id, name: table.name, longitude: location.longitude, latitude: location.latitude,
                                 color: table.source == .atlas ? "#8C548C" : "#167D80", reading: String(count))
         }

@@ -19,7 +19,7 @@ final class Version0107UITests: XCTestCase {
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "dictionary-floating-history"; shot.lifetime = .keepAlways; add(shot)
         history.tap()
         XCTAssertEqual(input.value as? String, "中")
-        input.tap(); app.buttons["刪除"].tap()
+        input.tap(); app.buttons["clearHistory-dictionary"].tap()
         XCTAssertTrue(app.alerts["是否確定刪除所有歷史記錄"].waitForExistence(timeout: 5))
         app.alerts.buttons["刪除"].tap()
         XCTAssertFalse(history.exists)

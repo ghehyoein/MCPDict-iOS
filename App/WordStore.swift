@@ -60,9 +60,22 @@ enum WordFeed {
     }
     static var invalid: DictionaryFailure { DictionaryFailure(message: ui("詞表資料不完整，請更新目錄後重試。")) }
 
+    // Retry only idempotent reads. Keep completed pages of a long download in memory.
+    private static func get(_ url: URL) async throws -> Data {
+        for attempt in 0...2 {
+            do { return try await UpstreamTables.get(url) }
+            catch {
+                try Task.checkCancellation()
+                if attempt == 2 || error is UpstreamRateLimit { throw error }
+                try await Task.sleep(for: .seconds(attempt + 1))
+            }
+        }
+        throw invalid
+    }
+
     static func catalog(_ source: WordSource) async throws -> [WordTable] {
         if source == .atlas {
-            let data = try await UpstreamTables.get(atlas.appendingPathComponent("map-points"))
+            let data = try await get(atlas.appendingPathComponent("map-points"))
             let response = try JSONDecoder().decode(AtlasCatalog.self, from: data)
             return response.points.map { point in
                 let area = [point.province, point.city, point.county, point.atlas_region, point.yindian_region]
@@ -74,10 +87,10 @@ enum WordFeed {
         }
         struct Commit: Decodable { let sha: String }
         let api = URL(string: "https://api.github.com/repos/osfans/MCPDict/commits/master")!
-        let commit = try JSONDecoder().decode(Commit.self, from: await UpstreamTables.get(api))
+        let commit = try JSONDecoder().decode(Commit.self, from: await get(api))
         guard commit.sha.count == 40, commit.sha.allSatisfy(\.isHexDigit) else { throw invalid }
         let base = URL(string: "https://raw.githubusercontent.com/osfans/MCPDict/\(commit.sha)/wordtools/tables/")!
-        let data = try await UpstreamTables.get(base.appendingPathComponent("_詞表檔案.json"))
+        let data = try await get(base.appendingPathComponent("_詞表檔案.json"))
         guard let catalog = try JSONSerialization.jsonObject(with: data) as? [String: [String: Any]] else { throw invalid }
         return try catalog.map { name, fields in
             guard let file = fields["文件名"] as? String, file.hasSuffix(".tsv"), !file.contains("/") else { throw invalid }
@@ -90,7 +103,7 @@ enum WordFeed {
     static func fetch(_ table: WordTable, progress: @Sendable (Double) async -> Void) async throws -> [[String]] {
         if table.source == .mcp {
             guard let file = table.file, let url = URL(string: file) else { throw invalid }
-            return try parseTSV(await UpstreamTables.get(url))
+            return try parseTSV(await get(url))
         }
         var rows = [[String]](), seen = Set<Int>()
         var page = 1
@@ -99,7 +112,8 @@ enum WordFeed {
             var url = URLComponents(url: atlas.appendingPathComponent("entries"), resolvingAgainstBaseURL: false)!
             url.queryItems = [URLQueryItem(name: "locations", value: table.name), URLQueryItem(name: "page", value: String(page)),
                               URLQueryItem(name: "page_size", value: "200")]
-            let data = try await UpstreamTables.get(url.url!)
+            guard let endpoint = url.url else { throw invalid }
+            let data = try await get(endpoint)
             let result = try JSONDecoder().decode(Page.self, from: data)
             guard result.page == page, !result.items.isEmpty, result.total == table.count else { throw invalid }
             for item in result.items {
@@ -188,12 +202,16 @@ actor WordStore {
             try db.batch("INSERT INTO words VALUES (?,?,?,?,?,?)") { insert in
                 for row in rows {
                     guard row.count == 4 else { throw WordFeed.invalid }
-                    let search = InterfaceLanguage.text(row.joined(separator: "\n"), script: "hans")
+                    let search = normalized(row.joined(separator: "\n"))
                     try insert([table.id] + row + [search])
                 }
             }
             _ = try db.rows("INSERT OR REPLACE INTO sources VALUES (?,?)", [table.id, data])
         }
+    }
+
+    private func normalized(_ value: String) -> String {
+        value.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? value
     }
 
     func search(_ query: WordQuery, offset: Int = 0, limit: Int = 200) throws -> WordMatches {
@@ -210,7 +228,7 @@ actor WordStore {
         }
         for part in query.text.split(whereSeparator: { $0.isWhitespace }) {
             clauses.append("instr(searchable,?)>0")
-            args.append(InterfaceLanguage.text(String(part), script: "hans"))
+            args.append(normalized(String(part)))
         }
         let filter = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
         let order = query.byLanguage ? "source,head,rowid" : "head,source,rowid"
@@ -220,10 +238,14 @@ actor WordStore {
                 if let id = row["source"] { matches.counts[id] = Int(row["n"] ?? "") }
             }
         }
+        guard limit > 0 else { return matches }
         let sql = "SELECT rowid,source,head,ipa,note,spelling FROM words" + filter + " ORDER BY " + order + " LIMIT ? OFFSET ?"
         matches.entries = try db.rows(sql, args + [String(limit), String(offset)]).map { row in
-            WordEntry(id: Int64(row["rowid"]!)!, tableID: row["source"]!, head: row["head"]!, ipa: row["ipa"]!,
-                      note: row["note"]!, spelling: row["spelling"]!)
+            guard let id = Int64(row["rowid"] ?? ""), let table = row["source"], let head = row["head"] else {
+                throw WordFeed.invalid
+            }
+            return WordEntry(id: id, tableID: table, head: head, ipa: row["ipa"] ?? "",
+                             note: row["note"] ?? "", spelling: row["spelling"] ?? "")
         }
         return matches
     }

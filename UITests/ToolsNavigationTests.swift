@@ -127,7 +127,26 @@ extension ToolsNavigationTests {
         XCTAssertTrue(candidate.waitForExistence(timeout: 20))
         let character = String(candidate.identifier.dropFirst("lookupCandidate-".count))
         candidate.tap()
-        XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout: 10))
-        XCTAssertEqual(app.textFields.firstMatch.value as? String, character)
+        let field = app.textFields["漢字、U+4E2D 或原始讀音"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.value as? String, character)
+    }
+}
+
+extension ToolsNavigationTests {
+    @MainActor func testWordModeOnBothTabs() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection"]
+        app.launch()
+        for tab in ["字典", "地圖"] {
+            XCTAssertTrue(app.tabBars.buttons[tab].waitForExistence(timeout: 15))
+            app.tabBars.buttons[tab].tap()
+            let words = app.segmentedControls.buttons["詞表"]
+            XCTAssertTrue(words.waitForExistence(timeout: 5))
+            words.tap()
+            XCTAssertTrue(app.textFields["詞語、讀音或解釋"].waitForExistence(timeout: 5))
+            app.segmentedControls.buttons["漢字"].tap()
+            XCTAssertTrue(app.buttons["查詢"].waitForExistence(timeout: 5))
+        }
     }
 }

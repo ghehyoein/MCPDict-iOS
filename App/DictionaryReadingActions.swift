@@ -29,14 +29,19 @@ struct DictionaryReadingActions: View {
     }
     private func copyAll(local: Bool, references: Bool) {
         let keys = CharacterResults.characters(reading.characters)
-        let variants = Set(keys.flatMap { CharacterVariants.pickerChoices($0) })
-        let rows = model.results.compactMap { row -> Reading? in
-            guard !local || row.language == reading.language else { return nil }
-            let candidates = row.characters.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-            guard let match = candidates.first(where: keys.contains) ?? candidates.first(where: variants.contains) else { return nil }
-            return Reading(id: row.id, characters: match, language: row.language, pronunciation: row.pronunciation, note: row.note)
+        let choices = CharacterVariants.pickerChoices(reading.characters)
+        Task {
+            do {
+                let matches = try await model.readingsForCopy(choices, language: local ? reading.language : nil)
+                let variants = Set(choices)
+                let rows = matches.compactMap { row -> Reading? in
+                    let candidates = row.characters.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+                    guard let match = candidates.first(where: keys.contains) ?? candidates.first(where: variants.contains) else { return nil }
+                    return Reading(id: row.id, characters: match, language: row.language, pronunciation: row.pronunciation, note: row.note)
+                }
+                copy(rows.isEmpty ? [reading] : rows, references: references)
+            } catch { model.error = error.localizedDescription }
         }
-        copy(rows.isEmpty ? [reading] : rows, references: references)
     }
     private func copy(_ rows: [Reading], plain: Bool = false, references: Bool = false) {
         UIPasteboard.general.string = ReadingCopy.render(rows, plain: plain, references: references,

@@ -109,6 +109,15 @@ final class AppModel: ObservableObject {
     @Published var searching = false
     @Published var hasMore = false
     private var lastSearch: (String, SearchMode, String, [String]?)?
+    func readingsForCopy(_ characters: [String], language: String?) async throws -> [Reading] {
+        let scope = lastSearch
+        let ranges = CharacterSearchRange(rawValue: UserDefaults.standard.string(forKey: CharacterSearchRange.preferenceKey) ?? "") ?? .all
+        let choices = try await CharacterRangeIndex.shared.filter(characters, range: ranges)
+        let rows = try await repository.searchAllCharacters(choices.joined(), language: language ?? scope?.2 ?? "",
+                                                            languages: language.map { [$0] } ?? scope?.3)
+        let ranks = ResultOrdering.ranks(installed?.tables ?? [], namespace: "dictionary")
+        return ResultOrdering.sorted(rows, ranks: ranks)
+    }
     private var generation = 0
     private var started = false
     private var updateTask: Task<Void, Never>?
@@ -661,7 +670,7 @@ struct SearchView: View {
                         ReadingMarkerHelpButton()
                         Button(ui("查詢")) { submitQuery() }.disabled(model.searching).buttonStyle(.borderless)
                         Button(ui("刪除")) { searchFocused = false; model.clearInput() }
-                            .foregroundStyle(.red).buttonStyle(.borderless)
+                            .foregroundStyle(.red).buttonStyle(.borderless).accessibilityIdentifier("clearDictionaryInput")
                     }.queryHistoryAnchor("dictionary")
                     if !compact { LanguageSelectionPanel(tables: model.installed?.tables ?? [], names: Binding(get: { model.selectedLanguageNames }, set: { model.selectLanguages($0) }), state: selector, entryID: "dictionaryLanguageSelection", finished: { if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { submitQuery() } }) }
                 }
