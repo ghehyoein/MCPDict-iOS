@@ -3,7 +3,7 @@ import SwiftUI
 struct ResultArrangementSettings: View {
     @AppStorage("resultArrangement") private var selection = "list"
     @Environment(\.dismiss) private var dismiss
-    static let choices = [("list", "呈列排列"), ("horizontal", "呈橫向表格排列"), ("vertical", "呈縱向表格排列")]
+    static let choices = [("list", "呈列排列"), ("horizontal", "呈橫向表格排列"), ("vertical", "呈縱向表格排列"), ("initial", "按聲母排列"), ("final", "按韻母排列")]
     var body: some View {
         NavigationStack {
             Form {
@@ -149,7 +149,6 @@ struct DictionaryResultTable: View {
                             cell(index, language: languagesAsRows ? row : column, character: languagesAsRows ? column : row)
                         }
                     }
-                    Divider()
                 }
             }
         }.frame(height: max(240, viewportHeight * 0.65)).accessibilityIdentifier("dictionary-result-table")

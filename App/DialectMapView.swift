@@ -24,6 +24,7 @@ struct DialectMapView: View {
     @State private var character = ""
     @FocusState private var inputFocused: Bool
     @State private var activeCharacter = ""
+    @State private var words = false
     @State private var mode: SearchMode = .character
     @State private var result: MapSearchResult?
     @State private var generation = 0
@@ -98,16 +99,16 @@ struct DialectMapView: View {
         NavigationStack {
             observedContent.appPageStyle()
                 .navigationTitle(ui("語言地圖")).navigationBarTitleDisplayMode(.inline)
-                .toolbar { mapToolbar }
+                .toolbar { if !words { mapToolbar } }
                 .task { await model.start(); if model.catalog == nil { await model.loadCatalog() } }
                 .onChange(of: model.installed?.databaseFile) { _, _ in resetResults() }
         }
     }
     private var observedContent: some View {
         VStack(spacing: 8) {
-            Picker(ui("查詢方式"), selection: $mode) {
-                ForEach(SearchMode.allCases) { Text(compactUI($0.rawValue)).tag($0) }
-            }.pickerStyle(.segmented).padding(.horizontal)
+            LookupModes(mode: $mode, words: $words).padding(.horizontal)
+            if words { WordSearchScreen(map: true) { EmptyView() } }
+            else {
             searchBar
             SelectionMenuButton(count: names.count, entryID: menuOpen ? "" : "mapLanguageSelection", expanded: $selector.expanded)
                 .opacity(menuOpen ? 0 : 1).allowsHitTesting(!menuOpen).accessibilityHidden(menuOpen)
@@ -116,6 +117,7 @@ struct DialectMapView: View {
                 }.padding(.horizontal).zIndex(1)
             mapContent.overlay {
                 if menuOpen { Color.clear.contentShape(Rectangle()).onTapGesture { menuOpen = false } }
+            }
             }
         }
         .queryHistoryOverlay("map", presented: Binding(get: { inputFocused }, set: { inputFocused = $0 })) { entry in
@@ -157,7 +159,7 @@ struct DialectMapView: View {
                 HStack {
                     TextField(ui(mode == .character ? "請輸入漢字" : mode == .pronunciation ? "請輸入讀音" : "請輸入註釋"), text: $character).textFieldStyle(.roundedBorder).focused($inputFocused).onSubmit { Task { await query() } }
                     ReadingMarkerHelpButton()
-                    Button(ui("查字")) { Task { await query() } }.disabled(querying).buttonStyle(.borderless)
+                    Button(ui("查詢")) { Task { await query() } }.disabled(querying).buttonStyle(.borderless)
                     Button(ui("清除")) { character = ""; resetResults() }.foregroundStyle(.red).buttonStyle(.borderless)
                 }.queryHistoryAnchor("map").padding(.horizontal)
         }
@@ -174,7 +176,7 @@ struct DialectMapView: View {
                         }.padding(.horizontal)
                     }
                     CharacterRangeButton().padding(.trailing)
-                    }
+                    }.fixedSize(horizontal: false, vertical: true)
                 }
     }
     private var statusLabel: some View {
@@ -196,6 +198,7 @@ struct DialectMapView: View {
     private func choose(_ id: String) { model.tableDetail = tables.first { $0.id == id } }
     private func receiveHandoff() {
         guard let handoff = model.mapHandoff else { return }
+        words = false
         model.mapHandoff = nil
         generation += 1; querying = false; menuOpen = false
         character = handoff.result.query; mode = handoff.result.mode

@@ -59,14 +59,16 @@ struct LanguageSelectionPanel: View {
             })) {
                 ForEach(MapSearchKind.allCases) { Text(compactUI($0.rawValue)).tag($0) }
             }.pickerStyle(.segmented).labelsHidden() }
-            HStack(spacing: 10) {
-                visibilityPicker("方言島", $state.flags.islandMode)
-                visibilityPicker("歷史音", $state.flags.historyMode)
-                if state.kind == .region && state.grouping == .dictionary { TransitionToggle(state: state) }
-                Spacer(minLength: 0)
-                PaletteControls()
-                Button { paletteInfo = true } label: { Image(systemName: "info.circle").foregroundStyle(Color(uiColor: AppTheme.info)) }
-                    .buttonStyle(.plain).accessibilityLabel(ui("顏色切換說明"))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    filters
+                    Spacer(minLength: 0)
+                    paletteButtons
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    ScrollView(.horizontal, showsIndicators: false) { filters }
+                    HStack { Spacer(); paletteButtons }
+                }
             }
             .alert(ui("顯示顏色"), isPresented: $paletteInfo) {
                 Button(ui("好"), role: .cancel) {}
@@ -77,6 +79,18 @@ struct LanguageSelectionPanel: View {
             }.id(state.key)
         }.padding(10).appPanelBackground(radius: 8)
     }
+    private var filters: some View {
+        HStack(spacing: 10) {
+                visibilityPicker("方言島", $state.flags.islandMode)
+                visibilityPicker("歷史音", $state.flags.historyMode)
+                if state.kind == .region && state.grouping == .dictionary { TransitionToggle(state: state) }
+        }.font(.body).fixedSize()
+    }
+    @ViewBuilder private var paletteButtons: some View {
+                PaletteControls()
+                Button { paletteInfo = true } label: { Image(systemName: "info.circle").foregroundStyle(Color(uiColor: AppTheme.info)) }
+                    .buttonStyle(.plain).accessibilityLabel(ui("顏色切換說明"))
+    }
     private func visibilityPicker(_ title: String, _ value: Binding<LanguageVisibility>) -> some View {
         Menu {
             Picker(ui(title), selection: value) {
@@ -84,7 +98,7 @@ struct LanguageSelectionPanel: View {
             }
         } label: {
             HStack(spacing: 2) {
-                Text(compactUI(title)).lineLimit(1).minimumScaleFactor(0.4)
+                Text(compactUI(title)).lineLimit(1).fixedSize()
                 Image(systemName: "chevron.up.chevron.down").font(.caption)
             }
         }.accessibilityIdentifier("visibility-" + title)

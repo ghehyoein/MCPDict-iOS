@@ -240,7 +240,7 @@ final class NavigationTests: XCTestCase {
         app.buttons["finishLanguages"].tap()
         let input = app.textFields["請輸入漢字"]
         input.tap(); input.typeText("中")
-        app.buttons["查字"].tap()
+        app.buttons["查詢"].tap()
         let reading = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24)).firstMatch
         XCTAssertTrue(reading.waitForExistence(timeout: 10))
         XCTAssertTrue(reading.isHittable)
@@ -297,7 +297,7 @@ final class NavigationTests: XCTestCase {
         app.buttons["selectAllLanguages"].tap(); app.buttons["finishLanguages"].tap()
         func query(_ hint: String, _ value: String) {
             let field = app.textFields[hint]
-            field.tap(); field.typeText(value); app.buttons["查字"].tap()
+            field.tap(); field.typeText(value); app.buttons["查詢"].tap()
         }
         let mark = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24)).firstMatch
         query("請輸入漢字", "中输")
@@ -409,7 +409,7 @@ final class NavigationTests: XCTestCase {
             app.segmentedControls.buttons["註釋"].tap()
             let field = app.textFields.firstMatch
             field.tap(); field.typeText("运送貨物的完整註釋")
-            app.buttons[map ? "查字" : "查詢"].tap()
+            app.buttons["查詢"].tap()
             let picker = app.scrollViews["noteInputVariants"]
             XCTAssertTrue(picker.waitForExistence(timeout: 8))
             let variant = picker.buttons["運"]
@@ -624,7 +624,7 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         XCTAssertGreaterThan(app.buttons["mapLanguageSelection"].frame.minY, input.frame.maxY)
         input.tap(); input.typeText("输")
-        app.buttons["查字"].tap()
+        app.buttons["查詢"].tap()
         let text = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24)).firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 8))
         text.press(forDuration: 1.2)
@@ -666,8 +666,8 @@ final class NavigationTests: XCTestCase {
         tab(app, "地圖").tap()
         let input = app.textFields["請輸入漢字"]
         input.tap(); input.typeText("中")
-        XCTAssertTrue(app.buttons["查字"].isEnabled)
-        app.buttons["查字"].tap()
+        XCTAssertTrue(app.buttons["查詢"].isEnabled)
+        app.buttons["查詢"].tap()
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24)).firstMatch.waitForExistence(timeout: 8))
     }
 

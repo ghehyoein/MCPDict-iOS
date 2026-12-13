@@ -42,7 +42,7 @@ final class AppearanceUITests: XCTestCase {
         app.tabBars.buttons["地圖"].tap()
         let mapInput = app.textFields["請輸入漢字"]
         XCTAssertTrue(mapInput.waitForExistence(timeout: 5))
-        mapInput.tap(); mapInput.typeText("中"); app.buttons["查字"].tap()
+        mapInput.tap(); mapInput.typeText("中"); app.buttons["查詢"].tap()
         let reading = app.descendants(matching: .any)["map-reading-" + String(repeating: "a", count: 24)]
         XCTAssertTrue(reading.waitForExistence(timeout: 8))
         capture(app, "light-map")

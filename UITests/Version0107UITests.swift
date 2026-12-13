@@ -31,7 +31,7 @@ final class Version0107UITests: XCTestCase {
         app.tabBars.buttons["地圖"].tap()
         let input = app.textFields["請輸入漢字"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
-        input.tap(); input.typeText("好"); app.buttons["查字"].tap()
+        input.tap(); input.typeText("好"); app.buttons["查詢"].tap()
         let selector = app.buttons["mapLanguageSelection"]
         let gap = selector.frame.minY - input.frame.maxY
         input.tap()

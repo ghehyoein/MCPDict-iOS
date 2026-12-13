@@ -94,7 +94,7 @@ final class ToolsNavigationTests: XCTestCase {
         let mapInput = app.textFields.firstMatch
         XCTAssertTrue(mapInput.waitForExistence(timeout: 10))
         mapInput.tap(); mapInput.typeText("中输")
-        app.buttons["查字"].tap()
+        app.buttons["查詢"].tap()
         XCTAssertTrue(app.buttons["characterRangeButton"].waitForExistence(timeout: 10))
         app.buttons["characterRangeButton"].tap()
         XCTAssertTrue(app.buttons["character-range-GY"].isSelected)
@@ -114,6 +114,7 @@ extension ToolsNavigationTests {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-fixture", "--reset-selection"]
         app.launch()
+        app.tabBars.buttons["工具"].tap()
         let lookup = app.buttons["dictionaryInputLookup"]
         XCTAssertTrue(lookup.waitForExistence(timeout: 15))
         lookup.tap()
@@ -126,7 +127,7 @@ extension ToolsNavigationTests {
         XCTAssertTrue(candidate.waitForExistence(timeout: 20))
         let character = String(candidate.identifier.dropFirst("lookupCandidate-".count))
         candidate.tap()
-        XCTAssertTrue(lookup.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout: 10))
         XCTAssertEqual(app.textFields.firstMatch.value as? String, character)
     }
 }

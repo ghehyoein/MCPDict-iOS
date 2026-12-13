@@ -7,7 +7,6 @@ struct DictionaryLookupSheet: View {
     @State private var input: String
     @State private var field = "全部辭典"
     @State private var language = ""
-    @State private var charactersOnly = false
     @State private var hits = [[String: String]]()
     @State private var more = false
     @State private var busy = false
@@ -20,7 +19,6 @@ struct DictionaryLookupSheet: View {
         self.choose = choose
     }
     var body: some View {
-        NavigationStack {
             List {
                 Picker(ui("查詢方式"), selection: $field) {
                     ForEach(["全部辭典"] + CharacterReference.books + CharacterReference.fields + ["讀音候選"], id: \.self) {
@@ -37,7 +35,6 @@ struct DictionaryLookupSheet: View {
                     Button(ui("查詢")) { search() }.accessibilityIdentifier("lookupSubmit")
                         .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (field == "讀音候選" && language.isEmpty))
                 }
-                if field != "讀音候選" { Toggle(ui("僅漢字"), isOn: $charactersOnly) }
                 if busy { ProgressView() }
                 if let failure { Text(failure).foregroundStyle(.secondary) }
                 ForEach(hits.indices, id: \.self) { i in
@@ -49,10 +46,8 @@ struct DictionaryLookupSheet: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(hz).font(.headline)
-                            if !charactersOnly || field == "讀音候選" {
                                 Text((field == "全部辭典" ? contentUI(hit["field"] ?? "") + " · " : "") + value)
-                                    .foregroundStyle(.secondary).lineLimit(4)
-                            }
+                                .foregroundStyle(.secondary).lineLimit(4)
                         }
                     }.accessibilityIdentifier("lookupCandidate-" + hz)
                 }
@@ -63,8 +58,7 @@ struct DictionaryLookupSheet: View {
             .onChange(of: language) { _, _ in clear() }
             .onChange(of: input) { _, _ in clear() }
             .onDisappear { clear() }
-            .toolbar { Button(ui("完成")) { dismiss() } }
-        }
+
     }
     private func clear() { generation += 1; hits = []; more = false; busy = false; failure = nil }
     private func search(append: Bool = false) {

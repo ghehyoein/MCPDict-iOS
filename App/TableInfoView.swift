@@ -4,6 +4,7 @@ struct TableInfoView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) var dismiss
     let table: TablePackage
+    @State private var adding = false
     @State private var log = ""
     @State private var statistics = [String: String]()
     private var current: TablePackage { model.table(named: table.name) ?? table }
@@ -46,8 +47,17 @@ struct TableInfoView: View {
             .appPageStyle()
             .navigationTitle(table.name).navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if let location = current.location { ExternalMapMenu(location: location, name: current.name) }
+                if let location = current.location {
+                    ExternalMapMenu(location: location, name: current.name, addLanguage: { adding = true })
+                } else {
+                    Menu {
+                        Button(ui("將該語言加入自選語言")) { adding = true }
+                    } label: { Image(systemName: "arrow.up.forward.app") }
+                }
                 Button(ui("完成")) { dismiss() }
+            }
+            .navigationDestination(isPresented: $adding) {
+                AddToSchemes(state: model.languageSelection, language: current.name)
             }
             .task {
                 if current.metadata == nil && !model.updating { await model.loadCatalog() }

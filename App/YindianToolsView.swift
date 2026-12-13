@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ToolsHomeView: View {
+    @EnvironmentObject private var model: AppModel
     @ScaledMetric(relativeTo: .subheadline) private var tileWidth: CGFloat = 104
 
     var body: some View {
@@ -8,7 +9,22 @@ struct ToolsHomeView: View {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 10)], spacing: 10) {
                     tile("猜方言", "location.circle") { GuessGameView(kind: .language) }
-                    tile("猜字", "character.magnify") { GuessGameView(kind: .character) }
+                    tile("猜字", "character.square") { GuessGameView(kind: .character) }
+                    tile("辭典查詢", "text.book.closed") {
+                        DictionaryLookupSheet(initial: model.query) { text, language in
+                            if let language {
+                                model.languageSelection.kind = .language
+                                model.selectLanguages([language])
+                                LanguageSelectionCache().save([language], for: model.languageSelection.key)
+                            }
+                            model.dictionaryWords = false
+                            model.mode = language == nil ? .character : .pronunciation
+                            model.query = text
+                            model.activeTab = 0
+                            QueryHistory.record(text, mode: model.mode, namespace: "dictionary")
+                            Task { await model.search() }
+                        }
+                    }.accessibilityIdentifier("dictionaryInputLookup")
                     tile("長文注音", "text.alignleft") { LongTextView() }
                     tile("廣韻總覽", "books.vertical") { GuangyunOverview() }
                     tile("古今演化", "arrow.forward") { YindianToolsView(tool: .evolution) }
@@ -28,7 +44,17 @@ struct ToolsHomeView: View {
                                          @ViewBuilder destination: @escaping () -> Destination) -> some View {
         NavigationLink { destination() } label: {
             VStack(spacing: 8) {
-                Image(systemName: icon)
+                Group {
+                    if title == "猜字" {
+                        Text("字").font(.system(size: 18, weight: .semibold, design: .serif))
+                            .frame(width: 27, height: 27)
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(lineWidth: 1.6))
+                            .overlay(alignment: .bottomTrailing) {
+                                Image(systemName: "questionmark.circle.fill").font(.caption.bold())
+                                    .background(Color(uiColor: AppTheme.surface), in: Circle()).offset(x: 6, y: 4)
+                            }
+                    } else { Image(systemName: icon) }
+                }
                     .font(.title2.weight(.medium))
                     .foregroundStyle(AppAccent.color)
                     .accessibilityHidden(true)

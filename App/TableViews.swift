@@ -42,6 +42,7 @@ struct DataView: View {
                 LanguageSelectionPanel(tables: available, names: $names, state: selector, entryID: "downloadLanguageSelection",
                                        inspect: { model.tableDetail = $0 }, alwaysExpanded: true)
                     .environment(\.tableDownloadStates, model.downloadStates)
+                NavigationLink(ui("詞表下載")) { WordDownloads() }
                 NavigationLink { WithdrawnTablesView() } label: {
                     HStack {
                         Text(ui("已撤字表"))

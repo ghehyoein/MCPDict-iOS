@@ -55,12 +55,16 @@ enum DeviceMapApp: String, CaseIterable, Identifiable {
 struct ExternalMapMenu: View {
     let location: TableLocation
     let name: String
+    var addLanguage: (() -> Void)? = nil
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("preferredMapApp") private var preferred = "apple"
     @State private var applications = [DeviceMapApp]()
     @State private var failure = false
     var body: some View {
         Menu {
+            if let addLanguage {
+                Button(ui("將該語言加入自選語言"), action: addLanguage)
+            }
             if let app = applications.first(where: { $0.rawValue == preferred }) {
                 Button(ui("預設") + " · " + ui(app.title)) { open(app) }
                 Divider()

@@ -7,11 +7,12 @@ struct DictionaryReadingActions: View {
     @AppStorage("pitchStyle") private var pitchStyle = "curve"
     var body: some View {
         Menu {
-            Text(reading.characters)
-            Button(ui("複製")) {
-                UIPasteboard.general.string = ToneDisplay.text(reading.pronunciation, table: model.table(named: reading.language),
-                                                              style: toneStyle, pitch: pitchStyle)
-            }
+            Button(title("複製該語言中「%@」的讀音")) { copy([reading], plain: true) }
+            Button(title("複製該語言中「%@」的所有讀音")) { copyAll(local: true, references: false) }
+            Button(title("複製「%@」")) { UIPasteboard.general.string = reading.characters }
+            Button(title("複製「%@」的所有讀音")) { copyAll(local: false, references: false) }
+            Button(title("複製該語言中「%@」的讀音及字表來源")) { copyAll(local: true, references: true) }
+            Button(title("複製「%@」的所有讀音及字表來源")) { copyAll(local: false, references: true) }
             let readings = reading.pronunciation.components(separatedBy: "\t").filter { !$0.isEmpty }
             if readings.count == 1, let first = readings.first {
                 Button(ui("反查同音字")) { lookup(first) }
@@ -20,9 +21,26 @@ struct DictionaryReadingActions: View {
                     ForEach(Array(readings.enumerated()), id: \.offset) { _, value in Button(value) { lookup(value) } }
                 }
             }
-            Button(ui("語言點")) { model.tableDetail = model.table(named: reading.language) }
         } label: { Image(systemName: "ellipsis.circle") }
         .accessibilityLabel(ui("讀音選項")).buttonStyle(.borderless)
+    }
+    private func title(_ key: String) -> String {
+        ui(key).replacingOccurrences(of: "%@", with: reading.characters)
+    }
+    private func copyAll(local: Bool, references: Bool) {
+        let keys = CharacterResults.characters(reading.characters)
+        let variants = Set(keys.flatMap { CharacterVariants.pickerChoices($0) })
+        let rows = model.results.compactMap { row -> Reading? in
+            guard !local || row.language == reading.language else { return nil }
+            let candidates = row.characters.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            guard let match = candidates.first(where: keys.contains) ?? candidates.first(where: variants.contains) else { return nil }
+            return Reading(id: row.id, characters: match, language: row.language, pronunciation: row.pronunciation, note: row.note)
+        }
+        copy(rows.isEmpty ? [reading] : rows, references: references)
+    }
+    private func copy(_ rows: [Reading], plain: Bool = false, references: Bool = false) {
+        UIPasteboard.general.string = ReadingCopy.render(rows, plain: plain, references: references,
+                                                        style: toneStyle, pitch: pitchStyle, table: model.table(named:))
     }
     private func lookup(_ value: String) {
         model.languageSelection.kind = .language
@@ -31,5 +49,37 @@ struct DictionaryReadingActions: View {
         model.mode = .pronunciation; model.query = value
         QueryHistory.record(value, mode: .pronunciation, namespace: "dictionary")
         Task { await model.search() }
+    }
+}
+
+enum ReadingCopy {
+    static func render(_ rows: [Reading], plain: Bool, references: Bool, style: String, pitch: String,
+                       table: (String) -> TablePackage?) -> String {
+        var lines = [String](), sources = [String](), seen = Set<String>()
+        var previous = ""
+        for row in rows {
+            let info = table(row.language)
+            let reading = ToneDisplay.text(row.pronunciation, table: info, style: style, pitch: pitch)
+            if plain { return reading }
+            let label = "[" + row.language + "] "
+            if references {
+                lines.append((previous == row.language ? " " : label) + reading + row.note)
+                if previous != row.language {
+                    for key in ["字表來源", "參考文獻"] {
+                        guard let raw = info?.metadata?[key], raw != "null" else { continue }
+                        for line in MetadataText.plain(raw).components(separatedBy: .newlines) {
+                            let source = line.trimmingCharacters(in: .whitespaces)
+                            if !source.isEmpty && seen.insert(source).inserted { sources.append(source) }
+                        }
+                    }
+                }
+            } else {
+                let note = row.note.isEmpty ? "" : "{" + row.note + "}"
+                lines.append(label + row.characters + " " + reading + note)
+            }
+            previous = row.language
+        }
+        if !sources.isEmpty { lines += ["", ui("參考資料")] + sources }
+        return lines.joined(separator: "\n")
     }
 }

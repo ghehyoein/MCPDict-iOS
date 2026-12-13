@@ -18,10 +18,10 @@ struct NoteVariantPicker: View {
                         } label: { GlyphChoiceText(variant) }.buttonStyle(.bordered)
                             .tint(inputCharacters.indices.contains(index) && String(inputCharacters[index]) == variant ? AppAccent.color : .gray)
                     }
-                    if index + 1 < choices.count { Divider() }
+                    if index + 1 < choices.count { Divider().frame(height: 24) }
                 }
             }
-        }.task(id: query) {
+        }.fixedSize(horizontal: false, vertical: true).task(id: query) {
             let input = query
             let expanded = await Task.detached { input.map { CharacterVariants.pickerChoices(String($0)) } }.value
             if !Task.isCancelled { choices = expanded }
