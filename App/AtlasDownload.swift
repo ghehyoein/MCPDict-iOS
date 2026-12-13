@@ -97,61 +97,13 @@ actor AtlasClient {
     }
 }
 
-// A mirror file is a single Atlas entries response covering the full point.
-// Its digest is the only part of the path supplied by the manifest.
-enum AtlasMirror {
-    typealias Loader = @Sendable (URL) async throws -> Data
-    static let root = URL(string: "https://raw.githubusercontent.com/ghehyoein/Chinese-Dialect-Atlas-Release/main/vocabulary/")!
-    static let manifest = root.appendingPathComponent("map-points.json")
-    static let load: Loader = { url in
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
-                                 timeoutInterval: url == manifest ? 6 : 30)
-        request.setValue("MCPDict-iOS", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
-              data.count <= (url == manifest ? 2_000_000 : 32_000_000) else { throw WordFeed.invalid }
-        return data
-    }
-
-    static func validDigest(_ value: String) -> Bool {
-        value.count == 64 && value.allSatisfy { $0.isASCII && $0.isHexDigit }
-    }
-
-    private struct Snapshot: Decodable { let items: [AtlasDownload.Item] }
-
-    static func rows(_ table: WordTable, using loader: Loader) async throws -> [[String]] {
-        guard let digest = table.mirrorSHA256, validDigest(digest),
-              let count = table.count, count > 0 else { throw WordFeed.invalid }
-        let data = try await loader(root.appendingPathComponent(digest + ".json"))
-        try Task.checkCancellation()
-        guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == digest else {
-            throw WordFeed.invalid
-        }
-        let items = try JSONDecoder().decode(Snapshot.self, from: data).items
-        guard items.count == count else { throw WordFeed.invalid }
-        var seen = Set<Int>()
-        return try items.map { item in
-            try Task.checkCancellation()
-            guard item.location_name == table.name, seen.insert(item.id).inserted else { throw WordFeed.invalid }
-            return item.row
-        }
-    }
-}
-
 enum AtlasDownload {
-    struct Item: Codable, Equatable {
-        let id: Int
-        let location_name, standard_word, local_expression, ipa: String
-        let notes: String?
-
-        var row: [String] {
-            let note = notes ?? ""
-            let definition = [standard_word, note == standard_word ? "" : note].filter { !$0.isEmpty }.joined(separator: " · ")
-            return [local_expression, ipa, definition, ""]
-        }
-    }
-
     private struct Page: Codable, Equatable {
+        struct Item: Codable, Equatable {
+            let id: Int
+            let location_name, standard_word, local_expression, ipa: String
+            let notes: String?
+        }
         let items: [Item]
         let page: Int
         let total: Int?
@@ -162,9 +114,6 @@ enum AtlasDownload {
         // Finish single-file downloads first. An Atlas point with hundreds
         // of pages should not hold every small word list behind it.
         tables.sorted {
-            if $0.source == .atlas, $1.source == .atlas, ($0.mirrorSHA256 == nil) != ($1.mirrorSHA256 == nil) {
-                return $0.mirrorSHA256 != nil
-            }
             let a = $0.source == .atlas ? ($0.count ?? 0) : -1
             let b = $1.source == .atlas ? ($1.count ?? 0) : -1
             return a == b ? $0.id < $1.id : a < b
@@ -234,7 +183,9 @@ enum AtlasDownload {
             }
             for item in result.items {
                 seen.insert(item.id)
-                rows.append(item.row)
+                let notes = item.notes ?? ""
+                let definition = [item.standard_word, notes == item.standard_word ? "" : notes].filter { !$0.isEmpty }.joined(separator: " · ")
+                rows.append([item.local_expression, item.ipa, definition, ""])
             }
             await progress(Double(rows.count) / Double(total))
         }

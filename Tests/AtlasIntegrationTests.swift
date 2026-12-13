@@ -13,9 +13,9 @@ final class AtlasIntegrationTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         for point in [small, paged] {
             print("ATLAS downloading \(point.name), catalog count \(point.count ?? 0)")
-            let (downloaded, rows) = try await WordFeed.fetch(point) { _ in }
+            let rows = try await WordFeed.fetch(point) { _ in }
             XCTAssertFalse(rows.isEmpty)
-            try await WordStore(url: url).replace(downloaded, rows: rows)
+            try await WordStore(url: url).replace(point, rows: rows)
             let reopened = WordStore(url: url)
             let local = try await reopened.installed()
             XCTAssertEqual(local.first { $0.id == point.id }?.count, rows.count)
