@@ -125,6 +125,19 @@ extension ToolsNavigationTests {
         lookup.tap()
         let input = app.textFields["lookupInput"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
+        let menu = app.buttons["lookupBooks"]
+        let range = app.buttons["characterRangeButton"]
+        XCTAssertTrue(range.exists)
+        menu.tap()
+        let variants = app.buttons["異體字"]
+        XCTAssertTrue(variants.waitForExistence(timeout: 5))
+        variants.tap()
+        XCTAssertTrue(range.waitForNonExistence(timeout: 5))
+        menu.tap()
+        let books = app.buttons["全部辭典"]
+        XCTAssertTrue(books.waitForExistence(timeout: 5))
+        books.tap()
+        XCTAssertTrue(range.waitForExistence(timeout: 5))
         input.tap()
         XCTAssertEqual(input.placeholderValue, "請輸入漢字")
         input.typeText("天地")

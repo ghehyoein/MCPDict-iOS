@@ -48,8 +48,15 @@ struct DictionaryLookupSheet: View {
             HStack {
                 Menu {
                     Picker(ui("查詢方式"), selection: $field) {
-                        Text(ui("全部辭典")).tag("全部辭典")
-                        ForEach(CharacterReference.books, id: \.self) { Text(title($0)).tag($0) }
+                        Section {
+                            Text(ui("全部辭典")).tag("全部辭典")
+                            ForEach(CharacterReference.books, id: \.self) { Text(title($0)).tag($0) }
+                        }
+                        Section {
+                            ForEach(CharacterReference.fields + ["讀音候選"], id: \.self) { key in
+                                Text(ui(key)).tag(key)
+                            }
+                        }
                     }
                 } label: {
                     HStack {
@@ -71,15 +78,6 @@ struct DictionaryLookupSheet: View {
             else { Spacer() }
         }
         .appPageStyle().navigationTitle(ui("辭典查詢")).navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    ForEach(CharacterReference.fields + ["讀音候選"], id: \.self) { key in
-                        Button(ui(key)) { field = key }
-                    }
-                } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel(ui("字形與辭典檢索"))
-            }
-        }
         .onChange(of: field) { _, _ in clear(); if isBook { search() } }
         .onChange(of: characterRange) { _, _ in clear(); search() }
         .onChange(of: language) { _, _ in clear() }
