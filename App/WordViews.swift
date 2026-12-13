@@ -22,6 +22,8 @@ struct WordModeButton: View {
     @Published var installed = [WordTable]()
     @Published var catalog = [WordTable]()
     @Published var progress: Double?
+    @Published var atlasRetry: Date?
+    @Published var atlasPoint = ""
     @Published var completed = 0
     @Published var removing = false
     @Published var refreshing = false
@@ -49,11 +51,13 @@ struct WordModeButton: View {
     func refresh() async {
         guard !busy else { return }
         refreshing = true
-        defer { refreshing = false }
+        defer { refreshing = false; atlasRetry = nil }
         var errors = [String]()
         for source in WordSource.allCases {
             do {
-                let items = try await WordFeed.catalog(source)
+                let items = try await WordFeed.catalog(source) { until in
+                    await MainActor.run { self.atlasRetry = until }
+                }
                 guard !items.isEmpty, Set(items.map(\.id)).count == items.count else { throw WordFeed.invalid }
                 installed = try await WordStore.shared.refreshProfiles(items)
                 catalog.removeAll { $0.source == source }
@@ -72,20 +76,21 @@ struct WordModeButton: View {
         completed = 0
         progress = 0
         download = Task {
-            defer { progress = nil; download = nil }
+            defer { progress = nil; download = nil; atlasRetry = nil; atlasPoint = "" }
             var errors = [String]()
             let plan = Dictionary(grouping: tables) { names[$0.id] ?? $0.name }
-            let points = plan.keys.sorted()
-            let queue = points.flatMap { point in
-                (plan[point] ?? []).map { (point, $0) }
-            }
             var remaining = plan.mapValues(\.count)
-            for (index, step) in queue.enumerated() {
-                let (name, table) = step
+            var unavailable = Set<WordSource>()
+            for (index, table) in AtlasDownload.ordered(tables).enumerated() {
                 if Task.isCancelled { break }
+                if unavailable.contains(table.source) { continue }
+                let name = names[table.id] ?? table.name
+                atlasPoint = table.source == .atlas ? name : ""
                 progress = Double(index) / Double(tables.count)
                 do {
-                    let rows = try await WordFeed.fetch(table) { fraction in
+                    let rows = try await WordFeed.fetch(table, waiting: { until in
+                        await MainActor.run { self.atlasRetry = until }
+                    }) { fraction in
                         await MainActor.run { self.progress = (Double(index) + fraction) / Double(tables.count) }
                     }
                     try Task.checkCancellation()
@@ -101,7 +106,9 @@ struct WordModeButton: View {
                 } catch {
                     if Task.isCancelled { break }
                     errors.append(name + " · " + error.localizedDescription)
-                    if error is UpstreamRateLimit { break }
+                    if error is UpstreamRateLimit || error is AtlasClient.RateLimit {
+                        unavailable.insert(table.source)
+                    }
                 }
             }
             if !errors.isEmpty { error = errors.joined(separator: "\n") }
@@ -206,12 +213,22 @@ struct WordDownloads: View {
         .toolbar(.hidden, for: .tabBar)
         .toolbar { Button(ui("更新目錄")) { Task { await library.refresh() } }.disabled(library.busy) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            DownloadActions(words: true, selected: selected.count, local: ids.intersection(saved.keys),
+            VStack(spacing: 0) {
+                if let retry = library.atlasRetry {
+                    HStack {
+                        Text(ui("方音圖鑑限流，稍後自動重試"))
+                        Text(retry, style: .timer).monospacedDigit().fixedSize()
+                    }.font(.caption).padding(6).frame(maxWidth: .infinity).background(.bar)
+                } else if !library.atlasPoint.isEmpty {
+                    Text(library.atlasPoint).font(.caption).padding(4).frame(maxWidth: .infinity).background(.bar)
+                }
+                DownloadActions(words: true, selected: selected.count, local: ids.intersection(saved.keys),
                             canDownload: !downloads.isEmpty, updating: library.busy, downloading: library.progress != nil,
                             removing: library.removing, status: "正在取得詞表目錄…", completed: library.completed,
                             progress: library.progress ?? 0, cancel: library.cancel,
                             install: { library.install(downloads, names: directory.pointNames) },
                             remove: { ids in Task { await library.remove(ids) } })
+            }
         }
         .alert(ui("提示"), isPresented: Binding(get: { library.error != nil }, set: { if !$0 { library.error = nil } })) {
             Button(ui("好")) { library.error = nil }

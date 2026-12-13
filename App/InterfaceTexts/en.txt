@@ -1776,3 +1776,9 @@ Entry count
 
 [查看完整詞表]
 View full word list
+
+[方音圖鑑暫時限制請求，請稍後重試。]
+The 方音圖鑑 request limit has been reached. Please try again later.
+
+[方音圖鑑限流，稍後自動重試]
+方音圖鑑 rate limit. Retrying in

@@ -53,7 +53,7 @@ struct WordMatches {
 }
 
 enum WordFeed {
-    private static let atlas = URL(string: "https://dialects.yzup.top/api/vocabulary/search/")!
+    static let atlas = URL(string: "https://dialects.yzup.top/api/vocabulary/search/")!
     private struct AtlasCatalog: Decodable {
         struct Point: Decodable {
             let location_name: String
@@ -62,15 +62,6 @@ enum WordFeed {
             let province, city, county, town, administrative_village, natural_village, atlas_region, yindian_region: String?
         }
         let points: [Point]
-    }
-    private struct Page: Decodable {
-        struct Item: Decodable {
-            let id: Int
-            let location_name, standard_word, local_expression, ipa: String
-            let notes: String?
-        }
-        let items: [Item]
-        let total, page: Int
     }
     static var invalid: DictionaryFailure { DictionaryFailure(message: ui("詞表資料不完整，請更新目錄後重試。")) }
 
@@ -87,9 +78,9 @@ enum WordFeed {
         throw invalid
     }
 
-    static func catalog(_ source: WordSource) async throws -> [WordTable] {
+    static func catalog(_ source: WordSource, waiting: @escaping AtlasClient.Waiting = { _ in }) async throws -> [WordTable] {
         if source == .atlas {
-            let data = try await get(atlas.appendingPathComponent("map-points"))
+            let data = try await AtlasClient.shared.get(atlas.appendingPathComponent("map-points"), waiting: waiting)
             let response = try JSONDecoder().decode(AtlasCatalog.self, from: data)
             return response.points.map { point in
                 let area = [point.province, point.city, point.county, point.atlas_region, point.yindian_region]
@@ -126,33 +117,12 @@ enum WordFeed {
         }
     }
 
-    static func fetch(_ table: WordTable, progress: @Sendable (Double) async -> Void) async throws -> [[String]] {
+    static func fetch(_ table: WordTable, waiting: @escaping AtlasClient.Waiting = { _ in }, progress: @Sendable (Double) async -> Void) async throws -> [[String]] {
         if table.source == .mcp {
             guard let file = table.file, let url = URL(string: file) else { throw invalid }
             return try parseTSV(await get(url))
         }
-        var rows = [[String]](), seen = Set<Int>()
-        var page = 1
-        repeat {
-            try Task.checkCancellation()
-            var url = URLComponents(url: atlas.appendingPathComponent("entries"), resolvingAgainstBaseURL: false)!
-            url.queryItems = [URLQueryItem(name: "locations", value: table.name), URLQueryItem(name: "page", value: String(page)),
-                              URLQueryItem(name: "page_size", value: "200")]
-            guard let endpoint = url.url else { throw invalid }
-            let data = try await get(endpoint)
-            let result = try JSONDecoder().decode(Page.self, from: data)
-            guard result.page == page, !result.items.isEmpty, result.total == table.count else { throw invalid }
-            for item in result.items {
-                guard item.location_name == table.name, seen.insert(item.id).inserted else { throw invalid }
-                let notes = item.notes ?? ""
-                let definition = [item.standard_word, notes == item.standard_word ? "" : notes].filter { !$0.isEmpty }.joined(separator: " · ")
-                rows.append([item.local_expression, item.ipa, definition, ""])
-            }
-            await progress(Double(rows.count) / Double(max(1, result.total)))
-            page += 1
-        } while rows.count < (table.count ?? 0)
-        guard rows.count == table.count else { throw invalid }
-        return rows
+        return try await AtlasDownload.fetch(table, waiting: waiting, progress: progress)
     }
 
     // Quoted fields may contain tabs, doubled quotes and multiple lines.
@@ -239,6 +209,7 @@ actor WordStore {
                 _ = try db.rows("DELETE FROM sources WHERE id=?", [id])
             }
         }
+        for id in ids where id.hasPrefix(WordSource.atlas.rawValue + "/") { AtlasDownload.discard(id) }
     }
 
     func replace(_ table: WordTable, rows: [[String]]) throws {
@@ -258,6 +229,7 @@ actor WordStore {
             }
             _ = try db.rows("INSERT OR REPLACE INTO sources VALUES (?,?)", [table.id, data])
         }
+        if table.source == .atlas { AtlasDownload.discard(table.id) }
     }
 
     private func normalized(_ value: String) -> String {

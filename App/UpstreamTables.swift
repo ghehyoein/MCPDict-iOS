@@ -27,10 +27,13 @@ enum UpstreamTables {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: configuration)
     }()
-    static func get(_ url: URL, limit: Int = 20_000_000) async throws -> Data {
+    static func response(_ url: URL) async throws -> (Data, URLResponse) {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 90)
         request.setValue("MCPDict-iOS", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await session.data(for: request)
+        return try await session.data(for: request)
+    }
+    static func get(_ url: URL, limit: Int = 20_000_000) async throws -> Data {
+        let (data, response) = try await response(url)
         let code = (response as? HTTPURLResponse)?.statusCode
         let remaining = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-RateLimit-Remaining")
         if code == 429 || (code == 403 && remaining == "0") { throw UpstreamRateLimit() }
