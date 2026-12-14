@@ -50,6 +50,15 @@ enum RimeCategory: String, CaseIterable {
     case regional = "地方韻書"
     case ancient = "上古韻部"
 
+    func displayTitle(for book: String) -> String {
+        guard self == .regional else { return book }
+        switch book {
+        case "分韻撮要": return book + "（" + ui("廣州") + "）"
+        case "荆音韻彙": return book + "（" + ui("宜興") + "）"
+        default: return book
+        }
+    }
+
     var books: [String] {
         switch self {
         case .historical: return ["廣韻", "集韻", "平水韻", "蒙古字韻", "中原音韻", "西儒耳目資"]
@@ -73,7 +82,9 @@ struct RimeOverview: View {
                 Picker(ui("韻書"), selection: $book) {
                     ForEach(RimeCategory.allCases, id: \.self) { category in
                         Section(ui(category.rawValue)) {
-                            ForEach(category.books, id: \.self) { Text($0).tag($0) }
+                            ForEach(category.books, id: \.self) { title in
+                                Text(category.displayTitle(for: title)).tag(title)
+                            }
                         }
                     }
                 }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("rimeBook")

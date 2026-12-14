@@ -1792,6 +1792,12 @@ Historical standard Chinese
 [地方韻書]
 Regional rime books
 
+[廣州]
+Guangzhou
+
+[宜興]
+Yixing
+
 [上古韻部]
 Old Chinese rime groups
 
