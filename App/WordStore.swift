@@ -2,6 +2,9 @@ import Foundation
 
 enum WordSource: String, Codable, CaseIterable {
     case mcp = "MCPDict", atlas = "方音圖鑑"
+
+    // Temporarily hide Atlas without changing existing archive IDs or stored rows.
+    static let enabled: [WordSource] = [.mcp]
 }
 
 struct WordTable: Codable, Identifiable, Hashable {
@@ -161,14 +164,27 @@ enum WordFeed {
 }
 
 actor WordStore {
-    #if DEBUG
-    static let shared = ProcessInfo.processInfo.arguments.contains("--word-fixture")
-        ? WordStore(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)) : WordStore()
-    #else
-    static let shared = WordStore()
-    #endif
+    static let shared: WordStore = {
+        var url = URL.applicationSupportDirectory.appendingPathComponent("wordlists.sqlite")
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--word-fixture") {
+            url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        }
+        #endif
+        return WordStore(url: url, visibleSources: WordSource.enabled)
+    }()
+
     private let url: URL
-    init(url: URL = URL.applicationSupportDirectory.appendingPathComponent("wordlists.sqlite")) { self.url = url }
+    private let visiblePrefixes: [String]
+
+    init(url: URL, visibleSources: [WordSource] = WordSource.allCases) {
+        self.url = url
+        visiblePrefixes = visibleSources.map { $0.rawValue + "/" }
+    }
+
+    private func isVisible(_ id: String) -> Bool {
+        visiblePrefixes.contains { id.hasPrefix($0) }
+    }
 
     private func database() throws -> SQLiteConnection {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -180,8 +196,9 @@ actor WordStore {
     }
 
     func installed() throws -> [WordTable] {
-        try database().rows("SELECT data FROM sources ORDER BY id").map {
-            try JSONDecoder().decode(WordTable.self, from: Data(($0["data"] ?? "").utf8))
+        try database().rows("SELECT id,data FROM sources ORDER BY id").compactMap {
+            guard let id = $0["id"], isVisible(id) else { return nil }
+            return try JSONDecoder().decode(WordTable.self, from: Data(($0["data"] ?? "").utf8))
         }
     }
     // Refresh profiles without deleting or replacing any local word entries.
@@ -204,6 +221,8 @@ actor WordStore {
     }
 
     func remove(_ ids: Set<String>) throws {
+        let ids = ids.filter { isVisible($0) }
+        guard !ids.isEmpty else { return }
         let db = try database()
         try db.transaction {
             for id in ids {
@@ -242,7 +261,10 @@ actor WordStore {
         let db = try database()
         db.enableCancellation()
         var clauses = [String](), args = [String]()
-        let points = query.pointNames.isEmpty ? WordDirectory(try installed(), reference: []).pointNames : query.pointNames
+        let points = query.pointNames.isEmpty
+            ? WordDirectory(try installed(), reference: []).pointNames
+            : query.pointNames.filter { isVisible($0.key) }
+        guard !points.isEmpty else { return WordMatches() }
         let multiplicity = Dictionary(grouping: points.values, by: { $0 }).mapValues(\.count)
         _ = try db.rows("CREATE TEMP TABLE lookup (archive TEXT PRIMARY KEY, point TEXT NOT NULL, merged INTEGER)")
         try db.batch("INSERT INTO lookup VALUES (?,?,?)") { insert in

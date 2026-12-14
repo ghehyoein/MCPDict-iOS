@@ -40,7 +40,8 @@ final class SearchPresentationTests: XCTestCase {
                               metadata: ["來源": "書", "說明": "舊版說明"])
         let second = WordTable(source: .atlas, name: "甲", location: nil, area: "",
                                metadata: ["詞表來源": "田調", "詞表說明": "附註"])
-        XCTAssertEqual(WordLibrary.missingSources(in: [first]), [.atlas])
+        XCTAssertEqual(WordLibrary.missingSources(in: []), [.mcp])
+        XCTAssertTrue(WordLibrary.missingSources(in: [first]).isEmpty)
         XCTAssertEqual(WordLibrary.missingSources(in: [second]), [.mcp])
         XCTAssertTrue(WordLibrary.missingSources(in: [first, second]).isEmpty)
         let sources = [second, first]
@@ -49,6 +50,31 @@ final class SearchPresentationTests: XCTestCase {
         XCTAssertEqual(profile.fields["詞表來源"], "書\n田調")
         XCTAssertEqual(profile.fields["詞表說明"], "舊版說明\n附註")
     }
+    func testHiddenWordArchivesSurviveRefreshSearchExportAndRemoval() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let raw = WordStore(url: url)
+        let mcp = WordTable(source: .mcp, name: "甲", location: nil, area: "")
+        let shared = WordTable(source: .atlas, name: "甲", location: nil, area: "")
+        let separate = WordTable(source: .atlas, name: "乙", location: nil, area: "")
+        try await raw.replace(mcp, rows: [["月光", "a", "", ""]])
+        try await raw.replace(shared, rows: [["落雨", "b", "", ""]])
+        try await raw.replace(separate, rows: [["日頭", "c", "", ""]])
+        let visible = WordStore(url: url, visibleSources: WordSource.enabled)
+        let local = try await visible.refreshProfiles([mcp])
+        XCTAssertEqual(local.map(\.id), [mcp.id])
+        let query = WordQuery(pointNames: [mcp.id: "甲", shared.id: "甲", separate.id: "乙"])
+        let map = try await visible.search(query, limit: 0)
+        XCTAssertEqual(map.counts, ["甲": 1])
+        let export = try await visible.exportWords(query)
+        XCTAssertEqual(String(decoding: export, as: UTF8.self), "#詞語\t音標\t解釋\t拼音\n月光\ta\t\t\n")
+        try await visible.remove(Set(query.pointNames.keys))
+        let empty = try await visible.search(WordQuery())
+        XCTAssertEqual(empty.total, 0)
+        let restored = try await WordStore(url: url).search(WordQuery())
+        XCTAssertEqual(Set(restored.entries.map(\.head)), ["落雨", "日頭"])
+    }
+
     func testMergedProfileSourcesAndTSV() async throws {
         let mcp = WordTable(source: .mcp, name: "甲", location: nil, area: "", file: "https://example.org/table.tsv",
                             metadata: ["語言": "甲話", "來源": "書", "字表來源": "備用", "字表品質説明": "備註"])

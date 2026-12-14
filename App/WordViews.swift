@@ -40,7 +40,7 @@ struct WordModeButton: View {
         do {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--word-fixture"), !preparedFixture {
-                catalog = try await UITestFixtures.installWords()
+                catalog = try await UITestFixtures.installWords().filter { WordSource.enabled.contains($0.source) }
                 preparedFixture = true
             }
             #endif
@@ -50,11 +50,11 @@ struct WordModeButton: View {
 
     static func missingSources(in catalog: [WordTable]) -> [WordSource] {
         let available = Set(catalog.map(\.source))
-        return WordSource.allCases.filter { !available.contains($0) }
+        return WordSource.enabled.filter { !available.contains($0) }
     }
 
     func refresh(missingOnly: Bool = false) async {
-        let sources = missingOnly ? Self.missingSources(in: catalog) : WordSource.allCases
+        let sources = missingOnly ? Self.missingSources(in: catalog) : WordSource.enabled
         guard !busy, !sources.isEmpty else { return }
         refreshing = true
         defer { refreshing = false; atlasRetry = nil }
@@ -78,6 +78,7 @@ struct WordModeButton: View {
 
     func cancel() { download?.cancel() }
     func install(_ tables: [WordTable], names: [String: String]) {
+        let tables = tables.filter { WordSource.enabled.contains($0.source) }
         guard !busy, !tables.isEmpty else { return }
         completed = 0
         progress = 0
