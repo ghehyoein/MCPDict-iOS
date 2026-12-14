@@ -112,8 +112,12 @@ def build_rime_books(checkout, output):
         row = line.split(' ')  # Empty columns must survive.
         book('鄭張尚芳').add(row[10], [row[0]], row[11])
     for row in rows('古音匯纂.tsv', skip=False):
-        if len(row) >= 3:
-            for heading in re.findall(r'([東冬蒸侵支歌微脂之幽魚侯文真元談耕錫宵陽屋緝月葉質職藥覺鐸物漁鱼])部', row[2]):
+        # Variant spellings can precede the numbered readings. Keep each
+        # explicit heading in the header, never extract from later citations.
+        for field in row[2:]:
+            if field.startswith(('▲', '　', '△')):
+                break
+            for heading in re.findall(r'([東冬蒸侵支歌微脂之幽魚侯文真元談耕錫宵陽屋緝月葉質職藥覺鐸物漁鱼候])部', field):
                 book('古音匯纂').add(heading, [row[0]])
     result = {title: b.data() for title, b in books.items()}
     result.update(json.loads(EXTERNAL.read_text(encoding='utf8')))

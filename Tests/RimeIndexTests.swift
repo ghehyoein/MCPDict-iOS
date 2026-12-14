@@ -5,7 +5,7 @@ final class RimeIndexTests: XCTestCase {
     func testBundledSourcesAndReverseIndex() throws {
         let counts = ["切韻正心": 69, "集韻": 206, "平水韻": 106, "蒙古字韻": 15,
                       "中原音韻": 19, "西儒耳目資": 50, "分韻撮要": 52, "荆音韻彙": 24,
-                      "蘇州評彈音韻": 20, "王力": 30, "李方桂": 23, "鄭張尚芳": 49, "古音匯纂": 32]
+                      "蘇州評彈音韻": 20, "王力": 30, "李方桂": 23, "鄭張尚芳": 49, "古音匯纂": 33]
         for (name, count) in counts {
             let index = try RimeIndex(book: name)
             XCTAssertEqual(index.headings.count, count, name)
@@ -27,6 +27,9 @@ final class RimeIndexTests: XCTestCase {
             let index = try RimeIndex(book: name)
             XCTAssertTrue(index.matches("東").map { index.headings[$0].name }.contains("東"), name)
         }
+        let compilation = try RimeIndex(book: "古音匯纂")
+        XCTAssertEqual(compilation.matches("上").map { compilation.headings[$0].name }, ["陽"])
+        XCTAssertEqual(Set(compilation.matches("个").map { compilation.headings[$0].name }), ["歌", "元"])
         let western = try RimeIndex(book: "西儒耳目資")
         let headwords = western.headings[2].sections.flatMap(\.characters).map { Data($0.utf8) }
         XCTAssertTrue(headwords.contains(Data("黹".utf8)))

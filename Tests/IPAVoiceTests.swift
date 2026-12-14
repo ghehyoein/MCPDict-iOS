@@ -24,6 +24,25 @@ final class IPAVoiceTests: XCTestCase {
         let word = try await render(IPARequest("tʰai⁴⁴iaŋ⁰"))
         let syllables = try await render(IPARequest("tʰai44 iaŋ0"))
         XCTAssertEqual(word, syllables)
+
+        // Tapping a cached reading must immediately supersede a slower request.
+        var superseded = false
+        voice.synthesize(IPARequest("ma33")) { data in
+            XCTAssertNil(data)
+            superseded = true
+        }
+        var cached: Data?
+        voice.synthesize(IPARequest("ɕiŋ53")) { cached = $0 }
+        XCTAssertTrue(superseded)
+        XCTAssertEqual(cached, expected)
+
+        var cancelled = false
+        voice.synthesize(IPARequest("ta55")) { data in
+            XCTAssertNil(data)
+            cancelled = true
+        }
+        voice.stop()
+        XCTAssertTrue(cancelled)
     }
 }
 
