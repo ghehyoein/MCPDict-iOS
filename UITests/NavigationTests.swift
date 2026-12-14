@@ -86,6 +86,13 @@ final class NavigationTests: XCTestCase {
         app.launch()
         let speaker = app.buttons.matching(NSPredicate(format: "label == %@", "播放模擬發音")).firstMatch
         let control = app.switches.matching(identifier: "ipaPlaybackToggle").firstMatch
+        func tapPlaybackSwitch() {
+            // In a Form the accessibility frame can span the entire row.
+            // Press the trailing UISwitch, not the space between it and the title.
+            let width = control.frame.width
+            let x = width > 100 ? 1 - 37 / width : 0.5
+            control.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).press(forDuration: 0.2)
+        }
         let settings = app.tabBars.buttons["設定"]
         XCTAssertTrue(settings.waitForExistence(timeout: 15))
         tab(app, "生字本").tap()
@@ -93,7 +100,8 @@ final class NavigationTests: XCTestCase {
         settings.tap()
         reveal(control, in: app)
         XCTAssertEqual(control.value as? String, "1")
-        flipSwitch(control)
+        tapPlaybackSwitch()
+        XCTAssertEqual(control.value as? String, "0")
         tab(app, "生字本").tap()
         XCTAssertTrue(app.segmentedControls["notebookCategory"].waitForExistence(timeout: 8))
         XCTAssertFalse(speaker.exists)
@@ -105,7 +113,8 @@ final class NavigationTests: XCTestCase {
         settings.tap()
         reveal(control, in: app)
         XCTAssertEqual(control.value as? String, "0")
-        flipSwitch(control)
+        tapPlaybackSwitch()
+        XCTAssertEqual(control.value as? String, "1")
         tab(app, "生字本").tap()
         XCTAssertTrue(speaker.waitForExistence(timeout: 10))
     }
