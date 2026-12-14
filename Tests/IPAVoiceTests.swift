@@ -10,7 +10,7 @@ final class IPAVoiceTests: XCTestCase {
             let data: Data? = await withCheckedContinuation { continuation in
                 voice.synthesize(request) { continuation.resume(returning: $0) }
             }
-            let bytes = try XCTUnwrap(data)
+            let bytes = try XCTUnwrap(data, voice.diagnostic)
             let audio = try AVAudioPlayer(data: bytes)
             XCTAssertGreaterThan(audio.duration, 0.05)
             XCTAssertTrue(bytes.dropFirst(44).contains { $0 != 0 })
@@ -21,5 +21,16 @@ final class IPAVoiceTests: XCTestCase {
         XCTAssertEqual(expected, actual)
         let different = try await render(IPARequest("tɕiaŋ˥˥"))
         XCTAssertNotEqual(different, actual)
+    }
+}
+
+extension IPAVoiceTests {
+    func testTappedAlternativeAndNotes() {
+        let request = IPARequest("pa1 / ta2\nma3")
+        XCTAssertEqual(request.at(6, in: "pa˥ / ta˩\nma˧").ipa, "ta2")
+        XCTAssertEqual(request.at(11, in: "pa˥ / ta˩\nma˧").ipa, "ma3")
+        var schemes = IPARequest("a/b/c/d/tuŋ/toŋ")
+        schemes.table = "廣韻"
+        XCTAssertEqual(schemes.at(9, in: "tuŋ(高本漢) toŋ").preferred, "toŋ")
     }
 }

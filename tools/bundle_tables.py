@@ -61,6 +61,8 @@ def build(checkout, output):
     build_guess_characters(checkout, output)
     from build_guangyun import build_guangyun
     build_guangyun(checkout, output)
+    from build_rime_books import build_rime_books
+    build_rime_books(checkout, output)
     from build_ipa_voice import build_voice
     build_voice(output)
     db = sqlite3.connect(output/'bundled.db')

@@ -167,10 +167,11 @@ struct PhoneticRow: View {
         VStack(alignment: .leading, spacing: 6) {
             if let title = item.title {
                 Text(title).font(.title3.bold()).frame(maxWidth: .infinity).accessibilityIdentifier("phoneticGroup")
+                    .onTapGesture { IPAVoice.shared.play(IPARequest(title)) }
             }
             if let base = item.base {
                 HStack {
-                    SystemText(base).font(.headline)
+                    SystemText(base, voice: IPARequest(base)).font(.headline)
                     Text(item.tone + " (\(item.count))").foregroundStyle(.secondary)
                 }
             }

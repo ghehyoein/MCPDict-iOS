@@ -34,6 +34,7 @@ struct EvolutionGroup: Decodable, Identifiable {
     let readings: [String]
     let positions: [String]
     let subtypes: [String]
+    var originals: [String: String]? = nil
     var examples: [String: [String]]? = nil
     var id: String { oldValue + "\u{0}" + modernValue }
 }
@@ -42,6 +43,7 @@ struct ComparisonGroup: Decodable, Identifiable {
     let status: String
     let readings: [[String]]
     let normalized: [[String]]
+    var originals: [[String]]? = nil
     var id: String { name }
     var title: String { ["same":"全同", "partial":"部分相同", "different":"全異", "missing":"缺資料"][status] ?? status }
     var color: String { ["same":"#15803d", "partial":"#ca8a04", "different":"#b91c1c", "missing":"#94a3b8"][status] ?? "#808080" }

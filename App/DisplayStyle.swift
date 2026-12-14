@@ -186,8 +186,10 @@ struct PronunciationView: View {
     }
     private var content: some View {
         let _ = formats
-        return SystemText(ToneDisplay.text(raw, table: table, style: style, pitch: pitch), pointSize: pointSize.map { CGFloat($0) },
-                   parts: ToneDisplay.parts(raw, table: table, style: style, pitchStyle: pitch), smallerPitch: pitch == "number")
+        let parts = ToneDisplay.parts(raw, table: table, style: style, pitchStyle: pitch)
+        let label = parts.map { $0.base + $0.pitch + $0.tone }.joined()
+        return SystemText(label, pointSize: pointSize.map { CGFloat($0) }, parts: parts,
+                          smallerPitch: pitch == "number", voice: IPARequest(raw, table: table))
             .fixedSize(horizontal: true, vertical: false)
     }
 }

@@ -1594,7 +1594,7 @@
           dimensionValue(analysisParts(raw, dialect, input.glides), input.mode, dialect)).filter(Boolean))].sort());
         const status = classifySets(normalized.map(values => new Set(values)));
         const labels = displayByLanguage.get(dialect.shortName);
-        return {name: dialect.shortName, status,
+        return {name: dialect.shortName, status, originals: readings,
           readings: readings.map(values => values.map(raw => labels?.get(raw) || raw)), normalized};
       });
     }
@@ -1635,10 +1635,11 @@
           if (!oldValue || !modernValue) continue;
           const key = oldValue + '\u0000' + modernValue;
           if (!grouped.has(key)) grouped.set(key, {oldValue, modernValue, chars: new Set(), readings: new Set(),
-            positions: new Set(), subtypes: new Set(), examples: new Map()});
+            positions: new Set(), subtypes: new Set(), examples: new Map(), originals: Object.create(null)});
           const g = grouped.get(key), label = labels[i] || phonetic;
           g.chars.add(char);
           g.readings.add(label);
+          g.originals[label] = phonetic;
           g.positions.add(middle.position);
           g.subtypes.add(formatMiddleSubtype(middle));
           if (!g.examples.has(char)) g.examples.set(char, new Set());

@@ -11,7 +11,7 @@ final class ToolsNavigationTests: XCTestCase {
         let first = app.buttons["猜方言"]
         XCTAssertTrue(first.waitForExistence(timeout: 10))
         XCTAssertEqual(first.frame.midY, app.buttons["猜字"].frame.midY, accuracy: 2)
-        for title in ["長文注音", "廣韻總覽", "古今演化", "方言→中古", "多地對應", "單字音類", "字音比較", "語音分析"] {
+        for title in ["長文注音", "韻書總覽", "古今演化", "方言→中古", "多地對應", "單字音類", "字音比較", "語音分析"] {
             XCTAssertTrue(app.buttons[title].exists, title)
         }
         app.buttons["語音分析"].tap()
@@ -250,5 +250,28 @@ extension ToolsNavigationTests {
             words.tap()
             XCTAssertTrue(app.buttons["查詢"].waitForExistence(timeout: 5))
         }
+    }
+}
+
+extension ToolsNavigationTests {
+    @MainActor func testReverseLookupSurvivesSwitchingRimeBooks() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection"]
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["工具"].waitForExistence(timeout: 20))
+        app.tabBars.buttons["工具"].tap()
+        app.buttons["韻書總覽"].tap()
+        let field = app.textFields["rimeInput"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("東")
+        app.buttons["rimeLookup"].tap()
+        XCTAssertTrue(app.staticTexts["比對條件"].waitForExistence(timeout: 12))
+        app.buttons["rimeBook"].tap()
+        XCTAssertTrue(app.buttons["王力"].waitForExistence(timeout: 6))
+        app.buttons["王力"].tap()
+        XCTAssertTrue(app.buttons["rimeHeading"].waitForExistence(timeout: 8))
+        XCTAssertEqual(field.value as? String, "東")
+        XCTAssertTrue(app.buttons["rimeHeading"].label.contains("東") || (app.buttons["rimeHeading"].value as? String) == "東")
     }
 }

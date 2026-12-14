@@ -1,0 +1,34 @@
+import XCTest
+@testable import MCPDictIOS
+
+final class RimeIndexTests: XCTestCase {
+    func testBundledSourcesAndReverseIndex() throws {
+        let counts = ["切韻正心": 69, "集韻": 206, "平水韻": 106, "蒙古字韻": 15,
+                      "中原音韻": 19, "西儒耳目資": 50, "分韻撮要": 52, "荆音韻彙": 24,
+                      "蘇州評彈音韻": 20, "王力": 30, "李方桂": 23, "鄭張尚芳": 49, "古音匯纂": 32]
+        for (name, count) in counts {
+            let index = try RimeIndex(book: name)
+            XCTAssertEqual(index.headings.count, count, name)
+            for (i, heading) in index.headings.enumerated() {
+                XCTAssertFalse(heading.name.isEmpty)
+                for section in heading.sections {
+                    XCTAssertFalse(section.characters.isEmpty)
+                    XCTAssertEqual(Set(section.characters).count, section.characters.count)
+                    for character in section.characters {
+                        XCTAssertTrue(index.matches(character).contains(i))
+                    }
+                }
+            }
+            XCTAssertTrue(index.matches("not a character").isEmpty)
+        }
+    }
+    func testNoInferredRhymesAndMultipleReadings() throws {
+        for name in ["王力", "李方桂", "鄭張尚芳", "古音匯纂"] {
+            let index = try RimeIndex(book: name)
+            XCTAssertTrue(index.matches("東").map { index.headings[$0].name }.contains("東"), name)
+        }
+        let index = try RimeIndex(book: "平水韻")
+        XCTAssertEqual(index.matches("東").map { index.headings[$0].name }, ["上平1東"])
+        XCTAssertGreaterThan(index.matches("行").count, 1)
+    }
+}

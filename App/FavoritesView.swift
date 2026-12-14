@@ -60,7 +60,13 @@ struct FavoritesView: View {
             ScrollView(.horizontal) {
                 HStack {
                     ForEach(keys, id: \.self) { key in
-                        Button { selectedKey = key } label: { Text(key) }
+                        Button {
+                            selectedKey = key
+                            if category == .pronunciation {
+                                let name = model.visibleFavorites.first { $0.reading.pronunciation == key }?.reading.language ?? ""
+                                IPAVoice.shared.play(IPARequest(key, table: model.table(named: name)))
+                            }
+                        } label: { Text(key) }
                             .buttonStyle(.bordered).tint(key == currentKey ? AppAccent.color : (category == .language ? .white : .gray))
                             .background {
                                 if category == .language && key != currentKey {

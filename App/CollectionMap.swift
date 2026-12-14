@@ -35,6 +35,7 @@ enum CollectionMap {
             }.joined(separator: "\n")
             guard var point = DialectPoint.make(table, grouping: grouping, reading: lines) else { return nil }
             if let color = colors[table.name] { point.color = color }
+            point.voice = IPARequest(saved.map { $0.reading.pronunciation }.joined(separator: "\n"), table: table)
             point.copyText = lines
             return point
         }

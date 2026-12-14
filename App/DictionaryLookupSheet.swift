@@ -130,6 +130,7 @@ struct DictionaryLookupSheet: View {
                 let hit = hits[i]
                 let hz = hit["hz"] ?? "", value = hit["value"] ?? ""
                 Button {
+                    if field == "讀音候選" { IPAVoice.shared.play(IPARequest(value, table: model.table(named: language))) }
                     dismiss()
                     choose(field == "讀音候選" ? value : hz, field == "讀音候選" ? language : nil)
                 } label: {

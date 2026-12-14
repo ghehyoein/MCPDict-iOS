@@ -105,7 +105,7 @@ struct AdditionalAnalysisView: View {
                 }.disabled(busy)
             }
             if !links.isEmpty {
-                Section(ui("桑基圖")) { CorrespondenceDiagram(links: links, languages: resultLanguages) { detail = $0 }.accessibilityIdentifier("correspondenceDiagram") }
+                Section(ui("桑基圖")) { CorrespondenceDiagram(links: links, languages: resultLanguages, tables: resultTables) { detail = $0 }.accessibilityIdentifier("correspondenceDiagram") }
                 Section(ui("對應")) {
                     ForEach(links) { link in
                         Button { detail = link } label: {
@@ -134,14 +134,14 @@ struct AdditionalAnalysisView: View {
                         }
                         DisclosureGroup(ui("語言")) {
                             ForEach(group.names, id: \.self) { name in
-                                Button { model.tableDetail = model.table(named: name) } label: {
-                                    VStack(alignment: .leading) {
-                                        LanguageBadge(name: name, table: model.table(named: name))
-                                        Text(group.examples?[name]?.joined(separator: "、") ?? "")
-                                            .foregroundStyle(.primary)
-                                    }
+                                let table = model.table(named: name)
+                                let examples = group.examples?[name] ?? []
+                                VStack(alignment: .leading) {
+                                    Button { model.tableDetail = table } label: {
+                                        LanguageBadge(name: name, table: table)
+                                    }.buttonStyle(.borderless)
+                                    SystemText(examples.joined(separator: "、"), voice: .analyzed(Self.exampleIPA(examples), table: table))
                                 }
-                                    .buttonStyle(.borderless)
                             }
                         }
                     }
@@ -163,8 +163,12 @@ struct AdditionalAnalysisView: View {
                 NavigationStack {
                     List {
                         SystemText(languagePair(link))
-                        SystemText(link.left + " → " + link.right)
-                        if resultTables.indices.contains(link.stage + 1) {
+                        if link.stage >= 0 && resultTables.indices.contains(link.stage + 1) {
+                            HStack {
+                                SystemText(link.left, voice: .analyzed(link.left, table: resultTables[link.stage]))
+                                Text("→")
+                                SystemText(link.right, voice: .analyzed(link.right, table: resultTables[link.stage + 1]))
+                            }
                             LinkExamples(link: link, tables: Array(resultTables[link.stage...link.stage + 1]),
                                          mode: resultModeKey, ignoreMultiple: resultIgnoresMultiple)
                         }
@@ -252,6 +256,9 @@ struct AdditionalAnalysisView: View {
             hasResult = true
         } catch { self.error = error.localizedDescription }
     }
+    private static func exampleIPA(_ examples: [String]) -> String {
+        examples.map { String($0.drop(while: { $0 != "/" }).dropFirst().dropLast()) }.joined(separator: "、")
+    }
     private func openMap() {
         var byName = [String: [SoundClass]]()
         for group in groups where selected.contains(group.value) { for name in group.names { byName[name, default: []].append(group) } }
@@ -260,6 +267,7 @@ struct AdditionalAnalysisView: View {
             let values = byName[name] ?? []
             return DialectPoint(id: name, name: table.fullName, longitude: location.longitude, latitude: location.latitude,
                 color: values.map { colors[$0.value] ?? palette[0] }.joined(separator: ","), reading: values.map(\.value).joined(separator: " / "),
+                voice: .analyzed(values.map { Self.exampleIPA($0.examples?[name] ?? []) }.joined(separator: "\n"), table: table),
                 copyText: values.compactMap { $0.examples?[name]?.joined(separator: "、") }.joined(separator: "\n"))
         }
         if points.isEmpty { error = ui("當前結果沒有可用的地圖座標。") }
@@ -287,7 +295,7 @@ private struct LinkExamples: View {
                         Text(char).font(.headline)
                         if let values = readings[char] {
                             ForEach(tables.indices, id: \.self) { i in
-                                Text(tables[i].fullName + "  " + values[i]).textSelection(.enabled)
+                                SystemText(tables[i].fullName + "  " + values[i], voice: .analyzed(values[i], table: tables[i]))
                             }
                         }
                     }
@@ -329,7 +337,10 @@ struct AnalysisCharacterRow: View {
                     let groups = Dictionary(grouping: rows, by: \.language)
                     let points = groups.keys.sorted().compactMap { name -> DialectPoint? in
                         guard let table = model.table(named: name) else { return nil }
-                        return DialectPoint.make(table, grouping: .dictionary, reading: (groups[name] ?? []).map(\.pronunciation).joined(separator: " / "))
+                        let raw = (groups[name] ?? []).map(\.pronunciation).joined(separator: " / ")
+                        var point = DialectPoint.make(table, grouping: .dictionary, reading: raw)
+                        point?.voice = IPARequest(raw, table: table)
+                        return point
                     }
                     map = ToolMapResult(points: points)
                 } catch { model.error = error.localizedDescription }
@@ -343,6 +354,7 @@ struct AnalysisCharacterRow: View {
 struct CorrespondenceDiagram: View {
     let links: [CorrespondenceLink]
     let languages: [String]
+    var tables: [TablePackage] = []
     let choose: (CorrespondenceLink) -> Void
     var body: some View {
         let layout = CorrespondenceLayout(links: links, languages: languages)
@@ -363,6 +375,10 @@ struct CorrespondenceDiagram: View {
                         .frame(width: node.rect.width, height: node.rect.height, alignment: .center)
                         .background(Color(uiColor: AppTheme.surface))
                         .overlay(Rectangle().strokeBorder(Color.primary.opacity(0.7), lineWidth: 1.5))
+                        .onTapGesture {
+                            let table = tables.indices.contains(node.column) ? tables[node.column] : nil
+                            IPAVoice.shared.play(.analyzed(node.value, table: table))
+                        }
                         .offset(x: node.rect.minX, y: node.rect.minY)
                 }
             }.frame(width: layout.size.width, height: layout.size.height)

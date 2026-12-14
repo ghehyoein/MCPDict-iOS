@@ -358,6 +358,10 @@ final class LabelAnnotationView: MKAnnotationView {
         addSubview(value); button = value; nameCanvas.isHidden = true; updateAccessibility()
         return value
     }
+    private var voice: IPARequest?
+    @objc private func playReading(_ tap: UITapGestureRecognizer) {
+        if let voice { readingView?.playIPA(voice, gesture: tap) }
+    }
     var readingText: UITextView {
         if let readingView { return readingView }
         let text = UITextView()
@@ -369,6 +373,9 @@ final class LabelAnnotationView: MKAnnotationView {
         text.textContainer.lineBreakMode = .byCharWrapping
         text.textColor = AppTheme.text; text.backgroundColor = MapReadingAppearance.background
         text.layer.cornerRadius = 4
+        let tap = UITapGestureRecognizer(target: self, action: #selector(playReading(_:)))
+        tap.cancelsTouchesInView = false
+        text.addGestureRecognizer(tap)
         text.attributedText = renderedReading
         text.frame = readingFrame; text.isScrollEnabled = readingNeedsScroll
         text.accessibilityIdentifier = readingElement.accessibilityIdentifier
@@ -459,6 +466,7 @@ final class LabelAnnotationView: MKAnnotationView {
     }
     func configure(_ point: DialectPoint, fontSize: Double, labelSize: Double = 16, choose: @escaping () -> Void) {
         self.choose = choose
+        voice = point.voice
         let glyph = GlyphStandard.current.rawValue
         let labelKey = point.name + "|" + String(labelSize) + "|" + glyph
         var changed = false

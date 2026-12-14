@@ -14,12 +14,12 @@ struct SystemText: UIViewRepresentable {
     var smallerPitch = false
     var detectLinks = false
     var linkURL: URL? = nil
-    var onTap: (() -> Void)? = nil
+    var voice: IPARequest?
     @AppStorage("glyphStandard") private var glyphStandard = ""
     @Environment(\.font) private var font
     @Environment(\.dynamicTypeSize) private var dynamicType
-    init(_ text: String, color: UIColor = AppTheme.text, pointSize: CGFloat? = nil, weight: UIFont.Weight = .regular, serif: Bool = false, parts: [ToneDisplay.Part]? = nil, boldPrefix: String? = nil, smallerPitch: Bool = false, detectLinks: Bool = false, linkURL: URL? = nil, onTap: (() -> Void)? = nil) {
-        self.text = text; self.color = color.isEqual(UIColor.secondaryLabel) ? AppTheme.secondaryText : color; self.pointSize = pointSize; self.weight = weight; self.serif = serif; self.parts = parts; self.boldPrefix = boldPrefix; self.smallerPitch = smallerPitch; self.detectLinks = detectLinks; self.linkURL = linkURL; self.onTap = onTap
+    init(_ text: String, color: UIColor = AppTheme.text, pointSize: CGFloat? = nil, weight: UIFont.Weight = .regular, serif: Bool = false, parts: [ToneDisplay.Part]? = nil, boldPrefix: String? = nil, smallerPitch: Bool = false, detectLinks: Bool = false, linkURL: URL? = nil, voice: IPARequest? = nil) {
+        self.text = text; self.color = color.isEqual(UIColor.secondaryLabel) ? AppTheme.secondaryText : color; self.pointSize = pointSize; self.weight = weight; self.serif = serif; self.parts = parts; self.boldPrefix = boldPrefix; self.smallerPitch = smallerPitch; self.detectLinks = detectLinks; self.linkURL = linkURL; self.voice = voice
     }
     private var category: UIContentSizeCategory {
         switch dynamicType {
@@ -54,7 +54,7 @@ struct SystemText: UIViewRepresentable {
         let base = UIFont.systemFont(ofSize: size, weight: weight)
         return GlyphStandard.font(serif ? UIFont(descriptor: base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor, size: size) : base, standard: GlyphStandard(rawValue: glyphStandard) ?? .system)
     }
-    func makeCoordinator() -> Coordinator { Coordinator(onTap) }
+    func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
         view.isEditable = false; view.isSelectable = true; view.isScrollEnabled = false
@@ -62,15 +62,18 @@ struct SystemText: UIViewRepresentable {
         view.textContainerInset = .zero; view.textContainer.lineFragmentPadding = 0
         view.adjustsFontForContentSizeCategory = false
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        if onTap != nil {
-            let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
-            tap.cancelsTouchesInView = false; tap.delegate = context.coordinator
-            view.addGestureRecognizer(tap)
-        }
         return view
     }
     func updateUIView(_ view: UITextView, context: Context) {
-        context.coordinator.action = onTap
+        if voice != nil && context.coordinator.tap == nil {
+            let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
+            tap.cancelsTouchesInView = false; tap.delegate = context.coordinator
+            view.addGestureRecognizer(tap)
+            context.coordinator.tap = tap
+        }
+        context.coordinator.voice = voice
+        context.coordinator.tap?.isEnabled = voice != nil
+        view.accessibilityHint = voice == nil ? nil : ui("播放模擬發音")
         view.dataDetectorTypes = detectLinks ? .link : []
         if detectLinks || linkURL != nil { view.linkTextAttributes = [.foregroundColor: AppAccent.uiColor] }
         let pitchFont: UIFont? = smallerPitch ? (pointSize.map { UIFont.systemFont(ofSize: $0 * 0.7) } ?? UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))) : nil
@@ -93,12 +96,12 @@ struct SystemText: UIViewRepresentable {
         let measured = uiView.sizeThatFits(CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
         return CGSize(width: width, height: ceil(measured.height))
     }
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var action: (() -> Void)?
-        init(_ action: (() -> Void)?) { self.action = action }
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        weak var tap: UITapGestureRecognizer?
+        var voice: IPARequest?
         @objc func tapped(_ gesture: UITapGestureRecognizer) {
             guard let view = gesture.view as? UITextView, view.selectedRange.length == 0 else { return }
-            action?()
+            if let voice { view.playIPA(voice, gesture: gesture) }
         }
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
     }

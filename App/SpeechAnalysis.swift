@@ -211,6 +211,7 @@ enum SpeechError: LocalizedError {
         guard generation == token else { return }
         do {
             guard permitted else { throw SpeechError.microphone }
+            IPAVoice.shared.stop()
             stopPlayback()
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker])
@@ -248,6 +249,7 @@ enum SpeechError: LocalizedError {
     private func deactivate() { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
     func play(_ range: ClosedRange<Double>?) {
         guard let clip else { return }
+        IPAVoice.shared.stop()
         stopPlayback()
         let lo = max(0, Int((range?.lowerBound ?? 0)*16000)), hi = min(clip.samples.count, Int(((range?.upperBound ?? clip.duration)*16000).rounded()))
         guard hi > lo else { return }

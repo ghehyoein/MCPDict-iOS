@@ -63,39 +63,28 @@ struct GuangyunOverview: View {
     @State private var index: GyIndex?
     @State private var error = ""
     @State private var she = ""
-    @State private var input = ""
-    @State private var submitted = ""
+    let submitted: String
     @State private var readings = [Int]()
     @State private var selected = 0
     @State private var fields = Set(GyField.allCases)
-    @FocusState private var focused: Bool
 
     var body: some View {
         List {
             if let index {
-                HStack {
-                    TextField(ui("輸入單字反查"), text: $input)
-                        .focused($focused).autocorrectionDisabled().onSubmit { search(index) }
-                    Button(ui("查詢")) { search(index) }.buttonStyle(.borderless)
-                    if !submitted.isEmpty {
-                        Button(ui("清除")) { input = ""; search(index) }.buttonStyle(.borderless)
-                    }
-                }
                 if submitted.isEmpty { browse(index) } else { reverse(index) }
             } else if error.isEmpty { ProgressView() } else { Text(error) }
-        }.appPageStyle().navigationTitle(ui("廣韻總覽"))
+        }.appPageStyle()
+        .onChange(of: submitted) { if let index { search(index) } }
         .task {
             guard index == nil else { return }
             do {
                 let loaded = try await Task.detached { try GyIndex.load() }.value
-                she = loaded.sheOrder.first ?? ""; index = loaded
+                she = loaded.sheOrder.first ?? ""; index = loaded; search(loaded)
             } catch { self.error = error.localizedDescription }
         }
     }
 
     private func search(_ index: GyIndex) {
-        focused = false
-        submitted = input.trimmingCharacters(in: .whitespacesAndNewlines)
         readings = index.readings(submitted)
         selected = readings.first ?? 0
         fields = Set(GyField.allCases)

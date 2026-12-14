@@ -39,6 +39,7 @@ def package(root, output):
     end = worker.index('const wav=', start)
     worker = worker[:start] + 'const silent=await py.runPythonAsync(' + json.dumps(bridge) + ');\n    ' + worker[end:]
     worker = worker.replace('ipa:data.ipa', 'id:data.id')
+    worker = worker.replace('error:m?m[1]:data.assets?', 'error:data.assets?String(e):m?m[1]:data.assets?')
     worker = worker.replace('Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))', 'decode(encoded)')
     worker += """
 function decode(encoded) {

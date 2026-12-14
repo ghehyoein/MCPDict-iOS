@@ -1,11 +1,19 @@
 import AVFoundation
 import WebKit
 
-struct IPARequest: Hashable {
-    let ipa: String
+struct IPARequest: Hashable, Codable {
+    var ipa: String
     var table = ""
     var tones = ""
     var preferred = ""
+
+    // Analytical tools have already converted source spellings into IPA,
+    // but may still use the original point's tone numbers.
+    static func analyzed(_ ipa: String, table: TablePackage?) -> Self {
+        var value = Self(ipa)
+        value.tones = table?.metadata?["聲調"] ?? ""
+        return value
+    }
 
     init(_ raw: String, table: TablePackage? = nil, preferred: String = "") {
         ipa = raw
@@ -27,6 +35,8 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     private var completion: ((Data?) -> Void)?
     private var cache = [IPARequest: Data]()
     private var serial = 0
+    private var playback = 0
+    private(set) var diagnostic = ""
     private var timer: Task<Void, Never>?
     private var audio: AVAudioPlayer?
     private var hint: UILabel?
@@ -41,8 +51,10 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
     func play(_ request: IPARequest) {
         audio?.stop()
+        playback += 1
+        let token = playback
         synthesize(request) { [weak self] data in
-            guard let self else { return }
+            guard let self, token == self.playback else { return }
             self.hint?.removeFromSuperview()
             if let data, let player = try? AVAudioPlayer(data: data) {
                 self.audio = player
@@ -54,8 +66,11 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     }
 
     func synthesize(_ request: IPARequest, completion: @escaping (Data?) -> Void) {
+        diagnostic = "loading"
+        let superseded = self.completion
         self.completion = nil
         pending = nil
+        superseded?(nil)
         guard !request.ipa.isEmpty, request.ipa.utf8.count <= 8192 else { completion(nil); return }
         if let hit = cache[request] { completion(hit); return }
         self.completion = completion
@@ -78,6 +93,7 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
     private func drain() {
         guard ready, let web, current == nil, let pending else { return }
+        diagnostic = "synthesizing"
         current = pending
         serial += 1
         timeout(25)
@@ -90,6 +106,9 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.webView === web, let body = message.body as? [String: Any] else { return }
+        #if DEBUG
+        if let error = body["error"] as? String { diagnostic = String(error.prefix(400)) }
+        #endif
         if body["fatal"] as? Bool == true { reset(); return }
         if body["ready"] as? Bool == true { ready = true; drain(); return }
         guard body["id"] as? Int == serial, let finished = current else { return }
@@ -118,7 +137,7 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     }
 
     @objc func stop() {
-        completion = nil
+        playback += 1
         reset()
         audio?.stop(); audio = nil; cache.removeAll()
         hint?.removeFromSuperview()
@@ -158,5 +177,48 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             try? await Task.sleep(for: .seconds(3))
             label?.removeFromSuperview()
         }
+    }
+}
+
+extension IPARequest {
+    // Resolve the tapped form only on demand. A table may show several
+    // reconstructions, and a map label can contain several readings and notes.
+    func at(_ offset: Int, in text: String) -> IPARequest {
+        var result = self
+        var prefix = (text as NSString).substring(to: max(0, min(offset, text.utf16.count)))
+        for separator in ["\n", "\t", " / ", " → ", "、"] where result.ipa.contains(separator) {
+            let values = result.ipa.components(separatedBy: separator)
+            let pieces = prefix.components(separatedBy: separator)
+            if values.indices.contains(pieces.count - 1) {
+                result.ipa = values[pieces.count - 1]
+                prefix = pieces.last ?? ""
+            }
+        }
+        if ["廣韻", "中唐", "中原音韻"].contains(table) {
+            let fields = result.ipa.components(separatedBy: "/")
+            let choices = table == "廣韻" ? Array(fields.dropFirst(4).prefix(14)) : fields
+            let ns = text as NSString
+            var best = Int.max
+            for candidate in choices where !candidate.isEmpty {
+                var start = 0
+                while start < ns.length {
+                    let match = ns.range(of: candidate, range: NSRange(location: start, length: ns.length - start))
+                    if match.location == NSNotFound { break }
+                    let distance = max(0, match.location - offset, offset - NSMaxRange(match) + 1)
+                    if distance < best { result.preferred = candidate; best = distance }
+                    start = NSMaxRange(match)
+                }
+            }
+        }
+        return result
+    }
+}
+
+@MainActor
+extension UITextView {
+    func playIPA(_ request: IPARequest, gesture: UITapGestureRecognizer) {
+        guard selectedRange.length == 0, let position = closestPosition(to: gesture.location(in: self)) else { return }
+        let location = offset(from: beginningOfDocument, to: position)
+        IPAVoice.shared.play(request.at(location, in: text ?? ""))
     }
 }

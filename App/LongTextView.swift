@@ -90,7 +90,10 @@ struct LongTextView: View {
                             ForEach(row, id: \.self) { index in
                                 let item = characters[index]
                                 if let choice = item.choice {
-                                    Button { selectedCharacter = index } label: {
+                                    Button {
+                                        IPAVoice.shared.play(IPARequest(choice.pronunciation, table: submittedTable))
+                                        selectedCharacter = index
+                                    } label: {
                                         VStack(spacing: 3) {
                                             Text(AttributedString(GlyphStandard.attributed(LongTextAnnotation.reading(choice, table: submittedTable, format: format), font: .systemFont(ofSize: glyphSize)))).foregroundStyle(.primary)
                                             if format.isMultiple(of: 2) { Text(AttributedString(GlyphStandard.attributed(choice.character, font: .systemFont(ofSize: glyphSize)))).foregroundStyle(.primary) }

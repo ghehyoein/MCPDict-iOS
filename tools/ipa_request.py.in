@@ -26,7 +26,13 @@ def pronunciations(request):
         else:
             value = raw.translate(str.maketrans("˩˨˧˦˥⁰¹²³⁴⁵", "12345012345"))
             value = re.sub(r"[⓪①-⑨꜀-꜇]|[陰陽]?[平上去入]|[-=?*]$", "", value)
-            yield value.strip("/[] ")
+            value = value.strip("/[] ").replace(" · ", " ")
+            if tones:
+                def contour(match):
+                    mapping = tones.get(match[0])
+                    return mapping[0] if mapping and re.fullmatch("[0-6]+", mapping[0]) else ""
+                value = re.sub(r"[0-9]+[a-z]?", contour, value)
+            yield value
 
 
 async def synthesize(request):

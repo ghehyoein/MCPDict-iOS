@@ -1,0 +1,145 @@
+import SwiftUI
+
+struct RimeIndex {
+    struct Section: Decodable {
+        let label: String
+        let characters: [String]
+        init(from decoder: Decoder) throws {
+            var row = try decoder.unkeyedContainer()
+            label = try row.decode(String.self)
+            characters = try row.decode([String].self)
+        }
+    }
+    struct Heading: Decodable {
+        let name: String
+        let sections: [Section]
+        init(from decoder: Decoder) throws {
+            var row = try decoder.unkeyedContainer()
+            name = try row.decode(String.self)
+            sections = try row.decode([Section].self)
+        }
+    }
+    let headings: [Heading]
+    private var reverse: [String: [Int]] = [:]
+
+    init(book: String) throws {
+        guard let url = Bundle.main.url(forResource: "rimes-" + book, withExtension: "json", subdirectory: "BundledTables")
+        else { throw CocoaError(.fileNoSuchFile) }
+        headings = try JSONDecoder().decode([Heading].self, from: Data(contentsOf: url))
+        for (index, heading) in headings.enumerated() {
+            for section in heading.sections {
+                for char in section.characters where reverse[char]?.last != index {
+                    reverse[char, default: []].append(index)
+                }
+            }
+        }
+    }
+
+    func matches(_ word: String) -> [Int] {
+        if let exact = reverse[word] { return exact }
+        guard word.count == 1 else { return [] }
+        return Set(CharacterVariants.pickerChoices(word).flatMap { reverse[$0] ?? [] }).sorted()
+    }
+}
+
+struct RimeOverview: View {
+    static let books = ["廣韻", "切韻正心", "集韻", "平水韻", "蒙古字韻", "中原音韻", "西儒耳目資", "分韻撮要", "荆音韻彙", "蘇州評彈音韻"]
+    static let ancient = ["王力", "李方桂", "鄭張尚芳", "古音匯纂"]
+    @State private var book = "廣韻"
+    @State private var input = ""
+    @State private var submitted = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text(ui(Self.ancient.contains(book) ? "上古韻部" : "韻書"))
+                Spacer()
+                Picker(ui("韻書"), selection: $book) {
+                    Section(ui("韻書")) {
+                        ForEach(Self.books, id: \.self) { Text($0).tag($0) }
+                    }
+                    Section(ui("上古韻部")) {
+                        ForEach(Self.ancient, id: \.self) { Text($0).tag($0) }
+                    }
+                }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("rimeBook")
+            }.padding(.horizontal)
+            HStack {
+                TextField(ui("輸入單字反查"), text: $input)
+                    .textFieldStyle(.roundedBorder).focused($focused).autocorrectionDisabled()
+                    .onSubmit(submit).accessibilityIdentifier("rimeInput")
+                Button(ui("查詢"), action: submit).accessibilityIdentifier("rimeLookup")
+                if !submitted.isEmpty {
+                    Button(ui("清除")) { input = ""; submit() }
+                }
+            }.padding(.horizontal)
+            if book == "廣韻" {
+                GuangyunOverview(submitted: submitted)
+            } else {
+                RimeBrowser(book: book, submitted: submitted).id(book)
+            }
+        }.appPageStyle().navigationTitle(ui("韻書總覽"))
+    }
+
+    private func submit() {
+        focused = false
+        submitted = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+private struct RimeBrowser: View {
+    let book: String
+    let submitted: String
+    @State private var index: RimeIndex?
+    @State private var selected = 0
+    @State private var matches = [Int]()
+    @State private var failure: String?
+
+    var body: some View {
+        List {
+            if let index {
+                if !submitted.isEmpty && matches.isEmpty {
+                    Text(ui("未收此字"))
+                } else {
+                    Picker(ui("韻部"), selection: $selected) {
+                        ForEach(submitted.isEmpty ? Array(index.headings.indices) : matches, id: \.self) { i in
+                            Text(index.headings[i].name).tag(i)
+                        }
+                    }.pickerStyle(.menu).accessibilityIdentifier("rimeHeading")
+                    if index.headings.indices.contains(selected) {
+                        let heading = index.headings[selected]
+                        ForEach(heading.sections.indices, id: \.self) { i in
+                            let section = heading.sections[i]
+                            Section {
+                                ForEach(0..<((section.characters.count + 95) / 96), id: \.self) { row in
+                                    Text(section.characters.dropFirst(row * 96).prefix(96).joined(separator: " "))
+                                        .textSelection(.enabled)
+                                }
+                            } header: {
+                                Text(section.label.isEmpty ? heading.name : heading.name + " · " + section.label)
+                            }
+                        }
+                    }
+                }
+                if book == "王力" || book == "李方桂" {
+                    Text("中央研究院 · 小學堂 · 先秦_" + book + "系統").font(.footnote).foregroundStyle(.secondary)
+                }
+            } else if let failure { Text(failure) } else { ProgressView() }
+        }.appPageStyle()
+        .task {
+            guard index == nil else { return }
+            do {
+                let value = try await Task.detached { try RimeIndex(book: book) }.value
+                guard !Task.isCancelled else { return }
+                index = value
+                lookup(value)
+            } catch { failure = error.localizedDescription }
+        }
+        .onChange(of: submitted) { if let index { lookup(index) } }
+    }
+
+    private func lookup(_ index: RimeIndex) {
+        matches = submitted.isEmpty ? [] : index.matches(submitted)
+        selected = matches.first ?? 0
+    }
+}

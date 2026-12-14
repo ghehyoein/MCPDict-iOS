@@ -26,7 +26,7 @@ struct ToolsHomeView: View {
                         }
                     }.accessibilityIdentifier("dictionaryInputLookup")
                     tile("長文注音", "text.alignleft") { LongTextView() }
-                    tile("廣韻總覽", "books.vertical") { GuangyunOverview() }
+                    tile("韻書總覽", "books.vertical") { RimeOverview() }
                     tile("古今演化", "arrow.forward") { YindianToolsView(tool: .evolution) }
                     tile("方言→中古", "arrow.backward") { YindianToolsView(reverse: true) }
                     tile("多地對應", "point.3.connected.trianglepath.dotted") { AdditionalAnalysisView(kind: .correspondence) }
@@ -174,7 +174,7 @@ struct ToolsComparisonMap: View {
                     Button(ui("好")) { rotationError = nil }
                 } message: { Text(rotationError ?? "") }
                 .sheet(item: $selected) { point in
-                    NavigationStack { ScrollView { SystemText(point.copyText ?? "").padding() }.navigationTitle(point.name) }
+                    NavigationStack { ScrollView { SystemText(point.copyText ?? "", voice: point.voice).padding() }.navigationTitle(point.name) }
                         .presentationDetents([.medium, .large])
                 }
         }
