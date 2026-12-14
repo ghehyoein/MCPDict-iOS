@@ -39,6 +39,8 @@ def package(root, output):
     end = worker.index('const wav=', start)
     worker = worker[:start] + 'const silent=await py.runPythonAsync(' + json.dumps(bridge) + ');\n    ' + worker[end:]
     worker = worker.replace('ipa:data.ipa', 'id:data.id')
+    worker = worker.replace('sessions[f]=await', 'tell(f); sessions[f]=await')
+    worker = worker.replace('py=await loadPyodide', "tell('Pyodide'); py=await loadPyodide")
     start = worker.index('error:m?m[1]')
     worker = worker[:start] + 'error:String(e),' + worker[worker.index('fatal:!!data.assets', start):]
     # In a file-backed WKWebView a worker has an opaque origin. WebKit rejects

@@ -2,11 +2,12 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src data: 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:; connect-src blob:">
 <script>
 const send = value => window.webkit.messageHandlers.voice.postMessage(value);
+window.onerror = message => send({fatal:true, error:String(message)});
 const url = URL.createObjectURL(new Blob([/*WORKER*/], {type:'text/javascript'}));
 const engine = new Worker(url);
 engine.onerror = e => send({fatal:true, error:String(e.message)});
 engine.onmessage = ({data}) => {
-  if(data.stage)return;
+  if(data.stage){send(data); return;}
   if(data.ready)URL.revokeObjectURL(url);
   if(data.wav) {
     let wav='';

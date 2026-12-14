@@ -80,12 +80,20 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
                 reset(); return
             }
             let configuration = WKWebViewConfiguration()
+            // This view is an offline computation host, never a visible page.
+            // Do not suspend its worker after the local document finishes loading.
+            // stop() tears it down on backgrounding or memory pressure.
+            configuration.preferences.inactiveSchedulingPolicy = .none
             configuration.websiteDataStore = .nonPersistent()
             configuration.userContentController.add(self, name: "voice")
             let view = WKWebView(frame: .zero, configuration: configuration)
             web = view
             view.navigationDelegate = self
+            #if targetEnvironment(simulator)
+            timeout(120)
+            #else
             timeout(45)
+            #endif
             view.loadFileURL(url, allowingReadAccessTo: url)
         }
         drain()
@@ -107,6 +115,11 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.webView === web, let body = message.body as? [String: Any] else { return }
         #if DEBUG
+        if let stage = body["stage"] as? String {
+            diagnostic = stage
+            print("IPA engine: " + stage)
+            return
+        }
         if let error = body["error"] as? String { diagnostic = String(error.prefix(400)) }
         #endif
         if body["fatal"] as? Bool == true { reset(); return }
