@@ -1,14 +1,33 @@
 import XCTest
+import UIKit
 @testable import MCPDictIOS
 
 final class SearchPresentationTests: XCTestCase {
+    @MainActor func testNativeIndexAddressesEveryGroupAfterReload() {
+        let coordinator = PhoneticIndex.Coordinator()
+        let table = UITableView()
+        let groups = (0..<100).map { i in
+            PhoneticOutput.Group(id: PhoneticAnchor(title: i == 0 ? "" : "tɕ" + String(i)), start: i, end: i + 1)
+        }
+        coordinator.update(groups, table: table)
+        var targets: [String] = []
+        coordinator.jump = { targets.append($0) }
+        let labels = coordinator.sectionIndexTitles(for: table) ?? []
+        XCTAssertEqual(labels.first, "∅")
+        for (i, title) in labels.enumerated() {
+            XCTAssertEqual(coordinator.tableView(table, sectionForSectionIndexTitle: title, at: i), i)
+        }
+        XCTAssertEqual(targets, groups.map { $0.id.title })
+        coordinator.update([groups[9]], table: table)
+        _ = coordinator.tableView(table, sectionForSectionIndexTitle: "tɕ99", at: 99)
+        XCTAssertEqual(targets.count, 100)
+        _ = coordinator.tableView(table, sectionForSectionIndexTitle: "tɕ9", at: 0)
+        XCTAssertEqual(targets.last, "tɕ9")
+    }
+
     @MainActor func testTableWindowBounds() {
         XCTAssertEqual(DictionaryResultTable.columnWindow(first: 0, width: 390, count: 0), 0..<0)
         XCTAssertEqual(DictionaryResultTable.columnWindow(first: 0, width: 390, count: 10), 0..<10)
-        for i in 0..<100 {
-            let fraction = (0.5 + CGFloat(i) * 19 / 99) / 20
-            XCTAssertEqual(PhoneticIndex.position(fraction, slots: 20, count: 100), i)
-        }
         for i in [0, 500, 3305] {
             let window = DictionaryResultTable.columnWindow(first: i, width: 390, count: 3306)
             XCTAssertTrue(window.contains(i))

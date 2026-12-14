@@ -392,7 +392,7 @@ struct WordResults: View {
                             }
                             if query.byLanguage { Text(item.head).textSelection(.enabled) }
                             else { badge(item) }
-                            if !item.ipa.isEmpty { SystemText(item.ipa, voice: IPARequest(item.ipa)) }
+                            if !item.ipa.isEmpty { SpokenText(item.ipa, voice: IPARequest(item.ipa)) }
                             if spelling && !item.spelling.isEmpty { SystemText(item.spelling, color: .secondaryLabel) }
                             if !item.note.isEmpty { SystemText(item.note) }
                         }.accessibilityElement(children: .contain).listRowSeparator(.hidden)

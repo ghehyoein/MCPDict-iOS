@@ -177,7 +177,7 @@ struct ToolsComparisonMap: View {
                     Button(ui("好")) { rotationError = nil }
                 } message: { Text(rotationError ?? "") }
                 .sheet(item: $selected) { point in
-                    NavigationStack { ScrollView { SystemText(point.copyText ?? "", voice: point.detailVoice ?? point.voice).padding() }.navigationTitle(point.name) }
+                    NavigationStack { ScrollView { SpokenText(point.copyText ?? "", voice: point.detailVoice ?? point.voice).padding() }.navigationTitle(point.name) }
                         .presentationDetents([.medium, .large])
                 }
         }

@@ -57,16 +57,13 @@ struct FavoritesView: View {
     private var groups: [NotebookGroup] { [NotebookGroup(id: "current", title: "", entries: shown)] }
     @ViewBuilder private var choiceBar: some View {
         if category != .hidden && !keys.isEmpty {
+            let tablesByReading = category == .pronunciation ? Dictionary(
+                model.visibleFavorites.map { ($0.reading.pronunciation, $0.reading.language) },
+                uniquingKeysWith: { first, _ in first }) : [:]
             ScrollView(.horizontal) {
                 HStack {
                     ForEach(keys, id: \.self) { key in
-                        Button {
-                            selectedKey = key
-                            if category == .pronunciation {
-                                let name = model.visibleFavorites.first { $0.reading.pronunciation == key }?.reading.language ?? ""
-                                IPAVoice.shared.play(IPARequest(key, table: model.table(named: name)))
-                            }
-                        } label: { Text(key) }
+                        Button { selectedKey = key } label: { Text(key) }
                             .buttonStyle(.bordered).tint(key == currentKey ? AppAccent.color : (category == .language ? .white : .gray))
                             .background {
                                 if category == .language && key != currentKey {
@@ -74,6 +71,9 @@ struct FavoritesView: View {
                                     TableColors.gradient(colors).clipShape(.buttonBorder)
                                 }
                             }
+                        if category == .pronunciation {
+                            IPAPlayButton(request: IPARequest(key, table: tablesByReading[key].flatMap { model.table(named: $0) }))
+                        }
                     }
                 }
             }.accessibilityIdentifier("notebookChoiceBar")

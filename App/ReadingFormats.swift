@@ -56,7 +56,7 @@ final class ReadingFormatEngine {
         for segment in segments {
             guard let text = segment["text"] as? String else { continue }
             let parts = segment["tone"] as? Bool == true ? ToneDisplay.rawParts(text, table: table, style: style, pitchStyle: pitch) : [.init(id: 0, base: text, pitch: "", tone: "", stacked: false)]
-            for part in parts { result.append(.init(id: result.count, base: part.base, pitch: part.pitch, tone: part.tone, stacked: part.stacked, italic: segment["italic"] as? Bool ?? false)) }
+            for part in parts { result.append(.init(id: result.count, base: part.base, pitch: part.pitch, tone: part.tone, stacked: part.stacked, italic: segment["italic"] as? Bool ?? false, spokenForm: part.id == parts.last?.id ? segment["spokenForm"] as? String : nil)) }
         }
         return result
     }

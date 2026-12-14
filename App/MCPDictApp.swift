@@ -720,10 +720,12 @@ struct SearchView: View {
             }.appPageStyle()
             .listStyle(.plain)
             .overlay(alignment: .trailing) {
-                if let key = phoneticKey, phonetics.key == key, !phonetics.groups.isEmpty, !searchFocused {
+                if resultHeaderPinned, model.resultMode != .pronunciation, !model.resultCharacters.isEmpty,
+                   let key = phoneticKey, phonetics.key == key, !phonetics.groups.isEmpty, !searchFocused {
                     PhoneticIndex(groups: phonetics.groups) { title in
-                        proxy.scrollTo(PhoneticAnchor(title: title), anchor: UnitPoint(x: 0.5, y: 0.25))
+                        proxy.scrollTo(PhoneticAnchor(title: title), anchor: UnitPoint(x: 0.5, y: 0.15))
                     }
+                    .frame(width: 30, height: min(max(0, viewport.size.height - 140), CGFloat(phonetics.groups.count) * 16 + 20))
                     .id(key.initial)
                 }
             }

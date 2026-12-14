@@ -113,7 +113,7 @@ struct YindianToolsView: View {
                 NavigationStack {
                     List {
                         Section(ui("音韻地位")) { ForEach(group.subtypes.sorted(), id: \.self) { SystemText($0) } }
-                        Section(ui("發音")) { ForEach(group.readings.sorted(), id: \.self) { SystemText($0, voice: IPARequest(group.originals?[$0] ?? $0, table: evolutionTable)) } }
+                        Section(ui("發音")) { ForEach(group.readings.sorted(), id: \.self) { SpokenText($0, voice: IPARequest(group.originals?[$0] ?? $0, table: evolutionTable)) } }
                         Section(ui("例字")) {
                             ForEach(group.chars, id: \.self) { char in
                                 NavigationLink {
@@ -126,7 +126,7 @@ struct YindianToolsView: View {
                                             let label = line.components(separatedBy: " · ").dropLast().joined(separator: " · ")
                                             return group.originals?[label] ?? label
                                         }
-                                        SystemText(lines.joined(separator: "\n"), voice: IPARequest(raw.joined(separator: "\n"), table: evolutionTable))
+                                        SpokenText(lines.joined(separator: "\n"), voice: IPARequest(raw.joined(separator: "\n"), table: evolutionTable))
                                     }
                                 }
                             }
@@ -208,15 +208,20 @@ struct YindianToolsView: View {
                     Text(ui("字數")).tag("count")
                 }.pickerStyle(.menu)
                 ForEach(visibleEvolution) { group in
-                    Button { detail = group } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(reverse ? group.modernValue + " → " + group.oldValue : group.oldValue + " → " + group.modernValue).font(.headline)
-                                .onTapGesture { IPAVoice.shared.play(.analyzed(group.modernValue, table: evolutionTable)) }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 3) {
+                            Button(reverse ? group.modernValue + " → " + group.oldValue : group.oldValue + " → " + group.modernValue) { detail = group }
+                                .font(.headline).foregroundStyle(.primary).buttonStyle(.borderless)
+                            IPAPlayButton(request: .analyzed(group.modernValue, table: evolutionTable))
+                        }
+                        Button { detail = group } label: {
+                            VStack(alignment: .leading, spacing: 6) {
                             Text("\(ui("字數"))：\(group.chars.count) · \(ui("涉及音韻地位數"))：\(group.positions.count)").foregroundStyle(.secondary)
                             Text(group.chars.prefix(22).joined() + (group.chars.count > 22 ? " … +\(group.chars.count - 22)" : ""))
                             Text(ui("查看詳情")).foregroundStyle(AppAccent.color)
-                        }.foregroundStyle(.primary)
-                    }.buttonStyle(.borderless)
+                            }.foregroundStyle(.primary)
+                        }.buttonStyle(.borderless)
+                    }
                 }
             }
         }
@@ -265,7 +270,7 @@ struct YindianToolsView: View {
                         }.buttonStyle(.borderless).accessibilityIdentifier("comparisonLanguage-" + row.name); Spacer(); Text(ui(row.title)).foregroundStyle(TableColors.color(ComparisonPalette(comparisonColors).color(row.status))) }
                         ForEach(Array(resultChars.enumerated()), id: \.offset) { index, char in
                             let originals = (row.originals ?? row.readings)[index]
-                            SystemText(line(row, index: index, char: char), voice: originals.isEmpty ? nil :
+                            SpokenText(line(row, index: index, char: char), voice: originals.isEmpty ? nil :
                                 IPARequest(originals.joined(separator: " / "), table: model.table(named: row.name)))
                         }
                     }

@@ -92,6 +92,7 @@ enum ToneDisplay {
         let tone: String
         let stacked: Bool
         var italic: Bool = false
+        var spokenForm: String? = nil
     }
     private final class ToneMap {
         let values: [String: [String]]
@@ -163,6 +164,7 @@ struct PronunciationView: View {
     var pointSize: Double? = nil
     var scrollable = true
     var wrapReadings = false
+    var showsPlayback = true
     @AppStorage(ReadingFormatPreferences.key) private var formats = ""
     @AppStorage("toneStyle") private var style = "baSheng"
     @AppStorage("pitchStyle") private var pitch = "curve"
@@ -187,9 +189,26 @@ struct PronunciationView: View {
     private var content: some View {
         let _ = formats
         let parts = ToneDisplay.parts(raw, table: table, style: style, pitchStyle: pitch)
+        let request = IPARequest(raw, table: table)
+        return HStack(spacing: 3) {
+            if showsPlayback && parts.contains(where: { $0.spokenForm != nil }) {
+                // Keep a distinct playback target for each displayed reconstruction.
+                ForEach(parts) { part in
+                    formatted([part])
+                    if let form = part.spokenForm {
+                        IPAPlayButton(request: IPARequest(raw, table: table, preferred: form))
+                    }
+                }
+            } else {
+                formatted(parts)
+                if showsPlayback && !raw.isEmpty { IPAPlayButton(request: request) }
+            }
+        }.fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func formatted(_ parts: [ToneDisplay.Part]) -> some View {
         let label = parts.map { $0.base + $0.pitch + $0.tone }.joined()
         return SystemText(label, pointSize: pointSize.map { CGFloat($0) }, parts: parts,
-                          smallerPitch: pitch == "number", voice: IPARequest(raw, table: table))
-            .fixedSize(horizontal: true, vertical: false)
+                          smallerPitch: pitch == "number")
     }
 }

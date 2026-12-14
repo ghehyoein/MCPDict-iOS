@@ -166,12 +166,14 @@ struct PhoneticRow: View {
         let table = model.table(named: reading.language)
         VStack(alignment: .leading, spacing: 6) {
             if let title = item.title {
-                Text(title).font(.title3.bold()).frame(maxWidth: .infinity).accessibilityIdentifier("phoneticGroup")
-                    .onTapGesture { IPAVoice.shared.play(IPARequest(title)) }
+                HStack(spacing: 3) {
+                    Text(title).font(.title3.bold()).accessibilityIdentifier("phoneticGroup")
+                    if !title.isEmpty { IPAPlayButton(request: IPARequest(title)) }
+                }.frame(maxWidth: .infinity)
             }
             if let base = item.base {
                 HStack {
-                    SystemText(base, voice: IPARequest(base)).font(.headline)
+                    SpokenText(base, voice: IPARequest(base)).font(.headline)
                     Text(item.tone + " (\(item.count))").foregroundStyle(.secondary)
                 }
             }
@@ -191,95 +193,80 @@ struct PhoneticRow: View {
     }
 }
 
-// Sample only the labels on a crowded rail. Finger position still addresses
-// the entire sorted sequence, including sections not rendered by List yet.
-struct PhoneticIndex: View {
+// Host UIKit's section index over the lazy SwiftUI results. UIKit owns
+// tracking, long presses, compression of crowded labels and accessibility.
+// Only the section titles are mirrored, never the dictionary rows.
+struct PhoneticIndex: UIViewRepresentable {
     let groups: [PhoneticOutput.Group]
     let jump: (String) -> Void
-    @GestureState private var fingerY: CGFloat?
-    @State private var expanded = false
-    @State private var active: Int?
-    @State private var focused = 0
 
-    // Each displayed label is a stop at the centre of its slot. Interpolate
-    // between stops so that dragging can also reach the omitted labels.
-    static func position(_ fraction: CGFloat, slots: Int, count: Int) -> Int {
-        let proportion = slots < 2 ? fraction : (fraction * CGFloat(slots) - 0.5) / CGFloat(slots - 1)
-        return Int((min(1, max(0, proportion)) * CGFloat(max(0, count - 1))).rounded())
+    final class IndexTable: UITableView {
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            let hit = super.hitTest(point, with: event)
+            return hit === self ? nil : hit
+        }
     }
 
-    var body: some View {
-        GeometryReader { geometry in
-            let slots = min(groups.count, max(1, Int(geometry.size.height / 20)))
-            let height = min(geometry.size.height, CGFloat(slots) * 26)
-            VStack(spacing: 0) {
-                ForEach(0..<slots, id: \.self) { i in
-                    let index = Self.position((CGFloat(i) + 0.5) / CGFloat(slots), slots: slots, count: groups.count)
-                    Text(label(index)).font(.system(size: 12, weight: .semibold))
-                        .lineLimit(1).minimumScaleFactor(0.55)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+    @MainActor final class Coordinator: NSObject, UITableViewDataSource {
+        var titles = [String]()
+        var targets = [String]()
+        var jump: (String) -> Void = { _ in }
+        private let feedback = UISelectionFeedbackGenerator()
+        private var last: Int?
+
+        func numberOfSections(in tableView: UITableView) -> Int { targets.count }
+        func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { 1 }
+        func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+            let cell = tableView.dequeueReusableCell(withIdentifier: "index") ?? UITableViewCell(style: .default, reuseIdentifier: "index")
+            cell.backgroundColor = .clear
+            cell.isUserInteractionEnabled = false
+            cell.accessibilityElementsHidden = true
+            return cell
+        }
+        func sectionIndexTitles(for tableView: UITableView) -> [String]? { titles }
+        func tableView(_ tableView: UITableView, sectionForSectionIndexTitle title: String, at index: Int) -> Int {
+            guard targets.indices.contains(index) else { return 0 }
+            if last != index {
+                last = index
+                feedback.selectionChanged()
+                feedback.prepare()
             }
-            .foregroundStyle(AppAccent.color)
-            .frame(width: 38, height: height)
-            .contentShape(Rectangle())
-            .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                .updating($fingerY) { value, y, _ in y = value.location.y }
-                .onChanged { value in select(value.location.y, height: height, slots: slots) }
-                .onEnded { value in
-                    select(value.location.y, height: height, slots: slots)
-                    active = nil
-                })
-            .onChange(of: fingerY != nil) { _, touching in
-                if !touching { active = nil; expanded = false }
-            }
-            .task(id: fingerY != nil) {
-                guard fingerY != nil else { return }
-                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-                if !Task.isCancelled { expanded = true }
-            }
-            .overlay(alignment: .trailing) {
-                if let y = fingerY, let active, groups.indices.contains(active) {
-                    let limit = max(0, geometry.size.height / 2 - (expanded ? 58 : 32))
-                    VStack(spacing: 4) {
-                        if expanded { neighbor(active - 1) }
-                        Text(label(active)).font(.title.bold()).foregroundStyle(AppAccent.color)
-                        if expanded { neighbor(active + 1) }
-                    }
-                    .fixedSize().padding(12)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                    .offset(x: -48, y: min(limit, max(-limit, y - height / 2)))
-                    .allowsHitTesting(false)
-                }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityIdentifier("phoneticIndex")
-            .accessibilityLabel(ui("快速索引"))
-            .accessibilityValue(label(min(focused, groups.count - 1)))
-            .accessibilityAdjustableAction { direction in
-                let next = direction == .increment ? focused + 1 : focused - 1
-                focused = min(groups.count - 1, max(0, next))
-                jump(groups[focused].id.title)
-            }
-            .frame(maxHeight: .infinity)
-        }.frame(width: 38).padding(.vertical, 12)
+            jump(targets[index])
+            return index
+        }
+        func update(_ groups: [PhoneticOutput.Group], table: UITableView) {
+            let values = groups.map { $0.id.title }
+            guard targets != values else { return }
+            targets = values
+            titles = values.map { $0.isEmpty ? "∅" : $0 }
+            last = nil
+            table.reloadData()
+        }
     }
 
-    private func select(_ y: CGFloat, height: CGFloat, slots: Int) {
-        let index = Self.position(y / max(1, height), slots: slots, count: groups.count)
-        guard groups.indices.contains(index), active != index else { return }
-        active = index
-        focused = index
-        jump(groups[index].id.title)
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeUIView(context: Context) -> IndexTable {
+        let table = IndexTable(frame: .zero, style: .plain)
+        table.backgroundColor = .clear
+        table.sectionIndexBackgroundColor = .clear
+        table.sectionIndexMinimumDisplayRowCount = 0
+        table.sectionHeaderTopPadding = 0
+        table.rowHeight = 1
+        table.estimatedRowHeight = 0
+        table.allowsSelection = false
+        table.separatorStyle = .none
+        table.showsVerticalScrollIndicator = false
+        table.scrollsToTop = false
+        table.bounces = false
+        table.contentInsetAdjustmentBehavior = .never
+        table.accessibilityIdentifier = "phoneticIndex"
+        table.accessibilityLabel = ui("快速索引")
+        table.dataSource = context.coordinator
+        return table
     }
-
-    private func neighbor(_ index: Int) -> some View {
-        Text(groups.indices.contains(index) ? label(index) : " ")
-            .font(.subheadline).foregroundStyle(.secondary)
-    }
-
-    private func label(_ index: Int) -> String {
-        let title = groups[index].id.title
-        return title.isEmpty ? "∅" : title
+    func updateUIView(_ table: IndexTable, context: Context) {
+        table.sectionIndexColor = AppAccent.uiColor
+        context.coordinator.jump = jump
+        context.coordinator.update(groups, table: table)
     }
 }

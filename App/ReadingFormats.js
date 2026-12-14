@@ -91,7 +91,7 @@ function readingFormat(raw,key,selected){
       const tone=({'平':'1','上':'2','去':'3','入':'4'})[fields[18].slice(-1)]||'1';
       const py=choices.filter(x=>+x.id<100).length,ipaCount=choices.filter(x=>+x.id>=100&&+x.id<200).length,desc=choices.filter(x=>+x.id>=200),books=choices.filter(x=>+x.id>=300&&+x.id<400).length;
       for(const option of choices.filter(x=>+x.id<200)){
-        const j=spec.options.indexOf(option);result.push(+option.id<100?roman(fields[j]):ipa(fields[j],tone));
+        const j=spec.options.indexOf(option);result.push(+option.id<100?roman(fields[j]):{...ipa(fields[j],tone),spokenForm:fields[j]});
         if((+option.id<100?py:ipaCount)>1)result.push(plain('('+option.title.replace('切韻拼音','切拼').replace(/轉寫|羅馬字|擬音/g,'')+')'));
         result.push(plain(' '));
       }
@@ -101,7 +101,9 @@ function readingFormat(raw,key,selected){
     }else for(const option of choices){
       const s=fields[spec.options.indexOf(option)];
       if(key==='dgy_display'&&option.id==='1'&&choices.length>1)result.push(plain('('));
-      result.push(ipa(s.slice(0,-1),s.slice(-1)));
+      const part=ipa(s.slice(0,-1),s.slice(-1));
+      if(key==='zyyy_display'||key==='zt_display')part.spokenForm=s;
+      result.push(part);
       if(key==='dgy_display'&&option.id==='1'&&choices.length>1)result.push(plain(')'));
       if((key==='zyyy_display'||key==='zt_display')&&choices.length>1)result.push(plain('('+option.title+')'));
       result.push(plain(' '));

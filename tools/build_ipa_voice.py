@@ -34,6 +34,11 @@ def package(root, output):
     # Send data as values, never interpolate text from downloaded tables into code.
     worker = worker.replace('py.globals.set("ipa_input",data.ipa);',
                             'py.globals.set("request_json", JSON.stringify(data));')
+    adapter = Path(__file__).with_name('ipa_oral.py').read_text() + '\ninstall()'
+    init = 'r=Reader()")'
+    if worker.count(init) != 1:
+        raise ValueError('Check the upstream Reader initialization')
+    worker = worker.replace(init, init + '; py.runPython(' + json.dumps(adapter) + ')')
     bridge = Path(__file__).with_name('ipa_request.py.in').read_text()
     start = worker.index('const silent=')
     end = worker.index('const wav=', start)

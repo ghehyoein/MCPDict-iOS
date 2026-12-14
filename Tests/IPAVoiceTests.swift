@@ -1,5 +1,6 @@
 import XCTest
 import AVFoundation
+import UIKit
 @testable import MCPDictIOS
 
 final class IPAVoiceTests: XCTestCase {
@@ -21,6 +22,9 @@ final class IPAVoiceTests: XCTestCase {
         XCTAssertEqual(expected, actual)
         let different = try await render(IPARequest("tɕiaŋ˥˥"))
         XCTAssertNotEqual(different, actual)
+        let oral = try await render(IPARequest("i"))
+        let nasal = try await render(IPARequest("ĩ"))
+        XCTAssertNotEqual(oral, nasal)
         let word = try await render(IPARequest("tʰai⁴⁴iaŋ⁰"))
         let syllables = try await render(IPARequest("tʰai44 iaŋ0"))
         XCTAssertEqual(word, syllables)
@@ -47,12 +51,25 @@ final class IPAVoiceTests: XCTestCase {
 }
 
 extension IPAVoiceTests {
-    func testTappedAlternativeAndNotes() {
-        let request = IPARequest("pa1 / ta2\nma3")
-        XCTAssertEqual(request.at(6, in: "pa˥ / ta˩\nma˧").ipa, "ta2")
-        XCTAssertEqual(request.at(11, in: "pa˥ / ta˩\nma˧").ipa, "ma3")
-        var schemes = IPARequest("a/b/c/d/tuŋ/toŋ")
-        schemes.table = "廣韻"
-        XCTAssertEqual(schemes.at(9, in: "tuŋ(高本漢) toŋ").preferred, "toŋ")
+    @MainActor func testMapSpeakerIsSeparateAndRemovedOnReuse() throws {
+        var point = DialectPoint(id: "id", name: "例", longitude: 113, latitude: 23,
+                                 color: "#008080", reading: "i55", voice: IPARequest("i55"))
+        let view = LabelAnnotationView(annotation: nil, reuseIdentifier: nil)
+        view.configure(point, fontSize: 16) {}
+        XCTAssertNil(view.readingView)
+        XCTAssertFalse(view.subviews.contains { $0 is UIButton })
+        let speaker = try XCTUnwrap(view.accessibilityElements?.compactMap { $0 as? UIAccessibilityElement }
+            .first { $0.accessibilityIdentifier == "map-ipa-id" })
+        let frame = speaker.accessibilityFrameInContainerSpace
+        let hit = view.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil)
+        XCTAssertTrue(hit is UIButton)
+        XCTAssertNil(view.readingView)
+        XCTAssertTrue(view.readingText.isSelectable)
+        XCTAssertFalse(view.readingText.frame.intersects(frame))
+        view.prepareForReuse()
+        point.voice = nil
+        view.configure(point, fontSize: 16) {}
+        XCTAssertFalse(view.subviews.contains { $0 is UIButton })
+        XCTAssertEqual(view.accessibilityElements?.count, 2)
     }
 }

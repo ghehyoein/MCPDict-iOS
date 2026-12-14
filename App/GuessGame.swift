@@ -150,7 +150,7 @@ struct GuessGameView: View {
                 }
             }
             Section {
-                ForEach(Array(log.enumerated()), id: \.offset) { _, line in SystemText(line.text, voice: line.voice) }
+                ForEach(Array(log.enumerated()), id: \.offset) { _, line in SpokenText(line.text, voice: line.voice) }
             }
         }.appPageStyle().navigationTitle(ui(kind == .character ? "猜字" : "猜方言"))
             .toolbar {

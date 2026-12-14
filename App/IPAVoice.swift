@@ -1,4 +1,5 @@
 import AVFoundation
+import SwiftUI
 import WebKit
 
 struct IPARequest: Hashable, Codable {
@@ -201,50 +202,38 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     }
 }
 
-extension IPARequest {
-    // Resolve the tapped form only on demand. A table may show several
-    // reconstructions, and a map label can contain several readings and notes.
-    func at(_ offset: Int, in text: String) -> IPARequest {
-        var result = self
-        var prefix = (text as NSString).substring(to: max(0, min(offset, text.utf16.count)))
-        for separator in ["\n", "\t", " / ", " → ", "、"] where result.ipa.contains(separator) {
-            let values = result.ipa.components(separatedBy: separator)
-            let pieces = prefix.components(separatedBy: separator)
-            if values.indices.contains(pieces.count - 1) {
-                result.ipa = values[pieces.count - 1]
-                prefix = pieces.last ?? ""
-            }
+struct IPAPlayButton: View {
+    let request: IPARequest
+    var compact = false
+
+    var body: some View {
+        Button { IPAVoice.shared.play(request) } label: {
+            Image(systemName: "speaker.wave.2.fill")
+                .font(compact ? .caption2 : .subheadline)
+                .foregroundStyle(AppAccent.color)
+                .frame(minWidth: compact ? 20 : 28, minHeight: compact ? 22 : 30)
+                .contentShape(Rectangle())
         }
-        if ["廣韻", "中唐", "中原音韻"].contains(table) {
-            let fields = result.ipa.components(separatedBy: "/")
-            let choices = table == "廣韻" ? Array(fields.dropFirst(4).prefix(14)) :
-                fields.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "*0123456789")) }
-            let ns = text as NSString
-            var best = Int.max
-            for candidate in choices where !candidate.isEmpty {
-                var start = 0
-                while start < ns.length {
-                    let match = ns.range(of: candidate, range: NSRange(location: start, length: ns.length - start))
-                    if match.location == NSNotFound { break }
-                    let distance = max(0, match.location - offset, offset - NSMaxRange(match) + 1)
-                    if distance < best {
-                        result.preferred = table == "廣韻" ? candidate :
-                            fields.first(where: { $0.trimmingCharacters(in: CharacterSet(charactersIn: "*0123456789")) == candidate }) ?? candidate
-                        best = distance
-                    }
-                    start = NSMaxRange(match)
-                }
-            }
-        }
-        return result
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier("ipaPlay")
+        .accessibilityLabel(ui("播放模擬發音"))
+        .accessibilityValue(request.preferred.isEmpty ? request.ipa : request.preferred)
     }
 }
 
-@MainActor
-extension UITextView {
-    func playIPA(_ request: IPARequest, gesture: UITapGestureRecognizer) {
-        guard selectedRange.length == 0, let position = closestPosition(to: gesture.location(in: self)) else { return }
-        let location = offset(from: beginningOfDocument, to: position)
-        IPAVoice.shared.play(request.at(location, in: text ?? ""))
+struct SpokenText: View {
+    let text: String
+    let voice: IPARequest?
+
+    init(_ text: String, voice: IPARequest?) {
+        self.text = text
+        self.voice = voice
+    }
+
+    var body: some View {
+        HStack(spacing: 3) {
+            SystemText(text)
+            if let voice, !voice.ipa.isEmpty { IPAPlayButton(request: voice) }
+        }
     }
 }

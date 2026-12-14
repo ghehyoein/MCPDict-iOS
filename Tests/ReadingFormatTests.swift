@@ -37,6 +37,7 @@ final class ReadingFormatTests: XCTestCase {
         XCTAssertEqual(parts.map { $0.base + $0.pitch + $0.tone }.joined(), "ɕiŋ55陰平")
         var prefs = ReadingFormatPreferences(); prefs.values["zyyy_display"] = ["1", "4"]
         let selected = try XCTUnwrap(engine.parts("a1/b1/c1/d1/e1", table: table("中原音韻"), style: "hidden", pitch: "hidden", preferences: prefs))
+        XCTAssertEqual(selected.compactMap(\.spokenForm), ["b1", "e1"])
         XCTAssertEqual(selected.map(\.base).joined(), "b(寧繼福) e(unt) ")
     }
     func testLongTextPreservesPunctuationAndIndependentOccurrences() {
