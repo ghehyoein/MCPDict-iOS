@@ -81,12 +81,19 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             }
             let configuration = WKWebViewConfiguration()
             // This view is an offline computation host, never a visible page.
-            // Do not suspend its worker after the local document finishes loading.
+            // Do not suspend the engine after the local document finishes loading.
             // stop() tears it down on backgrounding or memory pressure.
             configuration.preferences.inactiveSchedulingPolicy = .none
             configuration.websiteDataStore = .nonPersistent()
             configuration.userContentController.add(self, name: "voice")
-            let view = WKWebView(frame: .zero, configuration: configuration)
+            let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: configuration)
+            view.isUserInteractionEnabled = false
+            view.accessibilityElementsHidden = true
+            view.isOpaque = false
+            view.backgroundColor = .clear
+            view.scrollView.isScrollEnabled = false
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive }?.keyWindow?.insertSubview(view, at: 0)
             web = view
             view.navigationDelegate = self
             #if targetEnvironment(simulator)
@@ -159,7 +166,7 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     private func reset() {
         timer?.cancel()
         web?.configuration.userContentController.removeScriptMessageHandler(forName: "voice")
-        web?.stopLoading(); web = nil
+        web?.stopLoading(); web?.removeFromSuperview(); web = nil
         ready = false; current = nil; pending = nil
         let callback = completion
         completion = nil

@@ -43,12 +43,21 @@ def package(root, output):
     worker = worker.replace('py=await loadPyodide', "tell('Pyodide'); py=await loadPyodide")
     start = worker.index('error:m?m[1]')
     worker = worker[:start] + 'error:String(e),' + worker[worker.index('fatal:!!data.assets', start):]
-    # In a file-backed WKWebView a worker has an opaque origin. WebKit rejects
-    # blob reads made inside that worker, including Blob.stream() on older iOS.
+    # Run in the app's dedicated WebContent process. File-backed Web Workers
+    # have opaque origins and can stall while loading WASM on iOS.
+    runtimes = []
+    for name in ('pyodide.js', 'pyodide.asm.js', 'ort.wasm.min.js'):
+        code = assets.pop(name).decode('utf8')
+        if '</script' in code.lower():
+            raise ValueError('Unexpected script boundary in ' + name)
+        runtimes.append('<script>' + code + '\n</script>')
+    worker = worker[:worker.index('  for(const f of [')] + worker[worker.index('  ort.env.wasm.numThreads'):]
+    worker = worker.replace('self.onmessage=async({data})=>', 'const renderIPA=async(data)=>')
+    worker = worker.replace('postMessage(', 'emit(')
+    worker = worker.replace('return new Response(await bytes(name)', 'tell(name); return new Response(await bytes(name)')
     worker = worker.replace('new Blob([unpacked]).stream()', 'new Response(unpacked).body')
     worker = worker.replace("URL.createObjectURL(new Blob([await bytes(name)],{type:'text/javascript'}))",
                             "'data:text/javascript;base64,'+encode(await bytes(name))")
-    worker = worker.replace(' URL.revokeObjectURL(url);', '')
     worker = worker.replace('Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))', 'decode(encoded)')
     worker += """
 function encode(bytes) {
@@ -67,7 +76,8 @@ function decode(encoded) {
     template = Path(__file__).with_name('ipa_worker.html').read_text()
     packed = {k: base64.b64encode(gzip.compress(v, compresslevel=3, mtime=0)).decode()
               for k, v in assets.items()}
-    html = template.replace('/*WORKER*/', json.dumps(worker)).replace('/*ASSETS*/', json.dumps(packed))
+    html = template.replace('<!--RUNTIMES-->', '\n'.join(runtimes))
+    html = html.replace('/*WORKER*/', worker).replace('/*ASSETS*/', json.dumps(packed))
     (output / 'ipa-voice.html').write_text(html, encoding='utf8')
 
 

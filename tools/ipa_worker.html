@@ -1,22 +1,26 @@
 <!doctype html><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src data: 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:; connect-src blob:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src data: 'unsafe-inline' 'unsafe-eval'">
 <script>
 const send = value => window.webkit.messageHandlers.voice.postMessage(value);
 window.onerror = message => send({fatal:true, error:String(message)});
-const url = URL.createObjectURL(new Blob([/*WORKER*/], {type:'text/javascript'}));
-const engine = new Worker(url);
-engine.onerror = e => send({fatal:true, error:String(e.message)});
-engine.onmessage = ({data}) => {
-  if(data.stage){send(data); return;}
-  if(data.ready)URL.revokeObjectURL(url);
-  if(data.wav) {
-    let wav='';
-    for(let i=0;i<data.wav.length;i+=8192)
-      wav+=String.fromCharCode(...data.wav.subarray(i,i+8192));
-    data.wav=btoa(wav);
-  }
-  send(data);
-};
-window.speakIPA = request => engine.postMessage(request);
-engine.postMessage({assets:/*ASSETS*/});
+window.onunhandledrejection = event => send({fatal:true, error:String(event.reason)});
+</script>
+<!--RUNTIMES-->
+<script>
+(() => {
+  // These responses come from memory, not a network stream. Always hand the
+  // complete module to WebKit, including when running under the iOS simulator.
+  WebAssembly.instantiateStreaming = async (response, imports) =>
+    WebAssembly.instantiate(await (await response).arrayBuffer(), imports);
+  WebAssembly.compileStreaming = async response =>
+    WebAssembly.compile(await (await response).arrayBuffer());
+  const emit = data => {
+    if (data.wav) data.wav = encode(data.wav);
+    send(data);
+  };
+  /*WORKER*/
+  window.speakIPA = request => { renderIPA(request); };
+  renderIPA({assets:/*ASSETS*/});
+})();
+document.currentScript.remove();
 </script>
