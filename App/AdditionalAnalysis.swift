@@ -111,7 +111,11 @@ struct AdditionalAnalysisView: View {
                         Button { detail = link } label: {
                             VStack(alignment: .leading) {
                                 Text(languagePair(link)).font(.caption).foregroundStyle(.secondary)
-                                Text(link.left + " → " + link.right)
+                                HStack(spacing: 4) {
+                                    Text(link.left).onTapGesture { play(link.left, column: link.stage) }
+                                    Text("→")
+                                    Text(link.right).onTapGesture { play(link.right, column: link.stage + 1) }
+                                }
                                 Text("\(ui("字數"))：\(link.chars.count)").foregroundStyle(.secondary)
                             }
                         }.buttonStyle(.borderless)
@@ -124,7 +128,16 @@ struct AdditionalAnalysisView: View {
                     ForEach(groups) { group in
                         HStack {
                             Button { if !selected.insert(group.value).inserted { selected.remove(group.value) } } label: {
-                                Label(group.value + " (\(group.names.count))", systemImage: selected.contains(group.value) ? "checkmark.square.fill" : "square")
+                                Label {
+                                    HStack(spacing: 4) {
+                                        Text(group.value).onTapGesture {
+                                            if let name = group.names.first {
+                                                IPAVoice.shared.play(.analyzed(group.value, table: model.table(named: name)))
+                                            }
+                                        }
+                                        Text("(\(group.names.count))")
+                                    }
+                                } icon: { Image(systemName: selected.contains(group.value) ? "checkmark.square.fill" : "square") }
                             }.buttonStyle(.borderless)
                             Spacer()
                             Button {
@@ -256,6 +269,10 @@ struct AdditionalAnalysisView: View {
             hasResult = true
         } catch { self.error = error.localizedDescription }
     }
+    private func play(_ value: String, column: Int) {
+        guard resultTables.indices.contains(column), resultModeKey != "tone" else { return }
+        IPAVoice.shared.play(.analyzed(value, table: resultTables[column]))
+    }
     private static func exampleIPA(_ examples: [String]) -> String {
         examples.map { String($0.drop(while: { $0 != "/" }).dropFirst().dropLast()) }.joined(separator: "、")
     }
@@ -267,7 +284,8 @@ struct AdditionalAnalysisView: View {
             let values = byName[name] ?? []
             return DialectPoint(id: name, name: table.fullName, longitude: location.longitude, latitude: location.latitude,
                 color: values.map { colors[$0.value] ?? palette[0] }.joined(separator: ","), reading: values.map(\.value).joined(separator: " / "),
-                voice: .analyzed(values.map { Self.exampleIPA($0.examples?[name] ?? []) }.joined(separator: "\n"), table: table),
+                voice: .analyzed(values.map(\.value).joined(separator: " / "), table: table),
+                detailVoice: .analyzed(values.map { Self.exampleIPA($0.examples?[name] ?? []) }.joined(separator: "\n"), table: table),
                 copyText: values.compactMap { $0.examples?[name]?.joined(separator: "、") }.joined(separator: "\n"))
         }
         if points.isEmpty { error = ui("當前結果沒有可用的地圖座標。") }

@@ -24,7 +24,7 @@ def pronunciations(request):
                     if table in {"廣韻", "中唐", "中原音韻"}:
                         break
         else:
-            value = raw.translate(str.maketrans("˩˨˧˦˥⁰¹²³⁴⁵", "12345012345"))
+            value = raw.translate(str.maketrans("˩˨˧˦˥⁰¹²³⁴⁵⁶", "123450123456"))
             value = re.sub(r"[⓪①-⑨꜀-꜇]|[陰陽]?[平上去入]|[-=?*]$", "", value)
             value = value.strip("/[] ").replace(" · ", " ")
             if tones:
@@ -32,7 +32,8 @@ def pronunciations(request):
                     mapping = tones.get(match[0])
                     return mapping[0] if mapping and re.fullmatch("[0-6]+", mapping[0]) else ""
                 value = re.sub(r"[0-9]+[a-z]?", contour, value)
-            yield value
+            # Word tables often run successive syllables together (tʰai⁴⁴iaŋ⁰).
+            yield re.sub(r"(?<=[0-6])(?=[^0-9\s/.,-])", " ", value)
 
 
 async def synthesize(request):

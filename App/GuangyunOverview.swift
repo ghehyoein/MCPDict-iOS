@@ -75,11 +75,13 @@ struct GuangyunOverview: View {
             } else if error.isEmpty { ProgressView() } else { Text(error) }
         }.appPageStyle()
         .onChange(of: submitted) { if let index { search(index) } }
+        .onChange(of: index != nil) { if let index { search(index) } }
         .task {
             guard index == nil else { return }
             do {
                 let loaded = try await Task.detached { try GyIndex.load() }.value
-                she = loaded.sheOrder.first ?? ""; index = loaded; search(loaded)
+                guard !Task.isCancelled else { return }
+                she = loaded.sheOrder.first ?? ""; index = loaded
             } catch { self.error = error.localizedDescription }
         }
     }

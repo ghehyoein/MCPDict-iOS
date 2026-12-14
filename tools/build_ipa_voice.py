@@ -39,9 +39,21 @@ def package(root, output):
     end = worker.index('const wav=', start)
     worker = worker[:start] + 'const silent=await py.runPythonAsync(' + json.dumps(bridge) + ');\n    ' + worker[end:]
     worker = worker.replace('ipa:data.ipa', 'id:data.id')
-    worker = worker.replace('error:m?m[1]:data.assets?', 'error:data.assets?String(e):m?m[1]:data.assets?')
+    start = worker.index('error:m?m[1]')
+    worker = worker[:start] + 'error:String(e),' + worker[worker.index('fatal:!!data.assets', start):]
+    # In a file-backed WKWebView a worker has an opaque origin. WebKit rejects
+    # blob reads made inside that worker, including Blob.stream() on older iOS.
+    worker = worker.replace('new Blob([unpacked]).stream()', 'new Response(unpacked).body')
+    worker = worker.replace("URL.createObjectURL(new Blob([await bytes(name)],{type:'text/javascript'}))",
+                            "'data:text/javascript;base64,'+encode(await bytes(name))")
+    worker = worker.replace(' URL.revokeObjectURL(url);', '')
     worker = worker.replace('Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))', 'decode(encoded)')
     worker += """
+function encode(bytes) {
+  let str='';
+  for(let i=0;i<bytes.length;i+=8192)str+=String.fromCharCode(...bytes.subarray(i,i+8192));
+  return btoa(str);
+}
 function decode(encoded) {
   const str=atob(encoded), bytes=new Uint8Array(str.length);
   for(let i=0;i<str.length;i++)bytes[i]=str.charCodeAt(i);

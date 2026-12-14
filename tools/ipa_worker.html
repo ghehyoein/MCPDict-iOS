@@ -1,5 +1,5 @@
 <!doctype html><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:; connect-src blob:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src data: 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:; connect-src blob:">
 <script>
 const send = value => window.webkit.messageHandlers.voice.postMessage(value);
 const url = URL.createObjectURL(new Blob([/*WORKER*/], {type:'text/javascript'}));

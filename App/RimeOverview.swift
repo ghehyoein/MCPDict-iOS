@@ -20,7 +20,9 @@ struct RimeIndex {
         }
     }
     let headings: [Heading]
-    private var reverse: [String: [Int]] = [:]
+    // Canonically equivalent compatibility ideographs can be distinct
+    // headwords in the source (e.g. 黹 and 黹 in 西儒耳目資).
+    private var reverse: [Data: [Int]] = [:]
 
     init(book: String) throws {
         guard let url = Bundle.main.url(forResource: "rimes-" + book, withExtension: "json", subdirectory: "BundledTables")
@@ -28,17 +30,18 @@ struct RimeIndex {
         headings = try JSONDecoder().decode([Heading].self, from: Data(contentsOf: url))
         for (index, heading) in headings.enumerated() {
             for section in heading.sections {
-                for char in section.characters where reverse[char]?.last != index {
-                    reverse[char, default: []].append(index)
+                for char in section.characters {
+                    let key = Data(char.utf8)
+                    if reverse[key]?.last != index { reverse[key, default: []].append(index) }
                 }
             }
         }
     }
 
     func matches(_ word: String) -> [Int] {
-        if let exact = reverse[word] { return exact }
+        if let exact = reverse[Data(word.utf8)] { return exact }
         guard word.count == 1 else { return [] }
-        return Set(CharacterVariants.pickerChoices(word).flatMap { reverse[$0] ?? [] }).sorted()
+        return Set(CharacterVariants.pickerChoices(word).flatMap { reverse[Data($0.utf8)] ?? [] }).sorted()
     }
 }
 
@@ -106,6 +109,7 @@ private struct RimeBrowser: View {
                             Text(index.headings[i].name).tag(i)
                         }
                     }.pickerStyle(.menu).accessibilityIdentifier("rimeHeading")
+                        .accessibilityValue(index.headings.indices.contains(selected) ? index.headings[selected].name : "")
                     if index.headings.indices.contains(selected) {
                         let heading = index.headings[selected]
                         ForEach(heading.sections.indices, id: \.self) { i in
@@ -132,10 +136,10 @@ private struct RimeBrowser: View {
                 let value = try await Task.detached { try RimeIndex(book: book) }.value
                 guard !Task.isCancelled else { return }
                 index = value
-                lookup(value)
             } catch { failure = error.localizedDescription }
         }
         .onChange(of: submitted) { if let index { lookup(index) } }
+        .onChange(of: index != nil) { if let index { lookup(index) } }
     }
 
     private func lookup(_ index: RimeIndex) {

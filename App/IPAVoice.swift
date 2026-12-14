@@ -62,7 +62,7 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             }
             self.status("暫時無法模擬此讀音")
         }
-        if pending != nil { status("正在合成模擬發音…") }
+        if pending != nil { status("正在合成模擬發音…", untilFinished: true) }
     }
 
     func synthesize(_ request: IPARequest, completion: @escaping (Data?) -> Void) {
@@ -99,7 +99,7 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         timeout(25)
         let request: [String: Any] = ["id": serial, "ipa": pending.ipa, "table": pending.table,
                                       "tones": pending.tones, "preferred": pending.preferred, "sandhi": false]
-        web.callAsyncJavaScript("window.speakIPA(request)", arguments: ["request": request], in: nil, in: .page) { [weak self, weak web] result in
+        web.callAsyncJavaScript("window.speakIPA(request); return true", arguments: ["request": request], in: nil, in: .page) { [weak self, weak web] result in
             if case .failure = result, self?.web === web { self?.reset() }
         }
     }
@@ -157,7 +157,7 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { if webView === web { reset() } }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { if webView === web { reset() } }
 
-    private func status(_ key: String) {
+    private func status(_ key: String, untilFinished: Bool = false) {
         hintTimer?.cancel()
         hint?.removeFromSuperview()
         guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
@@ -173,6 +173,7 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         label.center = CGPoint(x: window.bounds.midX, y: window.safeAreaInsets.top + 32)
         window.addSubview(label); hint = label
         UIAccessibility.post(notification: .announcement, argument: label.text)
+        guard !untilFinished else { return }
         hintTimer = Task { [weak label] in
             try? await Task.sleep(for: .seconds(3))
             label?.removeFromSuperview()
@@ -196,7 +197,8 @@ extension IPARequest {
         }
         if ["廣韻", "中唐", "中原音韻"].contains(table) {
             let fields = result.ipa.components(separatedBy: "/")
-            let choices = table == "廣韻" ? Array(fields.dropFirst(4).prefix(14)) : fields
+            let choices = table == "廣韻" ? Array(fields.dropFirst(4).prefix(14)) :
+                fields.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "*0123456789")) }
             let ns = text as NSString
             var best = Int.max
             for candidate in choices where !candidate.isEmpty {
@@ -205,7 +207,11 @@ extension IPARequest {
                     let match = ns.range(of: candidate, range: NSRange(location: start, length: ns.length - start))
                     if match.location == NSNotFound { break }
                     let distance = max(0, match.location - offset, offset - NSMaxRange(match) + 1)
-                    if distance < best { result.preferred = candidate; best = distance }
+                    if distance < best {
+                        result.preferred = table == "廣韻" ? candidate :
+                            fields.first(where: { $0.trimmingCharacters(in: CharacterSet(charactersIn: "*0123456789")) == candidate }) ?? candidate
+                        best = distance
+                    }
                     start = NSMaxRange(match)
                 }
             }

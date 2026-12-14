@@ -13,7 +13,7 @@ final class RimeIndexTests: XCTestCase {
                 XCTAssertFalse(heading.name.isEmpty)
                 for section in heading.sections {
                     XCTAssertFalse(section.characters.isEmpty)
-                    XCTAssertEqual(Set(section.characters).count, section.characters.count)
+                    XCTAssertEqual(Set(section.characters.map { Data($0.utf8) }).count, section.characters.count)
                     for character in section.characters {
                         XCTAssertTrue(index.matches(character).contains(i))
                     }
@@ -27,6 +27,10 @@ final class RimeIndexTests: XCTestCase {
             let index = try RimeIndex(book: name)
             XCTAssertTrue(index.matches("東").map { index.headings[$0].name }.contains("東"), name)
         }
+        let western = try RimeIndex(book: "西儒耳目資")
+        let headwords = western.headings[2].sections.flatMap(\.characters).map { Data($0.utf8) }
+        XCTAssertTrue(headwords.contains(Data("黹".utf8)))
+        XCTAssertTrue(headwords.contains(Data("黹".utf8)))
         let index = try RimeIndex(book: "平水韻")
         XCTAssertEqual(index.matches("東").map { index.headings[$0].name }, ["上平1東"])
         XCTAssertGreaterThan(index.matches("行").count, 1)

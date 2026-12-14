@@ -21,6 +21,9 @@ final class IPAVoiceTests: XCTestCase {
         XCTAssertEqual(expected, actual)
         let different = try await render(IPARequest("tɕiaŋ˥˥"))
         XCTAssertNotEqual(different, actual)
+        let word = try await render(IPARequest("tʰai⁴⁴iaŋ⁰"))
+        let syllables = try await render(IPARequest("tʰai44 iaŋ0"))
+        XCTAssertEqual(word, syllables)
     }
 }
 
