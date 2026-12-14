@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:; connect-src blob:">
+<script>
+const send = value => window.webkit.messageHandlers.voice.postMessage(value);
+const url = URL.createObjectURL(new Blob([/*WORKER*/], {type:'text/javascript'}));
+const engine = new Worker(url);
+engine.onerror = e => send({fatal:true, error:String(e.message)});
+engine.onmessage = ({data}) => {
+  if(data.stage)return;
+  if(data.ready)URL.revokeObjectURL(url);
+  if(data.wav) {
+    let wav='';
+    for(let i=0;i<data.wav.length;i+=8192)
+      wav+=String.fromCharCode(...data.wav.subarray(i,i+8192));
+    data.wav=btoa(wav);
+  }
+  send(data);
+};
+window.speakIPA = request => engine.postMessage(request);
+engine.postMessage({assets:/*ASSETS*/});
+</script>

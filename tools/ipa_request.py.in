@@ -1,0 +1,56 @@
+# Runs inside the pinned engine's offline worker. r is its shared Reader.
+import json
+import re
+import numpy as np
+
+
+def pronunciations(request):
+    table = request["table"]
+    tones = json.loads(request["tones"] or "{}")
+    for raw in re.split(r"\t|\n| / ", request["ipa"]):
+        raw = raw.strip()
+        if not raw:
+            continue
+        if table:
+            try:
+                items = list(readings(table, raw, tones))
+            except (ValueError, KeyError, IndexError):
+                continue
+            preferred = request["preferred"]
+            matched = [item for item in items if item.original == preferred]
+            for item in matched or items:
+                if item.segment and not item.silent:
+                    yield item.ipa
+                    if table in {"廣韻", "中唐", "中原音韻"}:
+                        break
+        else:
+            value = raw.translate(str.maketrans("˩˨˧˦˥⁰¹²³⁴⁵", "12345012345"))
+            value = re.sub(r"[⓪①-⑨꜀-꜇]|[陰陽]?[平上去入]|[-=?*]$", "", value)
+            yield value.strip("/[] ")
+
+
+async def synthesize(request):
+    clips = []
+    length = 0
+    for text in pronunciations(request):
+        if not text or len(text) > 100:
+            continue
+        try:
+            clip = await r.synth(text)
+        except (ValueError, KeyError, IndexError):
+            continue
+        if not clip.any():
+            continue
+        if clips:
+            clips.append(np.zeros(1600, dtype="f4"))
+        clips.append(clip)
+        length += len(clip)
+        if length >= 160000:
+            break
+    if not clips:
+        raise ValueError("No supported pronunciation")
+    save('/speech.wav', np.concatenate(clips))
+
+
+await synthesize(json.loads(request_json))
+False
