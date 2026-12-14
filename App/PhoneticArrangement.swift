@@ -198,6 +198,7 @@ struct PhoneticRow: View {
 // Only the section titles are mirrored, never the dictionary rows.
 struct PhoneticIndex: UIViewRepresentable {
     let groups: [PhoneticOutput.Group]
+    @Binding var tracking: Bool
     let jump: (String) -> Void
 
     final class IndexTable: UITableView {
@@ -207,12 +208,36 @@ struct PhoneticIndex: UIViewRepresentable {
         }
     }
 
+    // A long jump can temporarily recycle the sticky List header. Observe
+    // contact without competing with UIKit's native index recognizer so
+    // the control survives until the user lifts their finger.
+    final class Contact: UIGestureRecognizer {
+        var changed: ((Bool) -> Void)?
+        override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+        override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            changed?(true)
+        }
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {}
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+        override func reset() {
+            super.reset()
+            changed?(false)
+        }
+    }
+
     @MainActor final class Coordinator: NSObject, UITableViewDataSource {
         var titles = [String]()
         var targets = [String]()
         var jump: (String) -> Void = { _ in }
         private let feedback = UISelectionFeedbackGenerator()
         private var last: Int?
+
+        func beginTracking() {
+            last = nil
+            feedback.prepare()
+        }
 
         func numberOfSections(in tableView: UITableView) -> Int { targets.count }
         func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { 1 }
@@ -262,6 +287,14 @@ struct PhoneticIndex: UIViewRepresentable {
         table.accessibilityIdentifier = "phoneticIndex"
         table.accessibilityLabel = ui("快速索引")
         table.dataSource = context.coordinator
+        let contact = Contact(target: nil, action: nil)
+        contact.cancelsTouchesInView = false
+        contact.delaysTouchesEnded = false
+        contact.changed = { [weak coordinator = context.coordinator, tracking = $tracking] active in
+            if active { coordinator?.beginTracking() }
+            tracking.wrappedValue = active
+        }
+        table.addGestureRecognizer(contact)
         return table
     }
     func updateUIView(_ table: IndexTable, context: Context) {

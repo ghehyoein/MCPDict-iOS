@@ -216,9 +216,9 @@ struct YindianToolsView: View {
                         }
                         Button { detail = group } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                            Text("\(ui("字數"))：\(group.chars.count) · \(ui("涉及音韻地位數"))：\(group.positions.count)").foregroundStyle(.secondary)
-                            Text(group.chars.prefix(22).joined() + (group.chars.count > 22 ? " … +\(group.chars.count - 22)" : ""))
-                            Text(ui("查看詳情")).foregroundStyle(AppAccent.color)
+                                Text("\(ui("字數"))：\(group.chars.count) · \(ui("涉及音韻地位數"))：\(group.positions.count)").foregroundStyle(.secondary)
+                                Text(group.chars.prefix(22).joined() + (group.chars.count > 22 ? " … +\(group.chars.count - 22)" : ""))
+                                Text(ui("查看詳情")).foregroundStyle(AppAccent.color)
                             }.foregroundStyle(.primary)
                         }.buttonStyle(.borderless)
                     }

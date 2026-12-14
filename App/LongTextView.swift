@@ -92,11 +92,11 @@ struct LongTextView: View {
                                 if let choice = item.choice {
                                     HStack(alignment: .top, spacing: 1) {
                                         Button { selectedCharacter = index } label: {
-                                        VStack(spacing: 3) {
-                                            Text(AttributedString(GlyphStandard.attributed(LongTextAnnotation.reading(choice, table: submittedTable, format: format), font: .systemFont(ofSize: glyphSize)))).foregroundStyle(.primary)
-                                            if format.isMultiple(of: 2) { Text(AttributedString(GlyphStandard.attributed(choice.character, font: .systemFont(ofSize: glyphSize)))).foregroundStyle(.primary) }
-                                            Circle().fill(item.choices.count > 1 ? Color.blue : .clear).frame(width: 4, height: 4)
-                                        }.padding(.horizontal, 2)
+                                            VStack(spacing: 3) {
+                                                Text(AttributedString(GlyphStandard.attributed(LongTextAnnotation.reading(choice, table: submittedTable, format: format), font: .systemFont(ofSize: glyphSize)))).foregroundStyle(.primary)
+                                                if format.isMultiple(of: 2) { Text(AttributedString(GlyphStandard.attributed(choice.character, font: .systemFont(ofSize: glyphSize)))).foregroundStyle(.primary) }
+                                                Circle().fill(item.choices.count > 1 ? Color.blue : .clear).frame(width: 4, height: 4)
+                                            }.padding(.horizontal, 2)
                                         }.buttonStyle(.plain).accessibilityIdentifier("annotatedCharacter-\(index)")
                                         IPAPlayButton(request: IPARequest(choice.pronunciation, table: submittedTable), compact: true)
                                     }

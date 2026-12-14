@@ -654,6 +654,7 @@ struct SearchView: View {
     @State private var reference: ReferencePage?
 
     @State private var resultHeaderPinned = false
+    @State private var trackingIndex = false
     private func submitQuery() {
         searchFocused = false
         QueryHistory.record(model.query, mode: model.mode, namespace: "dictionary")
@@ -720,12 +721,15 @@ struct SearchView: View {
             }.appPageStyle()
             .listStyle(.plain)
             .overlay(alignment: .trailing) {
-                if resultHeaderPinned, model.resultMode != .pronunciation, !model.resultCharacters.isEmpty,
+                if (resultHeaderPinned || trackingIndex), model.resultMode != .pronunciation, !model.resultCharacters.isEmpty,
                    let key = phoneticKey, phonetics.key == key, !phonetics.groups.isEmpty, !searchFocused {
-                    PhoneticIndex(groups: phonetics.groups) { title in
-                        proxy.scrollTo(PhoneticAnchor(title: title), anchor: UnitPoint(x: 0.5, y: 0.15))
+                    PhoneticIndex(groups: phonetics.groups, tracking: $trackingIndex) { title in
+                        // Keep the first group close to the sticky picker so that
+                        // jumping back up never reveals the query controls.
+                        proxy.scrollTo(PhoneticAnchor(title: title), anchor: UnitPoint(x: 0.5, y: 0.08))
                     }
                     .frame(width: 30, height: min(max(0, viewport.size.height - 140), CGFloat(phonetics.groups.count) * 16 + 20))
+                    .onDisappear { trackingIndex = false }
                     .id(key.initial)
                 }
             }

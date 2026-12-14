@@ -110,7 +110,7 @@ struct AdditionalAnalysisView: View {
                     ForEach(links) { link in
                         VStack(alignment: .leading, spacing: 4) {
                             Button(languagePair(link)) { detail = link }
-                                .font(.caption).buttonStyle(.borderless)
+                                .font(.caption).foregroundStyle(.secondary).buttonStyle(.borderless)
                             HStack(spacing: 4) {
                                 Button(link.left) { detail = link }.buttonStyle(.borderless)
                                 speaker(link.left, column: link.stage)
