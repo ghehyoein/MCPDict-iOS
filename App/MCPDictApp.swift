@@ -620,9 +620,7 @@ struct RootView: View {
         .dynamicTypeSize(AppTypography.size(fontSize))
         .tint(AppAccent.color)
         .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
-        .onChange(of: model.activeTab) { previous, _ in
-            if previous == 0 { IPAVoice.shared.stop() }
-        }
+        .onChange(of: model.activeTab) { IPAVoice.shared.cancelPlayback() }
         .onChange(of: model.updating) { _, busy in if !busy { model.checkTableGuidance() } }
         .onChange(of: model.error) { _, error in if error == nil { model.checkTableGuidance() } }
         .alert(ui(model.error == nil ? (model.tableGuidancePrompt?.title ?? "提示") : "提示"), isPresented: Binding(
@@ -645,10 +643,11 @@ struct RootView: View {
 struct ReadingView: View {
     @EnvironmentObject var model: AppModel
     let reading: Reading
+    var showsPlayback = false
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button { model.tableDetail = model.table(named: reading.language) } label: { LanguageBadge(name: reading.language, table: model.table(named: reading.language)) }.buttonStyle(.plain)
-            PronunciationView(raw: reading.pronunciation, table: model.table(named: reading.language)).font(.title3).foregroundStyle(.primary)
+            PronunciationView(raw: reading.pronunciation, table: model.table(named: reading.language), showsPlayback: showsPlayback).font(.title3).foregroundStyle(.primary)
             SystemText(reading.characters).font(.title3)
             if !reading.displayNote.isEmpty { SystemText(reading.displayNote).font(.subheadline) }
         }.padding(.vertical, 6)

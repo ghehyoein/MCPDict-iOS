@@ -62,6 +62,34 @@ final class SearchPresentationUITests: XCTestCase {
         XCTAssertTrue(app.buttons["removeTables"].isEnabled)
     }
 
+    @MainActor func testNotebookPlaybackAndLongTextExclusion() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection", "--notebook-list-fixture"]
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["生字本"].waitForExistence(timeout: 15))
+        app.tabBars.buttons["生字本"].tap()
+        let speaker = app.buttons.matching(NSPredicate(format: "label == %@", "播放模擬發音")).firstMatch
+        XCTAssertTrue(speaker.waitForExistence(timeout: 10))
+        app.tabBars.buttons["工具"].tap()
+        app.buttons["長文注音"].tap()
+        let input = app.textViews["longTextInput"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        input.typeText("中")
+        app.buttons["longTextLanguage"].tap()
+        let language = app.buttons["check-示例語言點"]
+        XCTAssertTrue(language.waitForExistence(timeout: 5))
+        language.tap()
+        app.buttons["finishLanguages"].tap()
+        app.buttons["annotateLongText"].tap()
+        let character = app.buttons["annotatedCharacter-0"]
+        XCTAssertTrue(character.waitForExistence(timeout: 10))
+        XCTAssertFalse(speaker.exists)
+        character.tap()
+        XCTAssertTrue(app.navigationBars["中"].waitForExistence(timeout: 5))
+        XCTAssertFalse(speaker.exists)
+    }
+
     @MainActor func testBothTableOrientationsAndIndex() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-fixture", "--grid-fixture", "--reset-selection"]

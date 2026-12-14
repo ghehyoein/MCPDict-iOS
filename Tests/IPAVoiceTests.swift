@@ -40,6 +40,31 @@ final class IPAVoiceTests: XCTestCase {
         XCTAssertTrue(superseded)
         XCTAssertEqual(cached, expected)
 
+        // A cached request reaches the actual media player synchronously.
+        let session = AVAudioSession.sharedInstance()
+        let category = session.category, mode = session.mode, options = session.categoryOptions
+        defer {
+            voice.stop()
+            try? session.setCategory(category, mode: mode, options: options)
+        }
+        try session.setCategory(.ambient)
+        voice.play(IPARequest("ɕiŋ53"))
+        XCTAssertEqual(session.category, .playback)
+        XCTAssertEqual(session.mode, .default)
+        XCTAssertTrue(voice.hasMediaPlayer, voice.diagnostic)
+        voice.play(IPARequest("i"))
+        XCTAssertTrue(voice.hasMediaPlayer)
+        NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: session,
+            userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue])
+        XCTAssertFalse(voice.hasMediaPlayer)
+        voice.play(IPARequest("ɕiŋ53"))
+        XCTAssertTrue(voice.hasMediaPlayer)
+        for _ in 0..<60 {
+            if !voice.hasMediaPlayer { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertFalse(voice.hasMediaPlayer)
+
         var cancelled = false
         voice.synthesize(IPARequest("ta55")) { data in
             XCTAssertNil(data)

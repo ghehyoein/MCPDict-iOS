@@ -91,7 +91,7 @@ struct GuessGameView: View {
     @AppStorage("gameLanguage") private var language = ""
     @FocusState private var inputFocused: Bool
     @State private var hint = ""
-    @State private var log = [String]()
+    @State private var log = [(text: String, voice: IPARequest?)]()
     @State private var readings = [Reading]()
     @State private var busy = false
     @State private var error: String?
@@ -146,11 +146,11 @@ struct GuessGameView: View {
             }
             if !readings.isEmpty {
                 Section(ui("讀音提示")) {
-                    ForEach(readings) { row in HStack { if kind == .language { SystemText(row.characters) }; PronunciationView(raw: row.pronunciation, table: kind == .language ? answerTable : model.table(named: row.language)) } }
+                    ForEach(readings) { row in HStack { if kind == .language { SystemText(row.characters) }; PronunciationView(raw: row.pronunciation, table: kind == .language ? answerTable : model.table(named: row.language), showsPlayback: true) } }
                 }
             }
             Section {
-                ForEach(Array(log.enumerated()), id: \.offset) { _, line in SystemText(line) }
+                ForEach(Array(log.enumerated()), id: \.offset) { _, line in SpokenText(line.text, voice: line.voice) }
             }
         }.appPageStyle().navigationTitle(ui(kind == .character ? "猜字" : "猜方言"))
             .toolbar {
@@ -194,7 +194,7 @@ struct GuessGameView: View {
             Toggle(ui("距離提示"), isOn: $hintDistance)
         }
     }
-    private func append(_ text: String) { log.insert(text, at: 0) }
+    private func append(_ text: String, voice: IPARequest? = nil) { log.insert((text, voice), at: 0) }
     @MainActor private func newGame() async {
         guard !busy else { return }
         busy = true; error = nil; log = []; readings = []; generation += 1
@@ -212,7 +212,7 @@ struct GuessGameView: View {
                 let rows = try await model.repository.searchAllCharacters(character, language: "")
                 guard let row = rows.randomElement() else { throw DictionaryFailure(message: ui("此字在已下載字表中沒有讀音")) }
                 readings = [row]
-                append("\(ui("讀音提示"))：\(model.table(named: row.language)?.fullName ?? row.language) \(row.pronunciation)")
+                append("\(ui("讀音提示"))：\(model.table(named: row.language)?.fullName ?? row.language) \(row.pronunciation)", voice: IPARequest(row.pronunciation, table: model.table(named: row.language)))
                 if !language.isEmpty { await readingHint() }
             }
         } catch { self.error = error.localizedDescription; answerCharacter = ""; answerTable = nil }
@@ -249,7 +249,8 @@ struct GuessGameView: View {
             guard !Task.isCancelled, revision == generation, query == (kind == .character ? answerCharacter : input), lang == (kind == .character ? language : answerTable?.name ?? "") else { return }
             readings = rows
             if kind == .character && !rows.isEmpty {
-                append((model.table(named: lang)?.fullName ?? lang) + "：" + rows.map(\.pronunciation).joined(separator: " / "))
+                let raw = rows.map(\.pronunciation).joined(separator: " / ")
+                append((model.table(named: lang)?.fullName ?? lang) + "：" + raw, voice: IPARequest(raw, table: model.table(named: lang)))
             }
             if rows.isEmpty { append(ui("此字在已下載字表中沒有讀音")) }
         } catch { self.error = error.localizedDescription }

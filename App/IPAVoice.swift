@@ -8,6 +8,14 @@ struct IPARequest: Hashable, Codable {
     var tones = ""
     var preferred = ""
 
+    // Analytical tools have already converted source spellings into IPA,
+    // but may still use the original point's tone numbers.
+    static func analyzed(_ ipa: String, table: TablePackage?) -> Self {
+        var value = Self(ipa)
+        value.tones = table?.metadata?["聲調"] ?? ""
+        return value
+    }
+
     init(_ raw: String, table: TablePackage? = nil, preferred: String = "") {
         ipa = raw
         self.table = table?.name ?? ""
@@ -19,7 +27,7 @@ struct IPARequest: Hashable, Codable {
 /// The bundled worker runs the upstream table reader, IPA2Tract and Tract2Vox.
 /// Keep a single in-flight synthesis and replace queued taps with the latest.
 @MainActor
-final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate, AVAudioPlayerDelegate {
     static let shared = IPAVoice()
     private var web: WKWebView?
     private var ready = false
@@ -32,6 +40,9 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     private(set) var diagnostic = ""
     private var timer: Task<Void, Never>?
     private var audio: AVAudioPlayer?
+    #if DEBUG
+    var hasMediaPlayer: Bool { audio != nil }
+    #endif
     private var hint: UILabel?
     private var hintTimer: Task<Void, Never>?
 
@@ -40,22 +51,68 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         for event in [UIApplication.didEnterBackgroundNotification, UIApplication.didReceiveMemoryWarningNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(stop), name: event, object: nil)
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(interruption(_:)),
+                                               name: AVAudioSession.interruptionNotification, object: nil)
+    }
+
+    @objc private func interruption(_ notification: Notification) {
+        guard let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              type == AVAudioSession.InterruptionType.began.rawValue else { return }
+        cancelPlayback()
     }
 
     func play(_ request: IPARequest) {
-        audio?.stop()
-        playback += 1
+        cancelPlayback()
         let token = playback
         synthesize(request) { [weak self] data in
             guard let self, token == self.playback else { return }
             self.hint?.removeFromSuperview()
-            if let data, let player = try? AVAudioPlayer(data: data) {
-                self.audio = player
-                if player.play() { return }
-            }
+            if let data, self.playMedia(data) { return }
             self.status("暫時無法模擬此讀音")
         }
         if pending != nil { status("正在合成模擬發音…", untilFinished: true) }
+    }
+
+    // Claim the media session only after synthesis. Never activate it while
+    // the offline model is warming up or after the user has left the tab.
+    private func playMedia(_ data: Data) -> Bool {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .default, options: [])
+            let player = try AVAudioPlayer(data: data)
+            player.delegate = self
+            try session.setActive(true)
+            audio = player
+            if player.play() { return true }
+        } catch {
+            diagnostic = "Media playback: " + error.localizedDescription
+        }
+        endMedia()
+        return false
+    }
+
+    private func endMedia() {
+        guard let player = audio else { return }
+        audio = nil
+        player.delegate = nil
+        player.stop()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private nonisolated func finished(_ player: AVAudioPlayer, successfully: Bool) {
+        Task { @MainActor in
+            guard self.audio === player else { return }
+            self.endMedia()
+            if !successfully { self.status("暫時無法模擬此讀音") }
+        }
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        finished(player, successfully: flag)
+    }
+
+    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        finished(player, successfully: false)
     }
 
     func synthesize(_ request: IPARequest, completion: @escaping (Data?) -> Void) {
@@ -149,11 +206,18 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         }
     }
 
-    @objc func stop() {
+    func cancelPlayback() {
         playback += 1
-        reset()
-        audio?.stop(); audio = nil; cache.removeAll()
+        endMedia()
+        hintTimer?.cancel()
         hint?.removeFromSuperview()
+        hint = nil
+    }
+
+    @objc func stop() {
+        cancelPlayback()
+        reset()
+        cache.removeAll()
     }
 
     private func reset() {
@@ -196,13 +260,14 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
 struct IPAPlayButton: View {
     let request: IPARequest
+    var compact = false
 
     var body: some View {
         Button { IPAVoice.shared.play(request) } label: {
             Image(systemName: "speaker.wave.2.fill")
-                .font(.subheadline)
+                .font(compact ? .caption2 : .subheadline)
                 .foregroundStyle(AppAccent.color)
-                .frame(minWidth: 28, minHeight: 30)
+                .frame(minWidth: compact ? 20 : 28, minHeight: compact ? 22 : 30)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)

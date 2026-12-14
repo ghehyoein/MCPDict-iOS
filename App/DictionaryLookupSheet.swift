@@ -129,15 +129,20 @@ struct DictionaryLookupSheet: View {
             ForEach(hits.indices, id: \.self) { i in
                 let hit = hits[i]
                 let hz = hit["hz"] ?? "", value = hit["value"] ?? ""
-                Button {
-                    dismiss()
-                    choose(field == "讀音候選" ? value : hz, field == "讀音候選" ? language : nil)
-                } label: {
-                    HStack {
-                        Text(hz).font(.title2.bold()).foregroundStyle(AppAccent.color)
-                        Text(value).foregroundStyle(.primary)
+                HStack {
+                    Button {
+                        dismiss()
+                        choose(field == "讀音候選" ? value : hz, field == "讀音候選" ? language : nil)
+                    } label: {
+                        HStack {
+                            Text(hz).font(.title2.bold()).foregroundStyle(AppAccent.color)
+                            Text(value).foregroundStyle(.primary)
+                        }
+                    }.buttonStyle(.borderless).accessibilityIdentifier("lookupCandidate-" + hz)
+                    if field == "讀音候選" {
+                        IPAPlayButton(request: IPARequest(value, table: model.table(named: language)))
                     }
-                }.buttonStyle(.borderless).accessibilityIdentifier("lookupCandidate-" + hz)
+                }
             }
             if more { Button(ui("載入更多（每次 100 筆）")) { search(append: true) }.disabled(busy) }
         }.listStyle(.plain)
@@ -240,7 +245,7 @@ private struct LookupReadings: View {
                         }.buttonStyle(.borderless)
                         FavoriteButton(reading: row)
                         VStack(alignment: .leading) {
-                            PronunciationView(raw: row.pronunciation, table: table, wrapReadings: true)
+                            PronunciationView(raw: row.pronunciation, table: table, wrapReadings: true, showsPlayback: true)
                             if !row.displayNote.isEmpty { SystemText(row.displayNote, color: .secondaryLabel) }
                         }
                     }
