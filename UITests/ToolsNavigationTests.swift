@@ -176,6 +176,7 @@ extension ToolsNavigationTests {
         XCTAssertTrue(rail.waitForExistence(timeout: 5))
         let top = rail.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.32))
         let bottom = rail.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.68))
+        print("Initial index at \(rail.frame)")
         bottom.tap()
         let last = app.textViews["末組定位"]
         XCTAssertTrue(last.waitForExistence(timeout: 8))
@@ -185,8 +186,11 @@ extension ToolsNavigationTests {
         app.buttons["按韻母排列"].tap()
         if !rail.waitForExistence(timeout: 3) { app.swipeUp() }
         XCTAssertTrue(rail.waitForExistence(timeout: 8))
+        print("Final index at \(rail.frame)")
         top.press(forDuration: 0.5, thenDragTo: bottom)
-        XCTAssertTrue(last.waitForExistence(timeout: 8))
+        let arrived = last.waitForExistence(timeout: 8)
+        if !arrived { print(String(app.debugDescription.prefix(5500))) }
+        XCTAssertTrue(arrived)
         top.tap()
         XCTAssertTrue(last.waitForNonExistence(timeout: 8))
         app.swipeDown()

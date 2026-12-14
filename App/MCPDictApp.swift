@@ -721,14 +721,18 @@ struct SearchView: View {
             }.appPageStyle()
             .listStyle(.plain)
             .overlay(alignment: .trailing) {
-                if (resultHeaderPinned || trackingIndex), model.resultMode != .pronunciation, !model.resultCharacters.isEmpty,
+                if model.resultMode != .pronunciation, !model.resultCharacters.isEmpty,
                    let key = phoneticKey, phonetics.key == key, !phonetics.groups.isEmpty, !searchFocused {
+                    let visible = resultHeaderPinned || trackingIndex
                     PhoneticIndex(groups: phonetics.groups, tracking: $trackingIndex) { title in
                         // Keep the first group close to the sticky picker so that
                         // jumping back up never reveals the query controls.
                         proxy.scrollTo(PhoneticAnchor(title: title), anchor: UnitPoint(x: 0.5, y: 0.08))
                     }
                     .frame(width: 30, height: min(max(0, viewport.size.height - 140), CGFloat(phonetics.groups.count) * 16 + 20))
+                    .opacity(visible ? 1 : 0)
+                    .allowsHitTesting(visible)
+                    .accessibilityHidden(!visible)
                     .onDisappear { trackingIndex = false }
                     .id(key.initial)
                 }

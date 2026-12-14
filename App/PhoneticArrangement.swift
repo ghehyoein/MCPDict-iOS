@@ -213,16 +213,25 @@ struct PhoneticIndex: UIViewRepresentable {
     // the control survives until the user lifts their finger.
     final class Contact: UIGestureRecognizer {
         var changed: ((Bool) -> Void)?
+        var ended: ((CGFloat, CGFloat) -> Void)?
+        private var startY: CGFloat?
         override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
         override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            startY = touches.first?.location(in: view).y
             changed?(true)
         }
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {}
-        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+            if let view, let startY, let y = touches.first?.location(in: view).y, abs(y - startY) >= 4 {
+                ended?(y - view.bounds.minY, view.bounds.height)
+            }
+            state = .failed
+        }
         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
         override func reset() {
             super.reset()
+            startY = nil
             changed?(false)
         }
     }
@@ -234,9 +243,29 @@ struct PhoneticIndex: UIViewRepresentable {
         private let feedback = UISelectionFeedbackGenerator()
         private var last: Int?
 
+        private var generation = 0
+
         func beginTracking() {
+            generation += 1
             last = nil
             feedback.prepare()
+        }
+
+        // A very short flick can lift before UIKit delivers the last change.
+        // Resolve the final slot after the current table callback returns.
+        func finishDrag(y: CGFloat, height: CGFloat) {
+            guard !targets.isEmpty, height > 0 else { return }
+            let inset = min(10, height / 4)
+            let fraction = min(1, max(0, (y - inset) / (height - 2 * inset)))
+            let index = min(targets.count - 1, Int(fraction * CGFloat(targets.count)))
+            let token = generation
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--ui-fixture") { print("Index lift", y, height, index) }
+            #endif
+            DispatchQueue.main.async { [weak self] in
+                guard let self, token == self.generation else { return }
+                self.select(index)
+            }
         }
 
         func numberOfSections(in tableView: UITableView) -> Int { targets.count }
@@ -251,17 +280,23 @@ struct PhoneticIndex: UIViewRepresentable {
         func sectionIndexTitles(for tableView: UITableView) -> [String]? { titles }
         func tableView(_ tableView: UITableView, sectionForSectionIndexTitle title: String, at index: Int) -> Int {
             guard targets.indices.contains(index) else { return 0 }
-            if last != index {
-                last = index
-                feedback.selectionChanged()
-                feedback.prepare()
-            }
-            jump(targets[index])
+            select(index)
             return index
+        }
+        private func select(_ index: Int) {
+            guard targets.indices.contains(index), last != index else { return }
+            last = index
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--ui-fixture") { print("Index jump", index) }
+            #endif
+            feedback.selectionChanged()
+            feedback.prepare()
+            jump(targets[index])
         }
         func update(_ groups: [PhoneticOutput.Group], table: UITableView) {
             let values = groups.map { $0.id.title }
             guard targets != values else { return }
+            generation += 1
             targets = values
             titles = values.map { $0.isEmpty ? "∅" : $0 }
             last = nil
@@ -293,6 +328,9 @@ struct PhoneticIndex: UIViewRepresentable {
         contact.changed = { [weak coordinator = context.coordinator, tracking = $tracking] active in
             if active { coordinator?.beginTracking() }
             tracking.wrappedValue = active
+        }
+        contact.ended = { [weak coordinator = context.coordinator] y, height in
+            coordinator?.finishDrag(y: y, height: height)
         }
         table.addGestureRecognizer(contact)
         return table
