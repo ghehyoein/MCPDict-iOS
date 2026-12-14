@@ -1,45 +1,50 @@
-"""Package a pinned mcpdict-ipa-tts worker, models and notices for offline WebKit."""
+"""Package the shared mcpdict-ipa-tts worker, models and notices for offline WebKit."""
 import base64
 import gzip
 import json
+import os
+import re
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
-REVISION = '29b5c32a1f7d2d3a764857615482c688d5f715b6'
 ORIGIN = 'https://github.com/ghehyoein/mcpdict-ipa-tts.git'
 
 
 def build_voice(output):
+    ref = os.environ.get('IPA_TTS_REVISION', 'refs/heads/main')
+    if ref != 'refs/heads/main' and not re.fullmatch('[0-9a-f]{40}', ref):
+        raise ValueError('IPA_TTS_REVISION must be a full commit SHA')
     with tempfile.TemporaryDirectory() as temp:
         def git(*args):
             subprocess.run(['git', '-C', temp, *args], check=True)
         git('init', '-q')
-        git('fetch', '-q', '--depth=1', ORIGIN, REVISION)
-        git('checkout', '-q', '--detach', REVISION)
-        package(Path(temp), output)
+        git('fetch', '-q', '--depth=1', ORIGIN, ref)
+        git('checkout', '-q', '--detach', 'FETCH_HEAD')
+        revision = subprocess.check_output(['git', '-C', temp, 'rev-parse', 'HEAD'], text=True).strip()
+        print('mcpdict-ipa-tts:', revision, flush=True)
+        output.mkdir(parents=True, exist_ok=True)
+        package(Path(temp), output, revision)
 
 
-def package(root, output):
+def package(root, output, revision):
     dev = root / 'dev'
     sys.path.insert(0, str(dev))
     import build_html
-    build_html.MODULES += ('mcpdict', 'sinoxenic', 'jyutping')
     # Upstream checks the hashes of the browser runtime, numpy, models and licenses.
-    assets = build_html.resources()
-    (output / 'IPA-LICENSE.txt').write_bytes(assets.pop('licenses'))
+    assets = build_html.resources(dictionary=True)
+    source = f'Source: https://github.com/ghehyoein/mcpdict-ipa-tts/tree/{revision}\n\n'
+    (output / 'IPA-REVISION.txt').write_text(revision + '\n', encoding='utf8')
+    (output / 'IPA-LICENSE.txt').write_bytes(source.encode() + assets.pop('licenses'))
     worker = (dev / 'ipa.html.in').read_text().split('type="text/plain">', 1)[1].split('</script>', 1)[0]
-    worker = worker.replace('from render import Reader,save', r'from render import Reader,save\nfrom mcpdict import readings')
+    worker = worker.replace('from render import Reader,save', r'from render import Reader,save\nfrom dictionary_voice import synthesize')
     # Send data as values, never interpolate text from downloaded tables into code.
     worker = worker.replace('py.globals.set("ipa_input",data.ipa);',
                             'py.globals.set("request_json", JSON.stringify(data));')
-    adapter = Path(__file__).with_name('ipa_oral.py').read_text() + '\ninstall()'
-    init = 'r=Reader()")'
-    if worker.count(init) != 1:
-        raise ValueError('Check the upstream Reader initialization')
-    worker = worker.replace(init, init + '; py.runPython(' + json.dumps(adapter) + ')')
-    bridge = Path(__file__).with_name('ipa_request.py.in').read_text()
+    bridge = 'await synthesize(r, request_json)'
+    if 'from dictionary_voice import synthesize' not in worker or 'py.globals.set("request_json"' not in worker:
+        raise ValueError('Check the upstream dictionary worker interface')
     start = worker.index('const silent=')
     end = worker.index('const wav=', start)
     worker = worker[:start] + 'const silent=await py.runPythonAsync(' + json.dumps(bridge) + ');\n    ' + worker[end:]
