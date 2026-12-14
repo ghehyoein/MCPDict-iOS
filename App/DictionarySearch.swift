@@ -31,7 +31,7 @@ struct ResultRows<Rows: RandomAccessCollection, Content: View>: View where Rows.
             content(rows[rows.startIndex + index])
                 .onAppear {
                     if index == end - 1, count == end, end < rows.count {
-                        count += 128
+                        count *= 2
                     }
                 }
         }
@@ -42,10 +42,23 @@ struct ResultRows<Rows: RandomAccessCollection, Content: View>: View where Rows.
 // hundreds of thousands of readings, most in one-element groups.
 struct ReadingSlice: RandomAccessCollection {
     let source: [Reading]
-    let offsets: [Int]
-    var startIndex: Int { offsets.startIndex }
-    var endIndex: Int { offsets.endIndex }
-    subscript(index: Int) -> Reading { source[offsets[index]] }
+    let firstOffset: Int
+    // Singleton and contiguous groups require no per-group heap allocation.
+    private(set) var endIndex = 1
+    private var offsets = [Int]()
+    var startIndex: Int { 0 }
+    init(source: [Reading], firstOffset: Int) {
+        self.source = source
+        self.firstOffset = firstOffset
+    }
+    mutating func append(_ offset: Int) {
+        if offsets.isEmpty && offset != firstOffset + endIndex {
+            offsets = Array(firstOffset..<(firstOffset + endIndex))
+        }
+        if !offsets.isEmpty { offsets.append(offset) }
+        endIndex += 1
+    }
+    subscript(index: Int) -> Reading { source[offsets.isEmpty ? firstOffset + index : offsets[index]] }
     var language: String { first?.language ?? "" }
 }
 
@@ -102,12 +115,16 @@ struct PreparedDictionarySearch {
     }
 
     private static func indexed<Key: Hashable>(_ rows: [Reading], by key: (Reading) -> Key) -> [ReadingSlice] {
-        var positions = [Key: Int](), offsets = [[Int]]()
+        var positions = [Key: Int](), groups = [ReadingSlice]()
         for (i, row) in rows.enumerated() {
+            if i.isMultiple(of: 512), Task.isCancelled { return [] }
             let value = key(row)
-            if let group = positions[value] { offsets[group].append(i) }
-            else { positions[value] = offsets.count; offsets.append([i]) }
+            if let group = positions[value] { groups[group].append(i) }
+            else {
+                positions[value] = groups.count
+                groups.append(ReadingSlice(source: rows, firstOffset: i))
+            }
         }
-        return offsets.map { ReadingSlice(source: rows, offsets: $0) }
+        return groups
     }
 }

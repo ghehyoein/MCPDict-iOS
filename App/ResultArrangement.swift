@@ -39,13 +39,22 @@ struct ResultTableIndex {
 
     private mutating func append(_ readings: ArraySlice<Reading>, seen chars: inout Set<String>) {
         for row in readings {
-            for part in row.characters.split(whereSeparator: { $0.isWhitespace }) {
-                if cells[row.language] == nil { languages.append(row.language) }
-                let c = String(part)
-                if chars.insert(c).inserted { characters.append(c) }
-                cells[row.language, default: [:]][c, default: []].append(row)
+            if !row.characters.isEmpty && !row.characters.contains(where: { $0.isWhitespace }) {
+                insert(row, character: row.characters, seen: &chars)
+            } else {
+                var distinct = Set<String>()
+                for part in row.characters.split(whereSeparator: { $0.isWhitespace }) {
+                    let character = String(part)
+                    if distinct.insert(character).inserted { insert(row, character: character, seen: &chars) }
+                }
             }
         }
+    }
+
+    private mutating func insert(_ row: Reading, character: String, seen: inout Set<String>) {
+        if cells[row.language] == nil { languages.append(row.language) }
+        if seen.insert(character).inserted { characters.append(character) }
+        cells[row.language, default: [:]][character, default: []].append(row)
     }
 }
 
@@ -83,8 +92,6 @@ struct DictionaryResultTable: View {
     @AppStorage("uniqueSchemeRows") private var unique = false
     let languagesAsRows: Bool
     var viewportHeight: CGFloat = 500
-    @State private var firstColumn = 0
-    @Namespace private var gridSpace
     @State private var excluded = Set<String>()
     @State private var includeNotes = false
     @State private var exporting = false
@@ -99,9 +106,10 @@ struct DictionaryResultTable: View {
                 table(tableIndex(index))
             } else { ProgressView() }
         }.task(id: model.resultRevision) {
-            let token = model.resultRevision, rows = model.results
+            let token = model.resultRevision
+            guard token != revision else { return }
             prepared = nil
-            guard let index = await ResultTableIndex.prepare(rows),
+            guard let index = await model.resultGrid(for: token),
                   !Task.isCancelled, token == model.resultRevision else { return }
             prepared = index
             excluded = []
@@ -173,9 +181,7 @@ struct DictionaryResultTable: View {
         // LazyHStack can report the height of only its first cell. Measure
         // every visible cell together, including multiline selectable notes.
         // Pad skipped columns to keep horizontal scrolling cheap and stable.
-        return GeometryReader { viewport in
-            let window = Self.columnWindow(first: firstColumn, width: viewport.size.width, count: columns.count)
-            ScrollView([.horizontal, .vertical]) {
+        return GridViewport(columnCount: columns.count) { window in
                 LazyVStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .top, spacing: 0) {
                         Text("").frame(width: 150)
@@ -196,16 +202,13 @@ struct DictionaryResultTable: View {
                         }.fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .frame(width: 150 + CGFloat(columns.count) * 196, alignment: .leading)
-                .onGeometryChange(for: Int.self) { geometry in
-                    max(0, Int((-geometry.frame(in: .named(gridSpace)).minX - 150) / 196))
-                } action: { firstColumn = $0 }
-            }.coordinateSpace(name: gridSpace)
-        }.frame(height: max(240, viewportHeight * 0.65)).accessibilityIdentifier("dictionary-result-table")
+        }
+        .id(languagesAsRows)
+        .frame(height: max(240, viewportHeight * 0.65)).accessibilityIdentifier("dictionary-result-table")
     }
 
     static func columnWindow(first: Int, width: CGFloat, count: Int) -> Range<Int> {
-        if count <= 24 { return 0..<count }
+        if count <= 10 { return 0..<count }
         let visible = max(1, Int(ceil(width / 196)) + 1)
         let start = min(max(0, first), max(0, count - visible))
         return max(0, start - 3)..<min(count, start + visible + 3)
@@ -230,5 +233,30 @@ struct DictionaryResultTable: View {
         if language {
             Button { model.tableDetail = model.table(named: value) } label: { LanguageBadge(name: value, table: model.table(named: value)) }.buttonStyle(.plain)
         } else { Button { inspected = value } label: { Text(value).font(.title3) }.buttonStyle(.borderless) }
+    }
+}
+
+// Keep scrolling state local. Moving one column must not re-filter thousands
+// of language rows or redo custom scheme ordering. Each step is covered by
+// the three extra columns measured on both sides of the visible cells.
+private struct GridViewport<Content: View>: View {
+    let columnCount: Int
+    @ViewBuilder let content: (Range<Int>) -> Content
+    @State private var firstColumn = 0
+    @Namespace private var gridSpace
+
+    var body: some View {
+        GeometryReader { viewport in
+            let window = DictionaryResultTable.columnWindow(first: firstColumn, width: viewport.size.width, count: columnCount)
+            ScrollView([.horizontal, .vertical]) {
+                content(window)
+                    .frame(width: 150 + CGFloat(columnCount) * 196, alignment: .leading)
+                    .onGeometryChange(for: Int.self) { geometry in
+                        guard columnCount > 10 else { return 0 }
+                        let offset = -geometry.frame(in: .named(gridSpace)).minX - 150
+                        return max(0, Int(offset / 196)) / 3 * 3
+                    } action: { firstColumn = $0 }
+            }.coordinateSpace(name: gridSpace)
+        }
     }
 }

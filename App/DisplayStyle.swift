@@ -173,20 +173,20 @@ struct PronunciationView: View {
             if scrollable && wrapReadings {
                 PronunciationFlow {
                     ForEach(Array(raw.components(separatedBy: "\t").enumerated()), id: \.offset) { _, reading in
+                        let line = content(for: reading)
                         ViewThatFits(in: .horizontal) {
-                            PronunciationView(raw: reading, table: table, pointSize: pointSize, scrollable: false)
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                PronunciationView(raw: reading, table: table, pointSize: pointSize, scrollable: false)
-                            }.fixedSize(horizontal: false, vertical: true)
+                            line
+                            ScrollView(.horizontal, showsIndicators: false) { line }
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
             } else if scrollable {
-                ScrollView(.horizontal, showsIndicators: false) { content }.fixedSize(horizontal: false, vertical: true)
-            } else { content }
+                ScrollView(.horizontal, showsIndicators: false) { content(for: raw) }.fixedSize(horizontal: false, vertical: true)
+            } else { content(for: raw) }
         }
     }
-    private var content: some View {
+    private func content(for raw: String) -> some View {
         let _ = formats
         let parts = ToneDisplay.parts(raw, table: table, style: style, pitchStyle: pitch)
         let request = IPARequest(raw, table: table)

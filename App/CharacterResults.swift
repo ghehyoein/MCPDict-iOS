@@ -3,28 +3,32 @@ import SwiftUI
 struct CharacterReadingGroup: Identifiable {
     let character: String
     let language: String
-    let readings: [Reading]
+    var readings: [Reading]
     var id: String { character + "\u{0}" + language }
 }
 
 enum CharacterResults {
     static func index(_ rows: [Reading]) -> [String: [CharacterReadingGroup]] {
-        var values = [String: [String: [Reading]]](), order = [String: [String]]()
-        for row in rows {
+        struct Key: Hashable { let character, language: String }
+        var result = [String: [CharacterReadingGroup]](), positions = [Key: Int]()
+        func add(_ row: Reading) {
+            let key = Key(character: row.characters, language: row.language)
+            if let slot = positions[key] {
+                result[key.character, default: []][slot].readings.append(row)
+            } else {
+                positions[key] = result[key.character]?.count ?? 0
+                result[key.character, default: []].append(.init(character: key.character, language: key.language, readings: [row]))
+            }
+        }
+        for (i, row) in rows.enumerated() {
+            if i.isMultiple(of: 512), Task.isCancelled { return [:] }
             if !row.characters.isEmpty && !row.characters.contains(where: { $0.isWhitespace }) {
-                let character = row.characters
-                if values[character]?[row.language] == nil { order[character, default: []].append(row.language) }
-                values[character, default: [:]][row.language, default: []].append(row)
+                add(row)
                 continue
             }
             for character in Set(row.characters.split(whereSeparator: { $0.isWhitespace }).map(String.init)) {
-                if values[character]?[row.language] == nil { order[character, default: []].append(row.language) }
-                values[character, default: [:]][row.language, default: []].append(Reading(id: row.id, characters: character, language: row.language, pronunciation: row.pronunciation, note: row.note))
+                add(Reading(id: row.id, characters: character, language: row.language, pronunciation: row.pronunciation, note: row.note))
             }
-        }
-        var result = [String: [CharacterReadingGroup]]()
-        for (character, languages) in order {
-            result[character] = languages.map { CharacterReadingGroup(character: character, language: $0, readings: values[character]?[$0] ?? []) }
         }
         return result
     }

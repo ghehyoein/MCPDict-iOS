@@ -51,6 +51,21 @@ final class SQLiteConnection {
     }
     deinit { sqlite3_close(db) }
 
+    // FTS5 MATCH cannot accelerate arbitrary substrings. Scan the ordinary
+    // backing rows directly, only for the exact internal layout we generate.
+    // Never write shadow tables. Imported / external / future layouts keep
+    // using their public virtual table.
+    func substringSource() throws -> String {
+        guard let schema = try rows("SELECT sql FROM sqlite_master WHERE type='table' AND name='langs'").first?["sql"] else { return "langs" }
+        let normalized = schema.lowercased().filter { !$0.isWhitespace }
+        guard normalized.hasPrefix("createvirtualtablelangsusingfts5(字組,語言,讀音,註釋"),
+              !normalized.contains("content="),
+              try rows("PRAGMA table_info(langs)").compactMap({ $0["name"] }) == ["字組", "語言", "讀音", "註釋"],
+              try rows("PRAGMA table_info(langs_content)").compactMap({ $0["name"] }) == ["id", "c0", "c1", "c2", "c3"]
+        else { return "langs" }
+        return "(SELECT id AS rowid, c0 AS 字組, c1 AS 語言, c2 AS 讀音, c3 AS 註釋 FROM langs_content)"
+    }
+
     private func withStatement<T>(_ sql: String, _ values: [String], _ consume: (OpaquePointer) throws -> T) throws -> T {
         try Task.checkCancellation()
         var stmt: OpaquePointer?
@@ -324,10 +339,16 @@ actor DictionaryRepository {
             text = String(scalar)
         }
         guard !text.isEmpty else { return [] }
+        if languages?.isEmpty == true { return [] }
+        let candidates = mode == .character ? nil : languageCandidates(languages ?? (language.isEmpty ? [] : [language]))
+        let fragmented = mode == .note && text.contains(where: { $0.isWhitespace })
+        let substring = mode == .pronunciation || fragmented
+        let source = substring && candidates == nil ? try connection.substringSource() : "langs"
+        let select = "SELECT rowid AS id, 字組, 語言, 讀音, 註釋 FROM " + source + " WHERE "
         func quote(_ value: String) -> String { "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
         let terms = mode == .character ? text.map(String.init).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } : [text]
-        let expression = "\(mode.column) : (" + terms.map(quote).joined(separator: " OR ") + ")"
-        var sql = "SELECT rowid AS id, 字組, 語言, 讀音, 註釋 FROM langs WHERE langs MATCH ?"
+        let expression = substring ? "" : "\(mode.column) : (" + terms.map(quote).joined(separator: " OR ") + ")"
+        var sql = select + "langs MATCH ?"
         var bindings = [expression]
         if mode == .pronunciation {
             var predicates = ["instr(讀音, ?) > 0"]
@@ -337,20 +358,19 @@ actor DictionaryRepository {
                 predicates.append("(語言 IN (" + placeholders + ") AND instr(讀音, ?) > 0)")
                 bindings += candidate.languages + [candidate.text]
             }
-            sql = "SELECT rowid AS id, 字組, 語言, 讀音, 註釋 FROM langs WHERE (" + predicates.joined(separator: " OR ") + ")"
+            sql = select + "(" + predicates.joined(separator: " OR ") + ")"
         }
-        if mode == .note && text.contains(where: { $0.isWhitespace }) {
+        if fragmented {
             let fragments = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
             if fragments.count <= 64 {
-                sql = "SELECT rowid AS id, 字組, 語言, 讀音, 註釋 FROM langs WHERE " + fragments.map { _ in "instr(註釋, ?) > 0" }.joined(separator: " AND ")
+                sql = select + fragments.map { _ in "instr(註釋, ?) > 0" }.joined(separator: " AND ")
                 bindings = fragments
             } else {
-                sql = "SELECT rowid AS id, 字組, 語言, 讀音, 註釋 FROM langs WHERE NOT EXISTS (SELECT 1 FROM json_each(?) term WHERE instr(註釋, term.value) = 0)"
+                sql = select + "NOT EXISTS (SELECT 1 FROM json_each(?) term WHERE instr(註釋, term.value) = 0)"
                 bindings = [String(decoding: try JSONEncoder().encode(fragments), as: UTF8.self)]
             }
         }
-        if languages?.isEmpty == true { return [] }
-        if mode != .character, let candidates = languageCandidates(languages ?? (language.isEmpty ? [] : [language])) {
+        if let candidates {
             sql += " AND langs MATCH ?"
             bindings.append(candidates)
         }

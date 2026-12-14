@@ -39,8 +39,17 @@ enum ResultOrdering {
         }
         let grouping = defaults.string(forKey: "grouping." + namespace + "." + kind) ?? TableGrouping.atlas.rawValue
         let key = grouping == TableGrouping.dictionary.rawValue ? "音典排序" : "地圖集二排序"
-        var ordered = tables.sorted {
-            let a = $0.metadata?[key] ?? "", b = $1.metadata?[key] ?? ""
+        // Read each potentially large metadata dictionary once per table.
+        struct Entry {
+            let name, primary, sequence: String
+            let historical: Bool
+        }
+        var ordered = tables.map { table in
+            Entry(name: table.name, primary: table.metadata?[key] ?? "",
+                  sequence: table.metadata?["音典排序"] ?? "",
+                  historical: table.atlas.first == "歷史音" || table.dictionary.first == "歷史音")
+        }.sorted {
+            let a = $0.primary, b = $1.primary
             if a.isEmpty != b.isEmpty { return !a.isEmpty }
             return a == b ? $0.name < $1.name : a < b
         }
@@ -48,10 +57,10 @@ enum ResultOrdering {
         // their upstream MCPDict sequence, not their names, to break that tie.
         // Replace only historical slots so all other language ranks stay intact.
         let historicalIndices = ordered.indices.filter {
-            ordered[$0].atlas.first == "歷史音" || ordered[$0].dictionary.first == "歷史音"
+            ordered[$0].historical
         }
         let historical = historicalIndices.map { ordered[$0] }.sorted {
-            let a = $0.metadata?["音典排序"] ?? "", b = $1.metadata?["音典排序"] ?? ""
+            let a = $0.sequence, b = $1.sequence
             if a.isEmpty != b.isEmpty { return !a.isEmpty }
             return a == b ? $0.name < $1.name : a < b
         }

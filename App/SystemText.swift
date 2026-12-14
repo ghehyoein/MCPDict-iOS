@@ -53,6 +53,32 @@ struct SystemText: UIViewRepresentable {
         let base = UIFont.systemFont(ofSize: size, weight: weight)
         return GlyphStandard.font(serif ? UIFont(descriptor: base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor, size: size) : base, standard: GlyphStandard(rawValue: glyphStandard) ?? .system)
     }
+    // Cache only this live text view, not all readings in the search. Layout
+    // probes and unrelated model publications should not redraw stacked tones.
+    struct RenderKey: Equatable {
+        let text: String
+        let color: UIColor
+        let size: CGFloat?
+        let weight: UIFont.Weight
+        let serif: Bool
+        let parts: [ToneDisplay.Part]?
+        let prefix: String?
+        let smallPitch, detectLinks: Bool
+        let link: URL?
+        let standard: String
+        let font: Font?
+        let category: UIContentSizeCategory
+        let appearance: ColorScheme
+        let contrast: ColorSchemeContrast
+        let scale: CGFloat
+    }
+    final class Coordinator {
+        var key: RenderKey?
+        var natural: CGFloat?
+        var measured: CGSize?
+    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
         view.isEditable = false; view.isSelectable = true; view.isScrollEnabled = false
@@ -63,6 +89,15 @@ struct SystemText: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: UITextView, context: Context) {
+        let key = RenderKey(text: text, color: color, size: pointSize, weight: weight, serif: serif,
+                            parts: parts, prefix: boldPrefix, smallPitch: smallerPitch, detectLinks: detectLinks,
+                            link: linkURL, standard: glyphStandard, font: font, category: category,
+                            appearance: context.environment.colorScheme, contrast: context.environment.colorSchemeContrast,
+                            scale: context.environment.displayScale)
+        guard context.coordinator.key != key else { return }
+        context.coordinator.key = key
+        context.coordinator.natural = nil
+        context.coordinator.measured = nil
         view.dataDetectorTypes = detectLinks ? .link : []
         if detectLinks || linkURL != nil { view.linkTextAttributes = [.foregroundColor: AppAccent.uiColor] }
         let pitchFont: UIFont? = smallerPitch ? (pointSize.map { UIFont.systemFont(ofSize: $0 * 0.7) } ?? UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))) : nil
@@ -80,10 +115,15 @@ struct SystemText: UIViewRepresentable {
         view.accessibilityLabel = text
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
-        let natural = ceil(uiView.attributedText.size().width)
+        let cache = context.coordinator
+        let natural = cache.natural ?? ceil(uiView.attributedText.size().width)
+        cache.natural = natural
         let width = max(1, min(proposal.width ?? natural, natural))
+        if let measured = cache.measured, measured.width == width { return measured }
         let measured = uiView.sizeThatFits(CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
-        return CGSize(width: width, height: ceil(measured.height))
+        let result = CGSize(width: width, height: ceil(measured.height))
+        cache.measured = result
+        return result
     }
 
 }

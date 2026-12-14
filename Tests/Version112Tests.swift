@@ -25,7 +25,7 @@ final class Version112Tests: XCTestCase {
             let result = try await sorter.output(rows, tables: [], key: key)
             let count = await sorter.analyzedCount
             print("PHONETIC_BENCH initial=\(initial) readings=\(result.items.count) parsed=\(count) seconds=\(Date().timeIntervalSince(start))")
-            XCTAssertEqual(count, 4)
+            XCTAssertEqual(count, 2) // identical configs share analysis, rows remain distinct
             XCTAssertEqual(result.items.count, 6400)
             for sound in ["ka1", "tu2"] {
                 let found = result.items.filter { $0.reading.pronunciation == sound }

@@ -83,7 +83,17 @@ final class AppModel: ObservableObject {
     @Published var catalog: TableCatalog? { didSet { rebuildTableLookup() } }
     @Published var languages = [String]() { didSet { if selectedLanguages == nil { selectedLanguageNames = Set(languages) } } }
     private(set) var resultRevision = 0
-    @Published var results = [Reading]() { didSet { resultRevision += 1; characterGroupCache = [:]; completeCharacterIndex = false; homophoneCache = nil; noteCache = nil } }
+    // Only retain a small grid across arrangement changes, never across searches.
+    private var cachedGrid: ResultTableIndex?
+    func resultGrid(for revision: Int) async -> ResultTableIndex? {
+        guard revision == resultRevision else { return nil }
+        if let cachedGrid { return cachedGrid }
+        guard let grid = await ResultTableIndex.prepare(results),
+              !Task.isCancelled, revision == resultRevision else { return nil }
+        if results.count <= 20_000 && grid.characters.count <= 128 { cachedGrid = grid }
+        return grid
+    }
+    @Published var results = [Reading]() { didSet { resultRevision += 1; cachedGrid = nil; characterGroupCache = [:]; completeCharacterIndex = false; homophoneCache = nil; noteCache = nil } }
     @Published var resultMode: SearchMode = .character
     @Published var resultQuery = ""
     @Published var resultCharacters = [String]()
@@ -683,9 +693,13 @@ struct SearchView: View {
     @MainActor private func arrange(_ key: PhoneticKey?) async {
         guard let key else { phonetics = PhoneticOutput(); sorter = PhoneticSorter(); return }
         guard phonetics.key != key else { return }
-        let rows = model.resultMode == .pronunciation ? model.results : model.characterGroups(key.character).flatMap(\.readings)
         do {
-            let output = try await sorter.output(rows, tables: model.availableTables, key: key)
+            let output: PhoneticOutput
+            if model.resultMode == .pronunciation {
+                output = try await sorter.output(model.results, tables: model.availableTables, key: key)
+            } else {
+                output = try await sorter.output(groups: model.characterGroups(key.character), tables: model.availableTables, key: key)
+            }
             guard !Task.isCancelled, key == phoneticKey else { return }
             phonetics = output
         } catch {
@@ -787,9 +801,9 @@ struct SearchView: View {
                                     }
                                 }
                             } else if arrangement != "list" { DictionaryResultTable(languagesAsRows: arrangement == "horizontal", viewportHeight: viewport.height) }
-                            else if merged { MergedNotesView() }
-                            else if hasCharacters { CharacterResultsView(current: current) }
-                            else { HomophoneResultsView() }
+                            else if merged { MergedNotesView().id(model.resultRevision) }
+                            else if hasCharacters { CharacterResultsView(current: current).id(model.resultRevision) }
+                            else { HomophoneResultsView().id(model.resultRevision) }
                         }
                     } header: {
                         VStack(alignment: .leading, spacing: 4) {

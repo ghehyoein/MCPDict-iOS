@@ -37,7 +37,14 @@ struct PhoneticOutput {
 // One bounded cache for the current result. Switching between initial and final
 // reuses the same syllable analysis. No JS or sorting on the main actor.
 actor PhoneticSorter {
-    private struct Match: Decodable {
+    private struct Configuration: Hashable {
+        let format, tones: String
+    }
+    private struct ParseKey: Hashable {
+        let configuration: Int
+        let sound: String
+    }
+    private struct Match {
         let group, final, base, tone: String
     }
     private struct Bucket: Hashable {
@@ -49,6 +56,23 @@ actor PhoneticSorter {
     var analyzedCount: Int { matches.count }
     #endif
     private var matches = [Match]()
+
+    func output(groups: [CharacterReadingGroup], tables: [TablePackage], key: PhoneticKey) throws -> PhoneticOutput {
+        // Flatten only on a cache miss, on the sorter actor rather than the UI.
+        var rows = [Reading]()
+        if !canReuse(key) {
+            rows.reserveCapacity(groups.count)
+            for (i, group) in groups.enumerated() {
+                if i.isMultiple(of: 256) { try Task.checkCancellation() }
+                rows.append(contentsOf: group.readings)
+            }
+        }
+        return try output(rows, tables: tables, key: key)
+    }
+
+    private func canReuse(_ key: PhoneticKey) -> Bool {
+        cachedKey?.revision == key.revision && cachedKey?.character == key.character && cachedKey?.tables == key.tables
+    }
 
     // Build jumping targets alongside the sorted results, off the main thread.
     // Each group's first row is addressable before its remaining rows appear.
@@ -68,9 +92,10 @@ actor PhoneticSorter {
         for group in groups {
             try Task.checkCancellation()
             blocks.append(.init(id: group.id, start: group.start, end: group.start + 1))
-            for start in stride(from: group.start + 1, to: group.end, by: 8) {
+            let blockSize = items.count <= 20_000 ? 3 : 8
+            for start in stride(from: group.start + 1, to: group.end, by: blockSize) {
                 let id = PhoneticAnchor(title: group.id.title, offset: start - group.start)
-                blocks.append(.init(id: id, start: start, end: min(start + 8, group.end)))
+                blocks.append(.init(id: id, start: start, end: min(start + blockSize, group.end)))
             }
         }
         return PhoneticOutput(groups: groups, blocks: blocks, key: key, items: items)
@@ -78,7 +103,7 @@ actor PhoneticSorter {
 
     func arrange(_ rows: [Reading], tables: [TablePackage], key: PhoneticKey) throws -> [PhoneticOutput.Item] {
         try Task.checkCancellation()
-        if cachedKey?.revision != key.revision || cachedKey?.character != key.character || cachedKey?.tables != key.tables {
+        if !canReuse(key) {
             cachedKey = nil
             matches = []
             expanded = []
@@ -86,49 +111,69 @@ actor PhoneticSorter {
             let context = try NativeAnalysisEngine.makeContext()
             var configs = [String: String]()
             for table in tables { configs[table.name] = table.metadata?["聲調"] ?? "" }
-            // Rows arrive in language order. A repeated pronunciation has
-            // identical analysis within one language, but not across dialects.
-            // Retain every original row and note, sharing just the parse result.
+            // analysisParts uses only formatKey and toneConfig. Intern those
+            // exact values, but always keep the source language, note and ID.
             defer {
                 if cachedKey == nil { expanded = []; matches = [] }
             }
-            var unique = [(language: String, pronunciation: String)]()
-            var positions = [String: Int]()
-            var language: String?
+            var configurations = [Configuration: Int]()
+            var configurationIDs = [String: Int]()
+            var dialects = [[String: String]]()
+            var unique = [ParseKey]()
+            var positions = [ParseKey: Int]()
             expanded.reserveCapacity(rows.count)
             for (i, row) in rows.enumerated() {
                 if i.isMultiple(of: 256) { try Task.checkCancellation() }
-                if language != row.language {
-                    language = row.language
-                    positions.removeAll(keepingCapacity: true)
+                let configuration: Int
+                if let existing = configurationIDs[row.language] {
+                    configuration = existing
+                } else {
+                    let config = Configuration(format: ReadingFormatEngine.key(for: row.language) ?? "",
+                                               tones: configs[row.language] ?? "")
+                    configuration = configurations[config] ?? dialects.count
+                    if configuration == dialects.count {
+                        configurations[config] = configuration
+                        dialects.append(["label": String(configuration), "formatKey": config.format, "toneConfig": config.tones])
+                    }
+                    configurationIDs[row.language] = configuration
                 }
                 let multiple = row.pronunciation.contains("\t")
                 for part in multiple ? row.pronunciation.components(separatedBy: "\t") : [row.pronunciation] {
-                    let index = positions[part] ?? unique.count
+                    let parse = ParseKey(configuration: configuration, sound: part)
+                    let index = positions[parse] ?? unique.count
                     if index == unique.count {
-                        positions[part] = index
-                        unique.append((row.language, part))
+                        positions[parse] = index
+                        unique.append(parse)
                     }
                     let reading = multiple ? Reading(id: row.id, characters: row.characters, language: row.language,
                                                       pronunciation: part, note: row.note) : row
                     expanded.append((reading, index))
                 }
             }
+            positions.removeAll()
             matches.reserveCapacity(unique.count)
+            let analyze = context.objectForKeyedSubscript("nativeAnalysis")
             for start in stride(from: 0, to: unique.count, by: 256) {
                 try Task.checkCancellation()
                 let batch = unique[start...].prefix(256)
-                let parsed: [Match] = try autoreleasepool {
-                    let languages = Set(batch.map(\.language)).map { name in
-                        ["label": name, "formatKey": ReadingFormatEngine.key(for: name) ?? "", "toneConfig": configs[name] ?? ""]
-                    }
+                try autoreleasepool {
+                    let languages = Set(batch.map(\.configuration)).map { dialects[$0] }
                     let input: [String: Any] = ["kind": "arrangement", "byInitial": true, "dialects": languages,
-                        "rows": batch.map { ["language": $0.language, "reading": $0.pronunciation] }]
-                    let data = try NativeAnalysisEngine.evaluate(JSONSerialization.data(withJSONObject: input), in: context)
-                    return try JSONDecoder().decode([Match].self, from: data)
+                        "rows": batch.map { ["language": String($0.configuration), "reading": $0.sound] }]
+                    // JavaScriptCore bridges Foundation containers directly.
+                    guard let parsed = analyze?.call(withArguments: [input])?.toArray() as? [[String: Any]],
+                          context.exception == nil, parsed.count == batch.count else {
+                        throw DictionaryFailure(message: context.exception?.toString() ?? "Incomplete syllable analysis")
+                    }
+                    for (i, data) in parsed.enumerated() {
+                        guard data["index"] as? Int == i, let initial = data["group"] as? String,
+                              let final = data["final"] as? String, let base = data["base"] as? String,
+                              let tone = data["tone"] as? String else {
+                            throw DictionaryFailure(message: "Invalid syllable analysis")
+                        }
+                        matches.append(Match(group: initial, final: final, base: base, tone: tone))
+                    }
                 }
-                guard parsed.count == batch.count else { throw DictionaryFailure(message: "Incomplete syllable analysis") }
-                matches += parsed
             }
             cachedKey = key
         }
