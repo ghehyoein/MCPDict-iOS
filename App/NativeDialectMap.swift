@@ -252,8 +252,6 @@ final class CachedAccessibilityMapView: MKMapView {
 // their union wastes transparent pixels at every point in a dense map.
 private final class MapLabelCanvas: UIView {
     var text = NSAttributedString(string: "")
-    var speakerWidth: CGFloat = 0
-    static let speaker = UIImage(systemName: "speaker.wave.2.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12))
     var colors = [UIColor]()
     // Dense maps use at most 2x backing pixels for idle labels. Geometry,
     // selectable text and the interactive UIKit controls stay at native scale.
@@ -292,14 +290,7 @@ private final class MapLabelCanvas: UIView {
             let size = text.size()
             text.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
         } else {
-            var area = bounds.insetBy(dx: inset, dy: inset)
-            area.size.width -= speakerWidth
-            if speakerWidth > 0, let icon = Self.speaker {
-                let origin = CGPoint(x: bounds.maxX - (speakerWidth + icon.size.width) / 2,
-                                     y: (min(bounds.height, speakerWidth) - icon.size.height) / 2)
-                icon.withTintColor(AppAccent.uiColor).draw(at: origin)
-            }
-            text.draw(with: area, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+            text.draw(with: bounds.insetBy(dx: inset, dy: inset), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
         }
         context.restoreGState()
     }
@@ -367,34 +358,6 @@ final class LabelAnnotationView: MKAnnotationView {
         addSubview(value); button = value; nameCanvas.isHidden = true; updateAccessibility()
         return value
     }
-    private var voice: IPARequest?
-    private var speakerFrame = CGRect.zero
-    private var speakerButton: UIButton?
-    private lazy var speakerElement: MapLabelElement = {
-        let element = MapLabelElement(accessibilityContainer: self)
-        element.accessibilityTraits = .button
-        element.activate = { [weak self] in self?.playReading(); return true }
-        return element
-    }()
-    @objc private func playReading() {
-        if let voice { IPAVoice.shared.play(voice) }
-    }
-    // Dense maps paint the speaker in the same canvas as the reading. Create
-    // a live control only for a touched label, just like its text editor.
-    private func activateSpeaker() -> UIButton {
-        if let speakerButton { return speakerButton }
-        let value = UIButton(type: .system)
-        value.frame = speakerFrame
-        value.setImage(MapLabelCanvas.speaker, for: .normal)
-        value.tintColor = AppAccent.uiColor
-        value.backgroundColor = MapReadingAppearance.background
-        value.layer.cornerRadius = 4
-        value.addTarget(self, action: #selector(playReading), for: .touchUpInside)
-        value.isAccessibilityElement = false
-        addSubview(value)
-        speakerButton = value
-        return value
-    }
     var readingText: UITextView {
         if let readingView { return readingView }
         let text = UITextView()
@@ -406,7 +369,6 @@ final class LabelAnnotationView: MKAnnotationView {
         text.textContainer.lineBreakMode = .byCharWrapping
         text.textColor = AppTheme.text; text.backgroundColor = MapReadingAppearance.background
         text.layer.cornerRadius = 4
-        if !speakerFrame.isEmpty { _ = activateSpeaker() }
         text.attributedText = renderedReading
         text.frame = readingFrame; text.isScrollEnabled = readingNeedsScroll
         text.accessibilityIdentifier = readingElement.accessibilityIdentifier
@@ -420,10 +382,7 @@ final class LabelAnnotationView: MKAnnotationView {
     private func updateAccessibility() {
         let name: Any = button.map { $0 as Any } ?? nameElement
         let reading: Any = readingView.map { $0 as Any } ?? readingElement
-        var elements: [Any] = readingFrame.isEmpty ? [] : [reading]
-        if !speakerFrame.isEmpty { elements.append(speakerElement) }
-        elements.append(name)
-        accessibilityElements = elements
+        accessibilityElements = readingFrame.isEmpty ? [name] : [reading, name]
         var parent = superview
         while let view = parent {
             if let map = view as? CachedAccessibilityMapView { map.invalidateAccessibilitySnapshot(); break }
@@ -463,9 +422,7 @@ final class LabelAnnotationView: MKAnnotationView {
                 canvas.colors = [MapReadingAppearance.background]
                 insertSubview(canvas, at: 0); readingCanvas = canvas
             }
-            readingCanvas?.speakerWidth = speakerFrame.width
-            readingCanvas?.text = previewText
-            readingCanvas?.frame = speakerFrame.isEmpty ? readingFrame : readingFrame.union(speakerFrame)
+            readingCanvas?.text = previewText; readingCanvas?.frame = readingFrame
             readingCanvas?.isHidden = !drawingActive || readingView != nil
         }
         if redraw { nameCanvas.setNeedsDisplay(); readingCanvas?.setNeedsDisplay() }
@@ -478,10 +435,6 @@ final class LabelAnnotationView: MKAnnotationView {
         guard !isHidden, alpha > 0.01, isUserInteractionEnabled else { return nil }
         let selecting = readingView?.isFirstResponder == true
         guard bounds.contains(point) || selecting else { return nil }
-        if !speakerFrame.isEmpty, speakerFrame.contains(point) {
-            let control = activateSpeaker()
-            return control.hitTest(convert(point, to: control), with: event)
-        }
         if !readingFrame.isEmpty, readingFrame.contains(point) || selecting {
             lastReadingInteraction = CACurrentMediaTime()
             let text = readingText
@@ -496,22 +449,16 @@ final class LabelAnnotationView: MKAnnotationView {
         guard let text = readingView, !text.isFirstResponder, text.selectedRange.length == 0, text.contentOffset == .zero,
               CACurrentMediaTime() - lastReadingInteraction > 2,
               !(text.gestureRecognizers ?? []).contains(where: { $0.state == .began || $0.state == .changed }) else { return }
-        text.removeFromSuperview(); readingView = nil
-        if speakerButton?.isTracking != true { speakerButton?.removeFromSuperview(); speakerButton = nil }
-        readingCanvas?.isHidden = !drawingActive; updateAccessibility()
+        text.removeFromSuperview(); readingView = nil; readingCanvas?.isHidden = !drawingActive; updateAccessibility()
     }
     override func prepareForReuse() {
         super.prepareForReuse()
         readingView?.resignFirstResponder(); readingView?.removeFromSuperview(); readingView = nil
         button?.removeFromSuperview(); button = nil; buttonGradient = nil
-        speakerButton?.removeFromSuperview(); speakerButton = nil
-        speakerFrame = .zero; voice = nil
         nameCanvas.isHidden = !drawingActive; readingCanvas?.isHidden = !drawingActive; updateAccessibility()
     }
     func configure(_ point: DialectPoint, fontSize: Double, labelSize: Double = 16, choose: @escaping () -> Void) {
         self.choose = choose
-        let hadSpeaker = !speakerFrame.isEmpty
-        voice = point.voice
         let glyph = GlyphStandard.current.rawValue
         let labelKey = point.name + "|" + String(labelSize) + "|" + glyph
         var changed = false
@@ -581,24 +528,12 @@ final class LabelAnnotationView: MKAnnotationView {
         let nameSize = nameText.size()
         let nameWidth = nameSize.width + 12, nameHeight = max(nameSize.height, CGFloat(labelSize) * 1.4)
         let readingWidth = point.reading.isEmpty ? 0 : min(268, ceil(cachedReadingRect.width) + 8)
-        let side: CGFloat = !point.reading.isEmpty && voice?.ipa.isEmpty == false ? 24 : 0
-        let readingHeight = point.reading.isEmpty ? 0 : max(side, min(180, ceil(cachedReadingRect.height) + 8))
-        let size = CGSize(width: max(nameWidth, readingWidth + side), height: nameHeight + readingHeight)
+        let readingHeight = point.reading.isEmpty ? 0 : min(180, ceil(cachedReadingRect.height) + 8)
+        let size = CGSize(width: max(nameWidth, readingWidth), height: nameHeight + readingHeight)
         if bounds.size != size { changed = true }
         bounds = CGRect(origin: .zero, size: size)
         nameFrame = CGRect(x: (size.width - nameWidth) / 2, y: 0, width: nameWidth, height: nameHeight)
-        readingFrame = point.reading.isEmpty ? .zero : CGRect(x: (size.width - readingWidth - side) / 2, y: nameHeight, width: readingWidth, height: readingHeight)
-        speakerFrame = side == 0 ? .zero : CGRect(x: readingFrame.maxX, y: nameHeight, width: side, height: side)
-        if hadSpeaker != (side > 0) { changed = true }
-        if side > 0 {
-            speakerElement.accessibilityLabel = ui("播放模擬發音")
-            speakerElement.accessibilityIdentifier = "map-ipa-" + point.id
-            speakerElement.accessibilityFrameInContainerSpace = speakerFrame
-            if readingView != nil { _ = activateSpeaker() }
-            speakerButton?.frame = speakerFrame
-        } else {
-            speakerButton?.removeFromSuperview(); speakerButton = nil
-        }
+        readingFrame = point.reading.isEmpty ? .zero : CGRect(x: (size.width - readingWidth) / 2, y: nameHeight, width: readingWidth, height: readingHeight)
         readingNeedsScroll = renderedReading.length > previewText.length || ceil(cachedReadingRect.height) + 8 > readingHeight
         button?.frame = nameFrame; buttonGradient?.frame = button?.bounds ?? .zero
         readingView?.frame = readingFrame; readingView?.isScrollEnabled = readingNeedsScroll

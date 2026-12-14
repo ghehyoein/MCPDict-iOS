@@ -84,8 +84,17 @@ final class SearchPresentationUITests: XCTestCase {
                     XCTAssertFalse(note.frame.intersects(adjacent.frame))
                 }
             } else {
-                XCTAssertTrue(app.staticTexts["phoneticGroup"].firstMatch.waitForExistence(timeout: 8))
+                let heading = app.staticTexts["phoneticGroup"].firstMatch
+                XCTAssertTrue(heading.waitForExistence(timeout: 8))
+                let play = app.buttons.matching(NSPredicate(format: "label == %@", "播放模擬發音"))
+                XCTAssertTrue(play.firstMatch.waitForExistence(timeout: 5))
+                XCTAssertFalse(play.matching(NSPredicate(format: "value == %@", heading.label)).firstMatch.exists)
             }
         }
+        app.tabBars.buttons["設定"].tap()
+        let preview = app.sliders["mapReadingSlider"]
+        if !preview.waitForExistence(timeout: 3) { app.swipeUp() }
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["ipaPlay"].exists)
     }
 }

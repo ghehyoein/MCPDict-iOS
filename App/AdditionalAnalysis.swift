@@ -105,7 +105,7 @@ struct AdditionalAnalysisView: View {
                 }.disabled(busy)
             }
             if !links.isEmpty {
-                Section(ui("桑基圖")) { CorrespondenceDiagram(links: links, languages: resultLanguages, tables: resultModeKey == "tone" ? [] : resultTables) { detail = $0 }.accessibilityIdentifier("correspondenceDiagram") }
+                Section(ui("桑基圖")) { CorrespondenceDiagram(links: links, languages: resultLanguages) { detail = $0 }.accessibilityIdentifier("correspondenceDiagram") }
                 Section(ui("對應")) {
                     ForEach(links) { link in
                         VStack(alignment: .leading, spacing: 4) {
@@ -113,10 +113,8 @@ struct AdditionalAnalysisView: View {
                                 .font(.caption).foregroundStyle(.secondary).buttonStyle(.borderless)
                             HStack(spacing: 4) {
                                 Button(link.left) { detail = link }.buttonStyle(.borderless)
-                                speaker(link.left, column: link.stage)
                                 Text("→")
                                 Button(link.right) { detail = link }.buttonStyle(.borderless)
-                                speaker(link.right, column: link.stage + 1)
                             }
                             Button("\(ui("字數"))：\(link.chars.count)") { detail = link }
                                 .foregroundStyle(.secondary).buttonStyle(.borderless)
@@ -137,9 +135,6 @@ struct AdditionalAnalysisView: View {
                                     }
                                 } icon: { Image(systemName: selected.contains(group.value) ? "checkmark.square.fill" : "square") }
                             }.buttonStyle(.borderless)
-                            if resultModeKey != "tone", let name = group.names.first {
-                                IPAPlayButton(request: .analyzed(group.value, table: model.table(named: name)))
-                            }
                             Spacer()
                             Button {
                                 editingColor = group.value
@@ -154,7 +149,7 @@ struct AdditionalAnalysisView: View {
                                     Button { model.tableDetail = table } label: {
                                         LanguageBadge(name: name, table: table)
                                     }.buttonStyle(.borderless)
-                                    SpokenText(examples.joined(separator: "、"), voice: .analyzed(Self.exampleIPA(examples), table: table))
+                                    SystemText(examples.joined(separator: "、"))
                                 }
                             }
                         }
@@ -178,11 +173,7 @@ struct AdditionalAnalysisView: View {
                     List {
                         SystemText(languagePair(link))
                         if link.stage >= 0 && resultTables.indices.contains(link.stage + 1) {
-                            HStack {
-                                SpokenText(link.left, voice: resultModeKey == "tone" ? nil : .analyzed(link.left, table: resultTables[link.stage]))
-                                Text("→")
-                                SpokenText(link.right, voice: resultModeKey == "tone" ? nil : .analyzed(link.right, table: resultTables[link.stage + 1]))
-                            }
+                            SystemText(link.left + " → " + link.right)
                             LinkExamples(link: link, tables: Array(resultTables[link.stage...link.stage + 1]),
                                          mode: resultModeKey, ignoreMultiple: resultIgnoresMultiple)
                         }
@@ -270,14 +261,6 @@ struct AdditionalAnalysisView: View {
             hasResult = true
         } catch { self.error = error.localizedDescription }
     }
-    @ViewBuilder private func speaker(_ value: String, column: Int) -> some View {
-        if resultTables.indices.contains(column), resultModeKey != "tone" {
-            IPAPlayButton(request: .analyzed(value, table: resultTables[column]))
-        }
-    }
-    private static func exampleIPA(_ examples: [String]) -> String {
-        examples.map { String($0.drop(while: { $0 != "/" }).dropFirst().dropLast()) }.joined(separator: "、")
-    }
     private func openMap() {
         var byName = [String: [SoundClass]]()
         for group in groups where selected.contains(group.value) { for name in group.names { byName[name, default: []].append(group) } }
@@ -286,8 +269,6 @@ struct AdditionalAnalysisView: View {
             let values = byName[name] ?? []
             return DialectPoint(id: name, name: table.fullName, longitude: location.longitude, latitude: location.latitude,
                 color: values.map { colors[$0.value] ?? palette[0] }.joined(separator: ","), reading: values.map(\.value).joined(separator: " / "),
-                voice: resultModeKey == "tone" ? nil : .analyzed(values.map(\.value).joined(separator: " / "), table: table),
-                detailVoice: .analyzed(values.map { Self.exampleIPA($0.examples?[name] ?? []) }.joined(separator: "\n"), table: table),
                 copyText: values.compactMap { $0.examples?[name]?.joined(separator: "、") }.joined(separator: "\n"))
         }
         if points.isEmpty { error = ui("當前結果沒有可用的地圖座標。") }
@@ -315,7 +296,7 @@ private struct LinkExamples: View {
                         Text(char).font(.headline)
                         if let values = readings[char] {
                             ForEach(tables.indices, id: \.self) { i in
-                                SpokenText(tables[i].fullName + "  " + values[i], voice: .analyzed(values[i], table: tables[i]))
+                                SystemText(tables[i].fullName + "  " + values[i])
                             }
                         }
                     }
@@ -358,9 +339,7 @@ struct AnalysisCharacterRow: View {
                     let points = groups.keys.sorted().compactMap { name -> DialectPoint? in
                         guard let table = model.table(named: name) else { return nil }
                         let raw = (groups[name] ?? []).map(\.pronunciation).joined(separator: " / ")
-                        var point = DialectPoint.make(table, grouping: .dictionary, reading: raw)
-                        point?.voice = IPARequest(raw, table: table)
-                        return point
+                        return DialectPoint.make(table, grouping: .dictionary, reading: raw)
                     }
                     map = ToolMapResult(points: points)
                 } catch { model.error = error.localizedDescription }
@@ -374,7 +353,6 @@ struct AnalysisCharacterRow: View {
 struct CorrespondenceDiagram: View {
     let links: [CorrespondenceLink]
     let languages: [String]
-    var tables: [TablePackage] = []
     let choose: (CorrespondenceLink) -> Void
     var body: some View {
         let layout = CorrespondenceLayout(links: links, languages: languages)
@@ -391,12 +369,7 @@ struct CorrespondenceDiagram: View {
                         .offset(x: CorrespondenceLayout.x(index), y: 12)
                 }
                 ForEach(layout.nodes) { node in
-                    HStack(spacing: 1) {
-                        Text(node.value).font(.caption).multilineTextAlignment(.center).minimumScaleFactor(0.65)
-                        if tables.indices.contains(node.column) {
-                            IPAPlayButton(request: .analyzed(node.value, table: tables[node.column]), compact: true)
-                        }
-                    }
+                    Text(node.value).font(.caption).multilineTextAlignment(.center).minimumScaleFactor(0.65)
                         .frame(width: node.rect.width, height: node.rect.height, alignment: .center)
                         .background(Color(uiColor: AppTheme.surface))
                         .overlay(Rectangle().strokeBorder(Color.primary.opacity(0.7), lineWidth: 1.5))

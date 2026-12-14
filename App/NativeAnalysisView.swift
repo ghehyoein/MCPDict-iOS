@@ -10,7 +10,6 @@ struct YindianToolsView: View {
     @State private var exporting = false
     @State private var resultSort = "default"
     @State private var resultLanguage = ""
-    @State private var evolutionTable: TablePackage?
     @State private var resultDimension = ""
     @State private var resultMode = ""
     @State private var language = ""
@@ -113,7 +112,7 @@ struct YindianToolsView: View {
                 NavigationStack {
                     List {
                         Section(ui("音韻地位")) { ForEach(group.subtypes.sorted(), id: \.self) { SystemText($0) } }
-                        Section(ui("發音")) { ForEach(group.readings.sorted(), id: \.self) { SpokenText($0, voice: IPARequest(group.originals?[$0] ?? $0, table: evolutionTable)) } }
+                        Section(ui("發音")) { ForEach(group.readings.sorted(), id: \.self) { SystemText($0) } }
                         Section(ui("例字")) {
                             ForEach(group.chars, id: \.self) { char in
                                 NavigationLink {
@@ -121,12 +120,7 @@ struct YindianToolsView: View {
                                 } label: {
                                     VStack(alignment: .leading) {
                                         Text(char).font(.headline)
-                                        let lines = group.examples?[char] ?? []
-                                        let raw = lines.map { line in
-                                            let label = line.components(separatedBy: " · ").dropLast().joined(separator: " · ")
-                                            return group.originals?[label] ?? label
-                                        }
-                                        SpokenText(lines.joined(separator: "\n"), voice: IPARequest(raw.joined(separator: "\n"), table: evolutionTable))
+                                        SystemText(group.examples?[char]?.joined(separator: "\n") ?? "")
                                     }
                                 }
                             }
@@ -209,11 +203,8 @@ struct YindianToolsView: View {
                 }.pickerStyle(.menu)
                 ForEach(visibleEvolution) { group in
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 3) {
-                            Button(reverse ? group.modernValue + " → " + group.oldValue : group.oldValue + " → " + group.modernValue) { detail = group }
-                                .font(.headline).foregroundStyle(.primary).buttonStyle(.borderless)
-                            IPAPlayButton(request: .analyzed(group.modernValue, table: evolutionTable))
-                        }
+                        Button(reverse ? group.modernValue + " → " + group.oldValue : group.oldValue + " → " + group.modernValue) { detail = group }
+                            .font(.headline).foregroundStyle(.primary).buttonStyle(.borderless)
                         Button { detail = group } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("\(ui("字數"))：\(group.chars.count) · \(ui("涉及音韻地位數"))：\(group.positions.count)").foregroundStyle(.secondary)
@@ -269,9 +260,7 @@ struct YindianToolsView: View {
                             LanguageBadge(name: row.name, table: model.table(named: row.name))
                         }.buttonStyle(.borderless).accessibilityIdentifier("comparisonLanguage-" + row.name); Spacer(); Text(ui(row.title)).foregroundStyle(TableColors.color(ComparisonPalette(comparisonColors).color(row.status))) }
                         ForEach(Array(resultChars.enumerated()), id: \.offset) { index, char in
-                            let originals = (row.originals ?? row.readings)[index]
-                            SpokenText(line(row, index: index, char: char), voice: originals.isEmpty ? nil :
-                                IPARequest(originals.joined(separator: " / "), table: model.table(named: row.name)))
+                            SystemText(line(row, index: index, char: char))
                         }
                     }
                 }
@@ -287,7 +276,7 @@ struct YindianToolsView: View {
             guard let table = model.table(named: row.name), let location = table.location, location.valid else { return nil }
             let text = ui(row.title) + "\n" + resultChars.enumerated().map { line(row, index: $0.offset, char: $0.element) }.joined(separator: "\n")
             return DialectPoint(id: row.name, name: table.fullName, longitude: location.longitude, latitude: location.latitude, color: ComparisonPalette(comparisonColors).color(row.status), reading: "",
-                voice: IPARequest("\n" + (row.originals ?? row.readings).map { $0.joined(separator: " / ") }.joined(separator: "\n"), table: table), copyText: text)
+                copyText: text)
         }
         if points.isEmpty { error = ui("當前結果沒有可用的地圖座標。") } else { map = ToolMapResult(points: points, legend: ["different", "same", "partial", "missing"].compactMap { status in
             let members = shownComparisons.filter { $0.status == status }
@@ -354,7 +343,6 @@ struct YindianToolsView: View {
                 evolution = try JSONDecoder().decode([EvolutionGroup].self, from: data)
                 if reverse { evolution.sort { ($0.modernValue, $0.oldValue) < ($1.modernValue, $1.oldValue) } }
                 resultLanguage = table.fullName
-                evolutionTable = table
                 resultDimension = ui(dimensions.first { $0.0 == dimension }?.1 ?? dimension)
                 resultMode = ui(modes.first { $0.0 == mode }?.1 ?? mode)
                 if evolution.isEmpty { error = ui("沒有符合當前中古篩選條件的對應關係。") }

@@ -8,14 +8,6 @@ struct IPARequest: Hashable, Codable {
     var tones = ""
     var preferred = ""
 
-    // Analytical tools have already converted source spellings into IPA,
-    // but may still use the original point's tone numbers.
-    static func analyzed(_ ipa: String, table: TablePackage?) -> Self {
-        var value = Self(ipa)
-        value.tones = table?.metadata?["聲調"] ?? ""
-        return value
-    }
-
     init(_ raw: String, table: TablePackage? = nil, preferred: String = "") {
         ipa = raw
         self.table = table?.name ?? ""
@@ -204,14 +196,13 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
 struct IPAPlayButton: View {
     let request: IPARequest
-    var compact = false
 
     var body: some View {
         Button { IPAVoice.shared.play(request) } label: {
             Image(systemName: "speaker.wave.2.fill")
-                .font(compact ? .caption2 : .subheadline)
+                .font(.subheadline)
                 .foregroundStyle(AppAccent.color)
-                .frame(minWidth: compact ? 20 : 28, minHeight: compact ? 22 : 30)
+                .frame(minWidth: 28, minHeight: 30)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)

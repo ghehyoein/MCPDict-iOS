@@ -66,7 +66,7 @@ struct CharacterResultsView: View {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(group.readings) { reading in
                             VStack(alignment: .leading, spacing: 2) {
-                                HStack { FavoriteButton(reading: reading); PronunciationView(raw: reading.pronunciation, table: model.table(named: reading.language), wrapReadings: true).font(.title3).contentShape(Rectangle()).textSelection(.enabled).accessibilityIdentifier("dictionary-reading-" + reading.language); DictionaryReadingActions(reading: reading) }
+                                HStack { FavoriteButton(reading: reading); PronunciationView(raw: reading.pronunciation, table: model.table(named: reading.language), wrapReadings: true, showsPlayback: true).font(.title3).contentShape(Rectangle()).textSelection(.enabled).accessibilityIdentifier("dictionary-reading-" + reading.language); DictionaryReadingActions(reading: reading) }
                                 if !reading.displayNote.isEmpty { SystemText(reading.displayNote, color: .secondaryLabel).font(.subheadline) }
                             }
 
@@ -97,7 +97,7 @@ struct MergedNotesView: View {
                         FavoriteButton(reading: row)
                         DictionaryReadingActions(reading: row)
                         if row.characters != "□" { Text("[" + row.characters + "]").bold().textSelection(.enabled) }
-                        PronunciationView(raw: row.pronunciation, table: model.table(named: language), wrapReadings: true)
+                        PronunciationView(raw: row.pronunciation, table: model.table(named: language), wrapReadings: true, showsPlayback: true)
                     }
                     if !row.displayNote.isEmpty { SystemText(row.displayNote, color: .secondaryLabel) }
                 }

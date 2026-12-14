@@ -179,14 +179,11 @@ private struct CompleteWords: View {
             }
             ForEach(rows) { row in
                 if source {
-                    HStack {
-                        Text(row.tsvLine).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
-                        if !row.ipa.isEmpty { IPAPlayButton(request: IPARequest(row.ipa)) }
-                    }
+                    Text(row.tsvLine).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
                         SystemText(row.head, weight: .bold)
-                        if !row.ipa.isEmpty { SpokenText(row.ipa, voice: IPARequest(row.ipa)) }
+                        if !row.ipa.isEmpty { SystemText(row.ipa) }
                         if !row.spelling.isEmpty { SystemText(row.spelling, color: .secondaryLabel) }
                         if !row.note.isEmpty { SystemText(row.note) }
                     }

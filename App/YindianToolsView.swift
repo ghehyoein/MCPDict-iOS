@@ -127,7 +127,6 @@ struct ToolsComparisonMap: View {
             styled.color = matches.map(\.color).joined(separator: ",")
             if !point.reading.isEmpty {
                 styled.reading = matches.map(\.title).joined(separator: " / ")
-                styled.voice?.ipa = styled.reading
             }
             return styled
         }
@@ -177,7 +176,7 @@ struct ToolsComparisonMap: View {
                     Button(ui("好")) { rotationError = nil }
                 } message: { Text(rotationError ?? "") }
                 .sheet(item: $selected) { point in
-                    NavigationStack { ScrollView { SpokenText(point.copyText ?? "", voice: point.detailVoice ?? point.voice).padding() }.navigationTitle(point.name) }
+                    NavigationStack { ScrollView { SystemText(point.copyText ?? "").padding() }.navigationTitle(point.name) }
                         .presentationDetents([.medium, .large])
                 }
         }

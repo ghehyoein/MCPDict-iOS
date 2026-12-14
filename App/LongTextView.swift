@@ -90,16 +90,13 @@ struct LongTextView: View {
                             ForEach(row, id: \.self) { index in
                                 let item = characters[index]
                                 if let choice = item.choice {
-                                    HStack(alignment: .top, spacing: 1) {
-                                        Button { selectedCharacter = index } label: {
-                                            VStack(spacing: 3) {
-                                                Text(AttributedString(GlyphStandard.attributed(LongTextAnnotation.reading(choice, table: submittedTable, format: format), font: .systemFont(ofSize: glyphSize)))).foregroundStyle(.primary)
-                                                if format.isMultiple(of: 2) { Text(AttributedString(GlyphStandard.attributed(choice.character, font: .systemFont(ofSize: glyphSize)))).foregroundStyle(.primary) }
-                                                Circle().fill(item.choices.count > 1 ? Color.blue : .clear).frame(width: 4, height: 4)
-                                            }.padding(.horizontal, 2)
-                                        }.buttonStyle(.plain).accessibilityIdentifier("annotatedCharacter-\(index)")
-                                        IPAPlayButton(request: IPARequest(choice.pronunciation, table: submittedTable), compact: true)
-                                    }
+                                    Button { selectedCharacter = index } label: {
+                                        VStack(spacing: 3) {
+                                            Text(AttributedString(GlyphStandard.attributed(LongTextAnnotation.reading(choice, table: submittedTable, format: format), font: .systemFont(ofSize: glyphSize)))).foregroundStyle(.primary)
+                                            if format.isMultiple(of: 2) { Text(AttributedString(GlyphStandard.attributed(choice.character, font: .systemFont(ofSize: glyphSize)))).foregroundStyle(.primary) }
+                                            Circle().fill(item.choices.count > 1 ? Color.blue : .clear).frame(width: 4, height: 4)
+                                        }.padding(.horizontal, 2)
+                                    }.buttonStyle(.plain).accessibilityIdentifier("annotatedCharacter-\(index)")
                                 } else { Text(AttributedString(GlyphStandard.attributed(item.original, font: .systemFont(ofSize: glyphSize)))).foregroundStyle(.secondary) }
                             }
                             if row.isEmpty { Text(" ") }
@@ -113,17 +110,14 @@ struct LongTextView: View {
             if let index = selectedCharacter, characters.indices.contains(index) {
                 NavigationStack {
                     List(Array(characters[index].choices.enumerated()), id: \.offset) { offset, choice in
-                        HStack {
-                            Button { characters[index].selected = offset; selectedCharacter = nil } label: {
-                                HStack {
-                                    Text(AttributedString(GlyphStandard.attributed(choice.character, font: .systemFont(ofSize: glyphSize))))
-                                    PronunciationView(raw: choice.pronunciation, table: submittedTable, showsPlayback: false)
-                                    Spacer()
-                                    if offset == characters[index].selected { Image(systemName: "checkmark") }
-                                }
-                            }.buttonStyle(.borderless)
-                            IPAPlayButton(request: IPARequest(choice.pronunciation, table: submittedTable))
-                        }
+                        Button { characters[index].selected = offset; selectedCharacter = nil } label: {
+                            HStack {
+                                Text(AttributedString(GlyphStandard.attributed(choice.character, font: .systemFont(ofSize: glyphSize))))
+                                PronunciationView(raw: choice.pronunciation, table: submittedTable)
+                                Spacer()
+                                if offset == characters[index].selected { Image(systemName: "checkmark") }
+                            }
+                        }.buttonStyle(.borderless)
                     }.appPageStyle().navigationTitle(characters[index].original)
                         .toolbar { Button(ui("完成")) { selectedCharacter = nil } }
                 }

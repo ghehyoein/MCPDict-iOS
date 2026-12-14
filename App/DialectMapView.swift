@@ -54,7 +54,7 @@ struct DialectMapView: View {
             guard let table = tableByName[existing.name],
                   var point = DialectPoint.make(table, grouping: colorGrouping, reading: existing.reading) else { return existing }
             if let customColor = customPalette.colors[table.name] { point.color = customColor }
-            point.voice = existing.voice; point.copyText = existing.copyText; point.toneParts = existing.toneParts
+            point.copyText = existing.copyText; point.toneParts = existing.toneParts
             return point
         }
         pointsRevision = UUID()
@@ -255,10 +255,6 @@ private struct MapProjection {
             if let customColor = colors[table.name] { point.color = customColor }
             var raw = Set<String>()
             point.copyText = lines.map(\.pronunciation).filter { raw.insert($0).inserted }.joined(separator: " / ")
-            if mode == .character || mode == .note {
-                let speech = mode == .note ? lines.map(\.pronunciation).joined(separator: "\n") : text
-                point.voice = IPARequest(speech, table: table)
-            }
             if mode == .character {
                 point.toneParts = ToneDisplay.parts(text, table: table, style: toneStyle, pitchStyle: pitchStyle)
             } else if mode == .note {

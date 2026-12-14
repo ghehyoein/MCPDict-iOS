@@ -620,6 +620,9 @@ struct RootView: View {
         .dynamicTypeSize(AppTypography.size(fontSize))
         .tint(AppAccent.color)
         .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
+        .onChange(of: model.activeTab) { previous, _ in
+            if previous == 0 { IPAVoice.shared.stop() }
+        }
         .onChange(of: model.updating) { _, busy in if !busy { model.checkTableGuidance() } }
         .onChange(of: model.error) { _, error in if error == nil { model.checkTableGuidance() } }
         .alert(ui(model.error == nil ? (model.tableGuidancePrompt?.title ?? "提示") : "提示"), isPresented: Binding(

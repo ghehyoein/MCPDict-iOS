@@ -51,25 +51,22 @@ final class IPAVoiceTests: XCTestCase {
 }
 
 extension IPAVoiceTests {
-    @MainActor func testMapSpeakerIsSeparateAndRemovedOnReuse() throws {
-        var point = DialectPoint(id: "id", name: "例", longitude: 113, latitude: 23,
-                                 color: "#008080", reading: "i55", voice: IPARequest("i55"))
+    @MainActor func testMapReadingsStaySelectableWithoutPlaybackOnReuse() throws {
         let view = LabelAnnotationView(annotation: nil, reuseIdentifier: nil)
-        view.configure(point, fontSize: 16) {}
-        XCTAssertNil(view.readingView)
-        XCTAssertFalse(view.subviews.contains { $0 is UIButton })
-        let speaker = try XCTUnwrap(view.accessibilityElements?.compactMap { $0 as? UIAccessibilityElement }
-            .first { $0.accessibilityIdentifier == "map-ipa-id" })
-        let frame = speaker.accessibilityFrameInContainerSpace
-        let hit = view.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil)
-        XCTAssertTrue(hit is UIButton)
-        XCTAssertNil(view.readingView)
-        XCTAssertTrue(view.readingText.isSelectable)
-        XCTAssertFalse(view.readingText.frame.intersects(frame))
-        view.prepareForReuse()
-        point.voice = nil
-        view.configure(point, fontSize: 16) {}
-        XCTAssertFalse(view.subviews.contains { $0 is UIButton })
-        XCTAssertEqual(view.accessibilityElements?.count, 2)
+        for reading in ["i55", "kʰa31"] {
+            let point = DialectPoint(id: "id", name: "例", longitude: 113, latitude: 23,
+                                     color: "#008080", reading: reading)
+            view.configure(point, fontSize: 16) {}
+            XCTAssertNil(view.readingView)
+            let elements = try XCTUnwrap(view.accessibilityElements as? [UIAccessibilityElement])
+            XCTAssertEqual(elements.compactMap(\.accessibilityIdentifier), ["map-reading-id", "map-name-id"])
+            let frame = try XCTUnwrap(elements.first).accessibilityFrameInContainerSpace
+            _ = view.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil)
+            let text = try XCTUnwrap(view.readingView)
+            XCTAssertTrue(text.isSelectable)
+            XCTAssertEqual(text.text, reading)
+            XCTAssertFalse(view.subviews.contains { $0 is UIButton })
+            view.prepareForReuse()
+        }
     }
 }

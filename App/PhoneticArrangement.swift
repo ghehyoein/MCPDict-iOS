@@ -211,10 +211,8 @@ struct PhoneticRow: View {
         let table = model.table(named: reading.language)
         VStack(alignment: .leading, spacing: 6) {
             if let title = item.title {
-                HStack(spacing: 3) {
-                    Text(title).font(.title3.bold()).accessibilityIdentifier("phoneticGroup")
-                    if !title.isEmpty { IPAPlayButton(request: IPARequest(title)) }
-                }.frame(maxWidth: .infinity)
+                Text(title).font(.title3.bold()).accessibilityIdentifier("phoneticGroup")
+                    .frame(maxWidth: .infinity)
             }
             if let base = item.base {
                 HStack {
@@ -228,7 +226,7 @@ struct PhoneticRow: View {
                 }.buttonStyle(.borderless)
                 VStack(alignment: .leading) {
                     if model.resultMode == .pronunciation { SystemText(reading.characters) }
-                    PronunciationView(raw: reading.pronunciation, table: table, wrapReadings: true)
+                    PronunciationView(raw: reading.pronunciation, table: table, wrapReadings: true, showsPlayback: true)
                     if !reading.displayNote.isEmpty { SystemText(reading.displayNote, color: .secondaryLabel) }
                 }
                 Spacer()

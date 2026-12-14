@@ -129,20 +129,15 @@ struct DictionaryLookupSheet: View {
             ForEach(hits.indices, id: \.self) { i in
                 let hit = hits[i]
                 let hz = hit["hz"] ?? "", value = hit["value"] ?? ""
-                HStack {
-                    Button {
-                        dismiss()
-                        choose(field == "讀音候選" ? value : hz, field == "讀音候選" ? language : nil)
-                    } label: {
-                        HStack {
-                            Text(hz).font(.title2.bold()).foregroundStyle(AppAccent.color)
-                            Text(value).foregroundStyle(.primary)
-                        }
-                    }.buttonStyle(.borderless).accessibilityIdentifier("lookupCandidate-" + hz)
-                    if field == "讀音候選" {
-                        IPAPlayButton(request: IPARequest(value, table: model.table(named: language)))
+                Button {
+                    dismiss()
+                    choose(field == "讀音候選" ? value : hz, field == "讀音候選" ? language : nil)
+                } label: {
+                    HStack {
+                        Text(hz).font(.title2.bold()).foregroundStyle(AppAccent.color)
+                        Text(value).foregroundStyle(.primary)
                     }
-                }
+                }.buttonStyle(.borderless).accessibilityIdentifier("lookupCandidate-" + hz)
             }
             if more { Button(ui("載入更多（每次 100 筆）")) { search(append: true) }.disabled(busy) }
         }.listStyle(.plain)
