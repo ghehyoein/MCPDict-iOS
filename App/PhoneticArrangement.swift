@@ -198,6 +198,7 @@ struct PhoneticRow: View {
 // Only the section titles are mirrored, never the dictionary rows.
 struct PhoneticIndex: UIViewRepresentable {
     let groups: [PhoneticOutput.Group]
+    let pinned: Bool
     @Binding var tracking: Bool
     let jump: (String) -> Void
 
@@ -319,7 +320,6 @@ struct PhoneticIndex: UIViewRepresentable {
         table.scrollsToTop = false
         table.bounces = false
         table.contentInsetAdjustmentBehavior = .never
-        table.accessibilityIdentifier = "phoneticIndex"
         table.accessibilityLabel = ui("快速索引")
         table.dataSource = context.coordinator
         let contact = Contact(target: nil, action: nil)
@@ -336,6 +336,11 @@ struct PhoneticIndex: UIViewRepresentable {
         return table
     }
     func updateUIView(_ table: IndexTable, context: Context) {
+        let visible = pinned || tracking
+        table.isHidden = !visible
+        table.isUserInteractionEnabled = visible
+        table.accessibilityElementsHidden = !visible
+        table.accessibilityIdentifier = visible ? "phoneticIndex" : nil
         table.sectionIndexColor = AppAccent.uiColor
         context.coordinator.jump = jump
         context.coordinator.update(groups, table: table)
