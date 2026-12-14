@@ -81,9 +81,6 @@ def build_rime_books(checkout, output):
 
     for row in rows('廣韻.tsv'):
         book('平水韻').add(row[6], han(row[1]), row[5])
-    for row in rows('切韻正心5.27.tsv'):
-        if len(row) >= 10:
-            book('切韻正心').add(row[5], han(row[9]), row[1])
     title = None
     for line in (data / '集韻.md').read_text().splitlines():
         if line.startswith('# '):

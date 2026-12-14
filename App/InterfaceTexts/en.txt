@@ -1786,6 +1786,12 @@ The 方音圖鑑 request limit has been reached. Please try again later.
 [韻書]
 Rime book
 
+[通語歷史音]
+Historical standard Chinese
+
+[地方韻書]
+Regional rime books
+
 [上古韻部]
 Old Chinese rime groups
 

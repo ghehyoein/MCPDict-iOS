@@ -45,9 +45,21 @@ struct RimeIndex {
     }
 }
 
+enum RimeCategory: String, CaseIterable {
+    case historical = "通語歷史音"
+    case regional = "地方韻書"
+    case ancient = "上古韻部"
+
+    var books: [String] {
+        switch self {
+        case .historical: return ["廣韻", "集韻", "平水韻", "蒙古字韻", "中原音韻", "西儒耳目資"]
+        case .regional: return ["分韻撮要", "荆音韻彙", "蘇州評彈音韻"]
+        case .ancient: return ["王力", "李方桂", "鄭張尚芳", "古音匯纂"]
+        }
+    }
+}
+
 struct RimeOverview: View {
-    static let books = ["廣韻", "切韻正心", "集韻", "平水韻", "蒙古字韻", "中原音韻", "西儒耳目資", "分韻撮要", "荆音韻彙", "蘇州評彈音韻"]
-    static let ancient = ["王力", "李方桂", "鄭張尚芳", "古音匯纂"]
     @State private var book = "廣韻"
     @State private var input = ""
     @State private var submitted = ""
@@ -56,14 +68,13 @@ struct RimeOverview: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack {
-                Text(ui(Self.ancient.contains(book) ? "上古韻部" : "韻書"))
+                Text(ui(RimeCategory.allCases.first { $0.books.contains(book) }?.rawValue ?? "韻書"))
                 Spacer()
                 Picker(ui("韻書"), selection: $book) {
-                    Section(ui("韻書")) {
-                        ForEach(Self.books, id: \.self) { Text($0).tag($0) }
-                    }
-                    Section(ui("上古韻部")) {
-                        ForEach(Self.ancient, id: \.self) { Text($0).tag($0) }
+                    ForEach(RimeCategory.allCases, id: \.self) { category in
+                        Section(ui(category.rawValue)) {
+                            ForEach(category.books, id: \.self) { Text($0).tag($0) }
+                        }
                     }
                 }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("rimeBook")
             }.padding(.horizontal)
