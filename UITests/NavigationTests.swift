@@ -80,6 +80,36 @@ final class NavigationTests: XCTestCase {
         chooseClassification(app, "地圖集二分區")
     }
 
+    @MainActor func testSimulatedPronunciationToggle() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection", "--notebook-list-fixture"]
+        app.launch()
+        let speaker = app.buttons.matching(NSPredicate(format: "label == %@", "播放模擬發音")).firstMatch
+        let control = app.switches.matching(identifier: "ipaPlaybackToggle").firstMatch
+        let settings = app.tabBars.buttons["設定"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        tab(app, "生字本").tap()
+        XCTAssertTrue(speaker.waitForExistence(timeout: 10))
+        settings.tap()
+        reveal(control, in: app)
+        XCTAssertEqual(control.value as? String, "1")
+        flipSwitch(control)
+        tab(app, "生字本").tap()
+        XCTAssertTrue(app.segmentedControls["notebookCategory"].waitForExistence(timeout: 8))
+        XCTAssertFalse(speaker.exists)
+
+        app.terminate()
+        app.launchArguments = ["--ui-fixture", "--notebook-list-fixture"]
+        app.launch()
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        reveal(control, in: app)
+        XCTAssertEqual(control.value as? String, "0")
+        flipSwitch(control)
+        tab(app, "生字本").tap()
+        XCTAssertTrue(speaker.waitForExistence(timeout: 10))
+    }
+
     @MainActor func testThreeIndependentFontSliders() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-fixture", "--reset-selection"]; app.launch()

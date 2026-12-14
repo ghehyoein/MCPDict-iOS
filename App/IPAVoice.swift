@@ -2,6 +2,23 @@ import AVFoundation
 import SwiftUI
 import WebKit
 
+// Observe the preference once at the root, even for thousands of result rows.
+enum IPAPlayback: EnvironmentKey {
+    static let preferenceKey = "ipaPlaybackEnabled"
+    static let defaultValue = true
+
+    static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: preferenceKey) as? Bool ?? defaultValue
+    }
+}
+
+extension EnvironmentValues {
+    var ipaPlaybackEnabled: Bool {
+        get { self[IPAPlayback.self] }
+        set { self[IPAPlayback.self] = newValue }
+    }
+}
+
 struct IPARequest: Hashable, Codable {
     var ipa: String
     var table = ""
@@ -63,9 +80,10 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate, AV
 
     func play(_ request: IPARequest) {
         cancelPlayback()
+        guard IPAPlayback.isEnabled() else { return }
         let token = playback
         synthesize(request) { [weak self] data in
-            guard let self, token == self.playback else { return }
+            guard let self, token == self.playback, IPAPlayback.isEnabled() else { return }
             self.hint?.removeFromSuperview()
             if let data, self.playMedia(data) { return }
             self.status("暫時無法模擬此讀音")
@@ -259,21 +277,24 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate, AV
 }
 
 struct IPAPlayButton: View {
+    @Environment(\.ipaPlaybackEnabled) private var enabled
     let request: IPARequest
     var compact = false
 
     var body: some View {
-        Button { IPAVoice.shared.play(request) } label: {
-            Image(systemName: "speaker.wave.2.fill")
-                .font(compact ? .caption2 : .subheadline)
-                .foregroundStyle(AppAccent.color)
-                .frame(minWidth: compact ? 20 : 28, minHeight: compact ? 22 : 30)
-                .contentShape(Rectangle())
+        if enabled {
+            Button { IPAVoice.shared.play(request) } label: {
+                Image(systemName: "speaker.wave.2.fill")
+                    .font(compact ? .caption2 : .subheadline)
+                    .foregroundStyle(AppAccent.color)
+                    .frame(minWidth: compact ? 20 : 28, minHeight: compact ? 22 : 30)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("ipaPlay")
+            .accessibilityLabel(ui("播放模擬發音"))
+            .accessibilityValue(request.preferred.isEmpty ? request.ipa : request.preferred)
         }
-        .buttonStyle(.borderless)
-        .accessibilityIdentifier("ipaPlay")
-        .accessibilityLabel(ui("播放模擬發音"))
-        .accessibilityValue(request.preferred.isEmpty ? request.ipa : request.preferred)
     }
 }
 

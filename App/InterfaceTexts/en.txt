@@ -1813,5 +1813,8 @@ Synthesizing pronunciation…
 [暫時無法模擬此讀音]
 Unable to synthesize this pronunciation
 
+[模擬發音]
+Synthesized pronunciation
+
 [播放模擬發音]
 Play synthesized pronunciation

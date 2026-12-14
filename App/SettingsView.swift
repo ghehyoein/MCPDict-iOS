@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SettingsView: View {
+    @Binding var ipaPlaybackEnabled: Bool
     @EnvironmentObject var model: AppModel
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("uiLanguage") private var uiLanguage = "hant"
@@ -38,6 +39,10 @@ struct SettingsView: View {
                     sizeSlider("地圖語言點", $mapSize, range: 5...25, identifier: "mapSizeSlider", sample: 0)
                     sizeSlider("地圖搜索結果", $readingSize, range: 5...25, identifier: "mapReadingSlider", sample: 1)
                     sizeSlider("顯示介面", $fontSize, range: 14...26, identifier: "fontSizeSlider", sample: 2)
+                }
+                Section {
+                    Toggle(ui("模擬發音"), isOn: $ipaPlaybackEnabled)
+                        .accessibilityIdentifier("ipaPlaybackToggle")
                 }
                 Section(ui("界面外觀")) {
                     option(ui("跟隨系統"), value: "system", selection: $appearance)

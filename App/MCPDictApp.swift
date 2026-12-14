@@ -189,7 +189,7 @@ final class AppModel: ObservableObject {
             installed = TableInstallation(catalogVersion: "ui-test", tables: fixture.tables, databaseFile: nil)
             languages = fixture.tables.map(\.name)
             if ProcessInfo.processInfo.arguments.contains("--reset-selection") {
-                for key in [CharacterSearchRange.preferenceKey, "resultArrangement", "favoriteAction", FavoritePreferences.defaultsKey, ReferencePreferences.key, OnlineDictionaryPreferences.key, ReadingFormatPreferences.key, ComparisonPalette.key, "autoClearCache", "longTextFormat", "longTextLanguage", "gameLanguage", "glyphStandard", "notebookCategory", "notebookCategories", "colorScheme", AppTypography.interfaceKey, AppTypography.mapKey, AppTypography.readingKey] { UserDefaults.standard.removeObject(forKey: key) }
+                for key in [IPAPlayback.preferenceKey, CharacterSearchRange.preferenceKey, "resultArrangement", "favoriteAction", FavoritePreferences.defaultsKey, ReferencePreferences.key, OnlineDictionaryPreferences.key, ReadingFormatPreferences.key, ComparisonPalette.key, "autoClearCache", "longTextFormat", "longTextLanguage", "gameLanguage", "glyphStandard", "notebookCategory", "notebookCategories", "colorScheme", AppTypography.interfaceKey, AppTypography.mapKey, AppTypography.readingKey] { UserDefaults.standard.removeObject(forKey: key) }
                 for namespace in ["dictionary", "map", "downloads", "games", "longText"] {
                     selectionCache.defaults.removeObject(forKey: "languageSelection." + namespace)
                     selectionCache.defaults.removeObject(forKey: "selectionMode." + namespace)
@@ -315,7 +315,7 @@ final class AppModel: ObservableObject {
     }
     func resetSettings() {
         let defaults = selectionCache.defaults
-        let keys = ["appearance", "uiLanguage", "glyphStandard", "gameLanguage", AppTypography.interfaceKey, AppTypography.mapKey,
+        let keys = [IPAPlayback.preferenceKey, "appearance", "uiLanguage", "glyphStandard", "gameLanguage", AppTypography.interfaceKey, AppTypography.mapKey,
                     AppTypography.readingKey, "toneStyle", "pitchStyle", "colorScheme", "dictionaryPalette",
                     "mapPalette", "wordSpelling", "mergeNoteResults", "uniqueSchemeRows", "dictionaryCompact", "baseMapStyle", "resultArrangement", CharacterSearchRange.preferenceKey, "preferredMapApp", ReferencePreferences.key, OnlineDictionaryPreferences.key, ReadingFormatPreferences.key, ComparisonPalette.key, "autoClearCache", "longTextFormat", "longTextLanguage"]
         let prefixes = ["languageSelection.", "selectionMode.", "grouping.", "roles.", "regionNode.", "island.", "history.", "islandMode.", "historyMode.", "transitions."]
@@ -590,6 +590,7 @@ private struct ResettableTabContent<Content: View>: View {
 }
 
 struct RootView: View {
+    @AppStorage(IPAPlayback.preferenceKey) private var ipaPlaybackEnabled = IPAPlayback.defaultValue
     @EnvironmentObject var model: AppModel
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("uiLanguage") private var uiLanguage = "hant"
@@ -610,7 +611,11 @@ struct RootView: View {
             ResettableTabContent(revision: pageIdentity) { FavoritesView() }.tag(1).tabItem { Label(ui("生字本"), systemImage: "star") }
             ResettableTabContent(revision: pageIdentity) { DialectMapView() }.tag(2).tabItem { Label(ui("地圖"), systemImage: "map") }
             ResettableTabContent(revision: pageIdentity) { ToolsHomeView() }.tag(3).tabItem { Label(ui("工具"), systemImage: "wrench.and.screwdriver") }
-            ResettableTabContent(revision: pageIdentity) { SettingsView() }.tag(4).tabItem { Label(ui("設定"), systemImage: "gearshape") }
+            ResettableTabContent(revision: pageIdentity) { SettingsView(ipaPlaybackEnabled: $ipaPlaybackEnabled) }.tag(4).tabItem { Label(ui("設定"), systemImage: "gearshape") }
+        }
+        .environment(\.ipaPlaybackEnabled, ipaPlaybackEnabled)
+        .onChange(of: ipaPlaybackEnabled) { _, enabled in
+            if !enabled { IPAVoice.shared.stop() }
         }
         .environmentObject(model.languageSelection)
         .environmentObject(model.customPalette)

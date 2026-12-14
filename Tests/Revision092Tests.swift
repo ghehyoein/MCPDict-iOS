@@ -33,6 +33,9 @@ final class Revision092Tests: XCTestCase {
         model.favorites = [SavedReading(reading: reading)]
         let installed = TableInstallation(catalogVersion: "test", tables: UITestFixtures.catalog.tables, databaseFile: "existing.db")
         model.installed = installed
+        XCTAssertTrue(IPAPlayback.isEnabled(in: defaults))
+        defaults.set(false, forKey: IPAPlayback.preferenceKey)
+        XCTAssertFalse(IPAPlayback.isEnabled(in: defaults))
         defaults.set("direct", forKey: "favoriteAction")
         defaults.set(25, forKey: AppTypography.mapKey)
         defaults.set("dictionary", forKey: "colorScheme")
@@ -40,6 +43,7 @@ final class Revision092Tests: XCTestCase {
         model.languageSelection.roles = [.maintainer]
         model.languageSelection.flags.history = true
         model.resetSettings()
+        XCTAssertTrue(IPAPlayback.isEnabled(in: defaults))
         XCTAssertEqual(model.favorites.count, 1)
         XCTAssertEqual(model.installed?.databaseFile, "existing.db")
         XCTAssertEqual(defaults.string(forKey: "favoriteAction"), "direct")

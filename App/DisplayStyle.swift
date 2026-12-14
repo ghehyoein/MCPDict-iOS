@@ -165,6 +165,7 @@ struct PronunciationView: View {
     var scrollable = true
     var wrapReadings = false
     var showsPlayback = false
+    @Environment(\.ipaPlaybackEnabled) private var ipaPlaybackEnabled
     @AppStorage(ReadingFormatPreferences.key) private var formats = ""
     @AppStorage("toneStyle") private var style = "baSheng"
     @AppStorage("pitchStyle") private var pitch = "curve"
@@ -190,7 +191,7 @@ struct PronunciationView: View {
         let _ = formats
         let parts = ToneDisplay.parts(raw, table: table, style: style, pitchStyle: pitch)
         return HStack(spacing: 3) {
-            if showsPlayback && parts.contains(where: { $0.spokenForm != nil }) {
+            if showsPlayback && ipaPlaybackEnabled && parts.contains(where: { $0.spokenForm != nil }) {
                 // Keep a distinct playback target for each displayed reconstruction.
                 ForEach(parts) { part in
                     formatted([part])
@@ -200,7 +201,7 @@ struct PronunciationView: View {
                 }
             } else {
                 formatted(parts)
-                if showsPlayback && !raw.isEmpty { IPAPlayButton(request: IPARequest(raw, table: table)) }
+                if showsPlayback && ipaPlaybackEnabled && !raw.isEmpty { IPAPlayButton(request: IPARequest(raw, table: table)) }
             }
         }.fixedSize(horizontal: true, vertical: false)
     }
