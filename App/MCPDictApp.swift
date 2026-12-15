@@ -719,15 +719,18 @@ struct SearchView: View {
             List {
                 Group {
                 Section {
-                    if !compact { LookupModes(mode: $model.mode) }
-                    HStack {
-                        TextField(model.mode.prompt, text: $model.query).queryInputBox()
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                            .focused($searchFocused).onSubmit { submitQuery() }
-                        ReadingMarkerHelpButton()
-                        QueryButton { submitQuery() }
-                    }.queryHistoryAnchor("dictionary")
-                    if !compact { LanguageSelectionPanel(tables: model.installed?.tables ?? [], names: Binding(get: { model.selectedLanguageNames }, set: { model.selectLanguages($0) }), state: selector, entryID: "dictionaryLanguageSelection", finished: { if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { submitQuery() } }) }
+                    // Use the map's spacing once, without List insets between controls.
+                    VStack(spacing: 8) {
+                        if !compact { LookupModes(mode: $model.mode) }
+                        HStack {
+                            TextField(model.mode.prompt, text: $model.query).queryInputBox()
+                                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                                .focused($searchFocused).onSubmit { submitQuery() }
+                            ReadingMarkerHelpButton()
+                            QueryButton { submitQuery() }
+                        }.queryHistoryAnchor("dictionary")
+                        if !compact { LanguageSelectionPanel(tables: model.installed?.tables ?? [], names: Binding(get: { model.selectedLanguageNames }, set: { model.selectLanguages($0) }), state: selector, entryID: "dictionaryLanguageSelection", finished: { if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { submitQuery() } }) }
+                    }
                 }
                 if model.searching { ProgressView(ui("查詢中…")) }
                 if model.updating { ProgressView(ui(model.status)) }

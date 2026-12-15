@@ -277,7 +277,11 @@ extension ToolsNavigationTests {
         field.typeText("東")
         app.buttons["rimeLookup"].tap()
         XCTAssertTrue(app.staticTexts["比對條件"].waitForExistence(timeout: 12))
-        XCTAssertTrue(app.staticTexts["通語歷史音"].exists)
+        XCTAssertTrue(app.staticTexts["歷史音"].exists)
+        let overview = XCTAttachment(screenshot: app.screenshot())
+        overview.name = "rime-history"
+        overview.lifetime = .keepAlways
+        add(overview)
         app.buttons["rimeBook"].tap()
         XCTAssertFalse(app.buttons["切韻正心"].exists)
         XCTAssertTrue(app.buttons["荆音韻彙（宜興）"].exists)

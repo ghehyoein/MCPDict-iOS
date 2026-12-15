@@ -46,7 +46,7 @@ struct RimeIndex {
 }
 
 enum RimeCategory: String, CaseIterable {
-    case historical = "通語歷史音"
+    case historical = "歷史音"
     case regional = "地方韻書"
     case ancient = "上古韻部"
 
