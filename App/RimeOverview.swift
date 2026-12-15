@@ -23,10 +23,16 @@ enum RimeCategory: String, CaseIterable {
     }
 }
 
+// A second submit of the same text must recenter both lists after manual browsing.
+private struct RimeQuery {
+    let id = UUID()
+    let word: String
+}
+
 struct RimeOverview: View {
     @State private var book = "廣韻"
     @State private var input = ""
-    @State private var submitted = ""
+    @State private var query = RimeQuery(word: "")
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -49,30 +55,30 @@ struct RimeOverview: View {
                     .textFieldStyle(.roundedBorder).focused($focused).autocorrectionDisabled()
                     .onSubmit(submit).accessibilityIdentifier("rimeInput")
                 Button(ui("查詢"), action: submit).accessibilityIdentifier("rimeLookup")
-                if !submitted.isEmpty {
+                if !query.word.isEmpty {
                     Button(ui("清除")) { input = ""; submit() }
                 }
             }.padding(.horizontal)
-            RimeBrowser(book: book, submitted: $submitted).id(book)
+            RimeBrowser(book: book, query: query).id(book)
         }.appPageStyle().navigationTitle(ui("韻書總覽")).navigationBarTitleDisplayMode(.inline)
     }
 
     private func submit() {
         focused = false
-        submitted = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        query = RimeQuery(word: input.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 }
 
 private struct RimeBrowser: View {
     let book: String
-    @Binding var submitted: String
+    let query: RimeQuery
     @State private var index: RimeIndex?
     @State private var failure: String?
 
     var body: some View {
         Group {
             if let index {
-                RimeColumns(index: index, submitted: $submitted)
+                RimeColumns(index: index, query: query)
             } else if let failure {
                 Text(failure)
             } else {
@@ -99,7 +105,7 @@ private struct RimeBrowser: View {
 
 private struct RimeColumns: View {
     let index: RimeIndex
-    @Binding var submitted: String
+    let query: RimeQuery
     @State private var heading = 0
     @State private var initial = ""
     @State private var readings = [RimeLocation]()
@@ -111,7 +117,7 @@ private struct RimeColumns: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            if !submitted.isEmpty { reverseBar }
+            if !query.word.isEmpty { reverseBar }
             GeometryReader { geometry in
                 let wide = geometry.size.width >= 850
                 let locations = index.locations(heading, initial: initial)
@@ -119,8 +125,8 @@ private struct RimeColumns: View {
                     HStack(spacing: 0) {
                         directory
                             .frame(width: min(155, max(76, geometry.size.width * 0.21)))
-                            .onChange(of: target, initial: true) {
-                                if let target { sidebar.scrollTo(target.heading, anchor: .center) }
+                            .onChange(of: jump, initial: true) {
+                                if let target, jump == target { sidebar.scrollTo(target.heading, anchor: .center) }
                             }
                         Divider()
                         VStack(spacing: 0) {
@@ -134,7 +140,7 @@ private struct RimeColumns: View {
                             Divider()
                             if let location = detail ?? locations.first {
                                 RimeDetail(index: index, locations: locations, start: location,
-                                           highlight: submitted, inline: true) { detail = $0 }
+                                           highlight: query.word, inline: true) { detail = $0 }
                                     .id(location)
                                     .frame(width: geometry.size.width * 0.41)
                             }
@@ -143,14 +149,14 @@ private struct RimeColumns: View {
                 }
             }
         }
-        .onChange(of: submitted, initial: true) {
-            readings = submitted.isEmpty ? [] : index.readings(submitted)
+        .onChange(of: query.id, initial: true) {
+            readings = query.word.isEmpty ? [] : index.readings(query.word)
             if let first = readings.first { locate(first) }
             else { target = nil }
         }
         .navigationDestination(item: $pushed) { location in
             RimeDetail(index: index, locations: index.locations(location.heading, initial: initial),
-                       start: location, highlight: submitted, inline: false) { _ in }
+                       start: location, highlight: query.word, inline: false) { _ in }
         }
         .sheet(item: $comparison) { location in
             if let gy = index[location].guangyun {
@@ -255,6 +261,7 @@ private struct RimeColumns: View {
             if !initials.isEmpty {
                 Picker(ui("聲母"), selection: Binding(get: { initial }, set: { value in
                     initial = value
+                    if let target, !value.isEmpty, index[target].initial != value { self.target = nil }
                     detail = nil
                     jump = index.locations(heading, initial: value).first
                 })) {

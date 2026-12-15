@@ -1,4 +1,4 @@
-上古韻部（字頭及韻部欄，略去無韻部的記錄）
+上古韻部（字頭、韻部、聲母、韻母及備註，略去無韻部的記錄）
 中央研究院小學堂・漢字古今音資料庫，先秦王力系統、李方桂系統
 https://xiaoxue.iis.sinica.edu.tw/ccrdata/file/ccr01_shangguyin_data_xlsx.zip
 CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
@@ -6,7 +6,7 @@ CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
 https://github.com/direct-phonology/rephon/tree/18f065d64892d81566fb4133a3a66dbfe25c81f3/data/raw
 
 其他原表見 osfans/MCPDict tools/tables 及 Upstream-LICENSE.txt。
-蒙古字韻（韻部、聲調、字頭）
+蒙古字韻（小韻號、韻部、八思巴字、聲調、字頭、釋義、注釋）
 https://github.com/nk2028/menggu-ziyun-data/tree/9e4bc2d2f80e919929238a70c07f4dd730d86a6f
 沈鍾偉《蒙古字韻》集校，unt 修訂
 MIT License

@@ -278,6 +278,10 @@ extension ToolsNavigationTests {
         app.buttons["rimeLookup"].tap()
         let compare = app.buttons["rimeCompare"]
         XCTAssertTrue(compare.waitForExistence(timeout: 12))
+        app.buttons["rimeSidebar-1"].tap()
+        XCTAssertTrue(app.buttons["rimeEntry-1-0-0"].waitForExistence(timeout: 5))
+        app.buttons["rimeLookup"].tap()
+        XCTAssertTrue(app.buttons["rimeEntry-0-0-0"].waitForExistence(timeout: 5))
         compare.tap()
         XCTAssertTrue(app.switches.firstMatch.waitForExistence(timeout: 5))
         app.buttons["完成"].tap()
@@ -344,5 +348,34 @@ extension ToolsNavigationTests {
         XCTAssertTrue(first.waitForExistence(timeout: 10))
         first.tap()
         XCTAssertTrue(app.staticTexts["都籠切"].waitForExistence(timeout: 6))
+    }
+}
+
+extension ToolsNavigationTests {
+    @MainActor func testRimeLookupScrollsBothColumnsOffscreen() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection"]
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["工具"].waitForExistence(timeout: 20))
+        app.tabBars.buttons["工具"].tap()
+        app.buttons["韻書總覽"].tap()
+        let field = app.textFields["rimeInput"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("法")
+        app.buttons["rimeLookup"].tap()
+        let sidebar = app.buttons["rimeSidebar-15"]
+        let target = app.buttons["rimeEntry-15-4-1"]
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 8))
+        XCTAssertTrue(target.waitForExistence(timeout: 8))
+        XCTAssertTrue(sidebar.isHittable)
+        XCTAssertTrue(target.isHittable)
+        let columns = XCTAttachment(screenshot: app.screenshot())
+        columns.name = "rime-locate"
+        columns.lifetime = .keepAlways
+        add(columns)
+        target.tap()
+        XCTAssertTrue(app.staticTexts["rimeHead"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["rimeHead"].label, "法")
     }
 }
