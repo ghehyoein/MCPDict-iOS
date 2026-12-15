@@ -12,6 +12,11 @@ final class DictionarySpacingTests: XCTestCase {
         let languages = app.buttons["dictionaryLanguageSelection"]
         let modes = app.segmentedControls.firstMatch
         XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 45))
+        languages.tap()
+        XCTAssertTrue(app.buttons["selectAllLanguages"].waitForExistence(timeout: 10))
+        app.buttons["selectAllLanguages"].tap()
+        app.buttons["finishLanguages"].tap()
+        XCTAssertTrue(app.buttons["finishLanguages"].waitForNonExistence(timeout: 5))
         let empty = XCTAttachment(screenshot: app.screenshot())
         empty.name = "dictionary-empty"
         empty.lifetime = .keepAlways
@@ -26,6 +31,9 @@ final class DictionarySpacingTests: XCTestCase {
         field.typeText("中")
         app.buttons["查询"].tap()
         XCTAssertTrue(app.textViews["dictionaryHeadword"].waitForExistence(timeout: 15))
+        let reading = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "dictionary-reading-")).firstMatch
+        XCTAssertTrue(reading.waitForExistence(timeout: 15))
         XCTAssertEqual(languages.frame.minY - modes.frame.maxY, span, accuracy: 2)
         let result = XCTAttachment(screenshot: app.screenshot())
         result.name = "dictionary-result"
