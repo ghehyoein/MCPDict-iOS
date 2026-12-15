@@ -22,7 +22,8 @@ def build_guangyun(checkout, output):
                 groups[key] = dict(number=number, title=title, fanqie=fanqie,
                                    position=position, she=row["攝"], rhyme=rhyme, initial=initial,
                                    openness=openness, division=division, subclass=subclass,
-                                   tone=tone, characters=[])
+                                   tone=tone, characters=[], notes=[])
             groups[key]["characters"].append(row["字頭"])
+            groups[key]["notes"].append(row["釋義"])
     (output / "guangyun-overview.json").write_text(
         json.dumps(list(groups.values()), ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

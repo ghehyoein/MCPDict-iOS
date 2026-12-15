@@ -16,15 +16,27 @@ class Book:
     def __init__(self):
         self.headings = {}
 
-    def add(self, name, characters, section=""):
+    def add(self, name, characters, section="", *, initial="", caption="", head="", note="", source=None):
+        # The source key distinguishes identically labelled groups. Preserve
+        # independent readings and keep each gloss next to its own headword.
         if not name:
             return
+        key = (initial or "", caption or "", head, source)
         for char in characters:
             if char and char != "□":
-                self.headings.setdefault(name, {}).setdefault(section, {})[char] = None
+                groups = self.headings.setdefault(name, {}).setdefault(section, {})
+                notes = groups.setdefault(key, {}).setdefault(char, [])
+                if note and note not in notes:
+                    notes.append(note)
+
+    @staticmethod
+    def entries(groups):
+        for (initial, caption, head, _), chars in groups.items():
+            glosses = ["\n".join(notes) for notes in chars.values()] if any(chars.values()) else []
+            yield [initial, caption, list(chars), glosses, head]
 
     def data(self):
-        return [[name, [[section, list(chars)] for section, chars in sections.items()]]
+        return [[name, [[section, list(self.entries(groups))] for section, groups in sections.items()]]
                 for name, sections in self.headings.items()]
 
 
@@ -46,17 +58,18 @@ def refresh_external():
     ]:
         sheet = openpyxl.load_workbook(fetch(root + quote(file), digest), read_only=True).active
         rows = iter(sheet.values)
-        assert next(rows)[1:3] == ('字', '韻部')
+        assert next(rows)[1:6] == ('字', '韻部', '聲母', '韻母', '備註')
         book = Book()
-        for _, char, heading, *_ in rows:
-            book.add(heading, [char])
+        for _, char, heading, initial, final, note in rows:
+            book.add(heading, [char], initial=initial, caption=final, note=note)
         sources[name] = book.data()
 
     url = 'https://raw.githubusercontent.com/nk2028/menggu-ziyun-data/9e4bc2d2f80e919929238a70c07f4dd730d86a6f/data.tsv'
     table = fetch(url, 'ecd0e014d597b67212186c3e84ec6732ece52c035be80f3c47b314fe3415aa65')
     book = Book()
     for row in csv.DictReader(io.TextIOWrapper(table, encoding='utf8'), delimiter='\t'):
-        book.add(row['韻部'], [row['字頭']], row['聲調'])
+        book.add(row['韻部'], [row['字頭']], row['聲調'], source=row['小韻號'],
+                 caption=row['八思巴字'], note='\n'.join(filter(None, [row['釋義'], row['注釋']])))
     sources['蒙古字韻'] = book.data()
     EXTERNAL.write_text(json.dumps(sources, ensure_ascii=False, separators=(',', ':')), encoding='utf8')
 
@@ -80,34 +93,47 @@ def build_rime_books(checkout, output):
         return books.setdefault(title, Book())
 
     for row in rows('廣韻.tsv'):
-        book('平水韻').add(row[6], han(row[1]), row[5])
+        book('平水韻').add(row[6], han(row[1]), row[5], initial=row[2][0], source=row[0],
+                       caption=row[7], note=row[-1])
     title = None
-    for line in (data / '集韻.md').read_text().splitlines():
+    for n, line in enumerate((data / '集韻.md').read_text(encoding='utf8').splitlines()):
         if line.startswith('# '):
             tone = line.split()[2][0]
             title = None
         elif line.startswith('## '):
+            group, caption = n, ''
             title = None if line.startswith('## 韻例') else tone + '聲' + line[3:].split('`')[0]
+        elif title and line.startswith('### '):
+            group, caption = n, line[4:].split()[0]
         elif title and not line.startswith('#') and line.endswith('`'):
-            book('集韻').add(title, han(line.split('`')[0]))
+            words, _, note = line[:-1].partition('`')
+            book('集韻').add(title, han(words), caption=caption, note=note, source=group)
     for row in rows('中原音韻.tsv'):
-        book('中原音韻').add(row[3][:2], han(row[1]), row[3][2:] + ' · ' + row[4])
+        book('中原音韻').add(row[3][:2], han(row[1]), row[3][2:] + ' · ' + row[4],
+                         initial=row[2], head=row[0], note='\n'.join(filter(None, row[10:12])))
     for row in rows('《分韻撮要》擬音及粵拼(壁魚本)-KC-2026.7.4.tsv'):
-        book('分韻撮要').add(row[2], han(row[0]), row[4])
-    for row in rows('西儒耳目資·列音韻譜.tsv'):
+        book('分韻撮要').add(row[2], han(row[0]), row[4], initial=row[1], head=row[3], note=row[5])
+    for n, row in enumerate(rows('西儒耳目資·列音韻譜.tsv')):
         if len(row) >= 7 and row[0].isdigit():
-            book('西儒耳目資').add('攝 ' + row[0], han(row[5] + row[6]))
+            fanqie = ''.join(row[3:5])
+            caption = ' · '.join(filter(None, (row[2], fanqie + '切' if fanqie else '')))
+            for field in (5, 6):
+                book('西儒耳目資').add('攝 ' + row[0], han(row[field]), initial=row[1], caption=caption,
+                                   note='半圈字' if field == 6 else '', source=n)
     jing = book('荆音韻彙')
     for row in rows('../output/1792宜興.tsv'):
-        for match in re.finditer('〚.(.)(.*?)〛', row[1]):
-            jing.add(match[1], [row[0]], match[2])
+        for match in re.finditer('〚(.)(.)(.*?)〛', row[1]):
+            jing.add(match[2], [row[0]], match[3], initial=match[1], note=row[2], caption=row[1].split('〚')[0])
     jing.headings = {k: jing.headings[k] for k in '音隨泉更何法畫一翻查諸聲要宜諧俗從吾方言求而各得'}
-    for row in rows('苏州评弹音韵.tsv'):
+    for n, row in enumerate(rows('苏州评弹音韵.tsv')):
         if len(row) >= 4:
-            book('蘇州評彈音韻').add(row[1], han(row[3]))
+            # Parentheses qualify the immediately preceding character.
+            for item in re.finditer(r'([^()])((?:\([^()]*\))*)', row[3]):
+                book('蘇州評彈音韻').add(row[1], han(item[1]), caption=' · '.join(filter(None, (row[2], row[0]))),
+                                     note=item[2], source=n)
     for line in (data / 'DrienghTriang.txt').read_text().splitlines()[1:]:
         row = line.split(' ')  # Empty columns must survive.
-        book('鄭張尚芳').add(row[10], [row[0]], row[11])
+        book('鄭張尚芳').add(row[10], [row[0]], row[11], caption=row[12], note=row[16])
     for row in rows('古音匯纂.tsv', skip=False):
         # Variant spellings can precede the numbered readings. Keep each
         # explicit heading in the header, never extract from later citations.
@@ -115,11 +141,11 @@ def build_rime_books(checkout, output):
             if field.startswith(('▲', '　', '△')):
                 break
             for heading in re.findall(r'([東冬蒸侵支歌微脂之幽魚侯文真元談耕錫宵陽屋緝月葉質職藥覺鐸物漁鱼候])部', field):
-                book('古音匯纂').add(heading, [row[0]])
+                book('古音匯纂').add(heading, [row[0]], source=row[0], note=field)
     result = {title: b.data() for title, b in books.items()}
     result.update(json.loads(EXTERNAL.read_text(encoding='utf8')))
     for title, groups in result.items():
-        print(title, len(groups), sum(len(chars) for _, sections in groups for _, chars in sections))
+        print(title, len(groups), sum(len(item[2]) for _, sections in groups for _, items in sections for item in items))
         (output / ('rimes-' + title + '.json')).write_text(
             json.dumps(groups, ensure_ascii=False, separators=(',', ':')), encoding='utf8')
 

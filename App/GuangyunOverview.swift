@@ -1,4 +1,4 @@
-import SwiftUI
+import Foundation
 
 enum GyField: String, CaseIterable {
     case she = "攝", rhyme = "韻", initial = "聲母", openness = "開合", division = "等", subclass = "重紐", tone = "聲調"
@@ -6,9 +6,12 @@ enum GyField: String, CaseIterable {
 
 struct GyGroup: Decodable, Identifiable {
     let number, title, fanqie, position, she, rhyme, initial, openness, division, subclass, tone: String
-    let characters: [String]
+    let characters, notes: [String]
     var id: [String] { [number, position, title, fanqie, she] }
     var label: String { [characters.first ?? "", fanqie, position].joined(separator: " · ") }
+    func matches(_ reading: GyGroup, fields: Set<GyField>) -> Bool {
+        fields.allSatisfy { value($0) == reading.value($0) }
+    }
     func value(_ field: GyField) -> String {
         switch field {
         case .she: return she
@@ -43,104 +46,21 @@ struct GyIndex {
         var seen = Set<String>()
         return strings.filter { seen.insert($0).inserted }
     }
-    static func load() throws -> Self {
+    static func loadGroups() throws -> [GyGroup] {
         guard let url = Bundle.main.url(forResource: "guangyun-overview", withExtension: "json", subdirectory: "BundledTables") else {
             throw CocoaError(.fileNoSuchFile)
         }
-        return try Self(groups: JSONDecoder().decode([GyGroup].self, from: Data(contentsOf: url)))
+        return try JSONDecoder().decode([GyGroup].self, from: Data(contentsOf: url))
+    }
+    static func load() throws -> Self {
+        try Self(groups: loadGroups())
     }
     func matching(_ reading: GyGroup, fields: Set<GyField>) -> [GyGroup] {
-        groups.filter { group in fields.allSatisfy { group.value($0) == reading.value($0) } }
+        groups.filter { $0.matches(reading, fields: fields) }
     }
     func readings(_ word: String) -> [Int] {
         if let exact = byCharacter[word] { return exact }
         guard word.count == 1 else { return [] }
         return Set(CharacterVariants.pickerChoices(word).flatMap { byCharacter[$0] ?? [] }).sorted()
-    }
-}
-
-struct GuangyunOverview: View {
-    @State private var index: GyIndex?
-    @State private var error = ""
-    @State private var she = ""
-    let submitted: String
-    @State private var readings = [Int]()
-    @State private var selected = 0
-    @State private var fields = Set(GyField.allCases)
-
-    var body: some View {
-        List {
-            if let index {
-                if submitted.isEmpty { browse(index) } else { reverse(index) }
-            } else if error.isEmpty { ProgressView() } else { Text(error) }
-        }.appPageStyle()
-        .onChange(of: submitted) { if let index { search(index) } }
-        .onChange(of: index != nil) { if let index { search(index) } }
-        .task {
-            guard index == nil else { return }
-            do {
-                let loaded = try await Task.detached { try GyIndex.load() }.value
-                guard !Task.isCancelled else { return }
-                she = loaded.sheOrder.first ?? ""; index = loaded
-            } catch { self.error = error.localizedDescription }
-        }
-    }
-
-    private func search(_ index: GyIndex) {
-        readings = index.readings(submitted)
-        selected = readings.first ?? 0
-        fields = Set(GyField.allCases)
-    }
-
-    @ViewBuilder private func browse(_ index: GyIndex) -> some View {
-        ScrollView(.horizontal) {
-            HStack {
-                ForEach(index.sheOrder, id: \.self) { name in
-                    Button(name) { she = name }.buttonStyle(.bordered)
-                        .tint(name == she ? AppAccent.color : .gray)
-                }
-            }
-        }
-        let groups = index.groups.filter { $0.she == she }
-        let byRhyme = Dictionary(grouping: groups, by: \.rhyme)
-        ForEach(GyIndex.ordered(groups.map(\.rhyme)), id: \.self) { rhyme in
-            Section {
-                headingRows(byRhyme[rhyme] ?? [])
-            } header: { Text(ui("韻") + " · " + rhyme) }
-        }
-    }
-
-    @ViewBuilder private func headingRows(_ groups: [GyGroup]) -> some View {
-        let byHeading = Dictionary(grouping: groups, by: \.title)
-        ForEach(GyIndex.ordered(groups.map(\.title)), id: \.self) { title in
-            Text(title).font(.headline).foregroundStyle(AppAccent.color)
-            ForEach(byHeading[title] ?? []) { group in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(group.label).font(.subheadline.weight(.semibold))
-                    Text(group.characters.joined(separator: " ")).textSelection(.enabled)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private func reverse(_ index: GyIndex) -> some View {
-        if readings.isEmpty { Text(ui("廣韻未收此字")) }
-        else {
-            Picker(ui("音韻地位"), selection: $selected) {
-                ForEach(readings, id: \.self) { i in Text(index.groups[i].label).tag(i) }
-            }
-            let reading = index.groups[selected]
-            Section(ui("比對條件")) {
-                ForEach(GyField.allCases, id: \.self) { field in
-                    Toggle(isOn: Binding(get: { fields.contains(field) }, set: { enabled in
-                        if enabled { fields.insert(field) } else { fields.remove(field) }
-                    })) {
-                        HStack { Text(ui(field.rawValue)); Spacer(); Text(reading.value(field).isEmpty ? "—" : reading.value(field)) }
-                    }
-                }
-            }
-            let matches = index.matching(reading, fields: fields)
-            headingRows(matches)
-        }
     }
 }

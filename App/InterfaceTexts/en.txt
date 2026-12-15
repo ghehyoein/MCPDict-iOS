@@ -1815,3 +1815,24 @@ Synthesized pronunciation
 
 [播放模擬發音]
 Play synthesized pronunciation
+
+[全部聲母]
+All initials
+
+[小韻詳情]
+Homophone group
+
+[韻部詳情]
+Rime group details
+
+[上一條]
+Previous entry
+
+[下一條]
+Next entry
+
+[小韻號]
+Group number
+
+[反切及釋義引自《廣韻》]
+Fanqie and glosses are from the Guangyun.

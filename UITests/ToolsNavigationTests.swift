@@ -276,7 +276,11 @@ extension ToolsNavigationTests {
         field.tap()
         field.typeText("東")
         app.buttons["rimeLookup"].tap()
-        XCTAssertTrue(app.staticTexts["比對條件"].waitForExistence(timeout: 12))
+        let compare = app.buttons["rimeCompare"]
+        XCTAssertTrue(compare.waitForExistence(timeout: 12))
+        compare.tap()
+        XCTAssertTrue(app.switches.firstMatch.waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
         XCTAssertTrue(app.staticTexts["歷史音"].exists)
         let overview = XCTAttachment(screenshot: app.screenshot())
         overview.name = "rime-history"
@@ -296,5 +300,49 @@ extension ToolsNavigationTests {
         XCTAssertTrue(app.buttons["rimeHeading"].waitForExistence(timeout: 8))
         XCTAssertEqual(field.value as? String, "東")
         XCTAssertTrue(app.buttons["rimeHeading"].label.contains("東") || (app.buttons["rimeHeading"].value as? String) == "東")
+    }
+}
+
+extension ToolsNavigationTests {
+    @MainActor func testRimeColumnsAndAdjacentEntries() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection"]
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["工具"].waitForExistence(timeout: 20))
+        app.tabBars.buttons["工具"].tap()
+        app.buttons["韻書總覽"].tap()
+        let first = app.buttons["rimeEntry-0-0-0"]
+        XCTAssertTrue(first.waitForExistence(timeout: 12))
+        let sidebar = app.buttons["rimeSidebar-1"]
+        sidebar.tap()
+        XCTAssertTrue(app.buttons["rimeEntry-1-0-0"].waitForExistence(timeout: 5))
+        app.buttons["rimeSidebar-0"].tap()
+        app.buttons["rimeInitial"].tap()
+        app.buttons["端"].firstMatch.tap()
+        let second = app.buttons["rimeEntry-0-1-0"]
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        let columns = XCTAttachment(screenshot: app.screenshot())
+        columns.name = "rime-filter"
+        columns.lifetime = .keepAlways
+        add(columns)
+        second.tap()
+        let head = app.staticTexts["rimeHead"]
+        XCTAssertTrue(head.waitForExistence(timeout: 5))
+        XCTAssertEqual(head.label, "董")
+        let detail = XCTAttachment(screenshot: app.screenshot())
+        detail.name = "rime-detail"
+        detail.lifetime = .keepAlways
+        add(detail)
+        app.buttons["rimeNext"].tap()
+        XCTAssertEqual(head.label, "涷")
+        app.buttons["rimePrev"].tap()
+        XCTAssertEqual(head.label, "董")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        app.buttons["rimeBook"].tap()
+        app.buttons["集韻"].firstMatch.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        first.tap()
+        XCTAssertTrue(app.staticTexts["都籠切"].waitForExistence(timeout: 6))
     }
 }

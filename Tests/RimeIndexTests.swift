@@ -47,3 +47,61 @@ final class RimeIndexTests: XCTestCase {
         XCTAssertGreaterThan(index.matches("行").count, 1)
     }
 }
+
+extension RimeIndexTests {
+    func testAllBooksHaveNavigableGroupsAndPairedAnnotations() throws {
+        for book in RimeCategory.allCases.flatMap(\.books) {
+            let index = try RimeIndex(book: book)
+            XCTAssertEqual(index.directory.flatMap(\.indices), Array(index.headings.indices), book)
+            for i in index.headings.indices {
+                let locations = index.locations(i)
+                XCTAssertFalse(locations.isEmpty)
+                for location in locations {
+                    let entry = index[location]
+                    XCTAssertFalse(entry.head.isEmpty)
+                    XCTAssertTrue(entry.notes.isEmpty || entry.notes.count == entry.characters.count)
+                    for word in entry.characters {
+                        XCTAssertTrue(index.readings(word).contains(location), book + word)
+                    }
+                }
+            }
+        }
+    }
+
+    func testGuangyunDirectoryInitialFilterAndPolyphonicReverseLookup() throws {
+        let index = try RimeIndex(book: "廣韻")
+        XCTAssertEqual(index.directory.count, 16)
+        XCTAssertEqual(index.headings.count, 58)
+        XCTAssertEqual(index.headings.indices.reduce(0) { $0 + index.locations($1).count }, 3884)
+        let dong = try XCTUnwrap(index.readings("東").first)
+        XCTAssertEqual(index.path(dong.heading), "通攝 · 東")
+        let stops = index.locations(dong.heading, initial: "端")
+        XCTAssertEqual(stops.map { index[$0].head }, ["東", "董", "涷", "豰"])
+        XCTAssertEqual(stops.map { index[$0].caption }, ["德紅切", "多動切", "多貢切", "丁木切"])
+        XCTAssertTrue(index[dong].notes.first?.hasPrefix("春方也") == true)
+        let same = index.locations(dong.heading, initial: "見").filter { $0.section == 0 }
+        XCTAssertTrue(Set(same.map { index[$0].head }).isSuperset(of: ["弓", "公"]))
+        XCTAssertGreaterThan(index.readings("行").count, 1)
+        XCTAssertTrue(index.readings("凇").contains { index[$0].characters.contains("淞〈凇〉") })
+        let reading = try XCTUnwrap(index[dong].guangyun)
+        XCTAssertEqual(index.matching(reading, fields: [.she, .rhyme, .initial]), stops)
+    }
+
+    func testOtherBookDetailsUseSourceGroups() throws {
+        let ji = try RimeIndex(book: "集韻")
+        let dong = try XCTUnwrap(ji.readings("東").first)
+        XCTAssertEqual(ji[dong].caption, "都籠切")
+        XCTAssertTrue(ji[dong].notes.first?.contains("許慎說文") == true)
+        let regional = try RimeIndex(book: "分韻撮要")
+        let first = try XCTUnwrap(regional.readings("先").first)
+        XCTAssertEqual(regional[first].initial, "心")
+        XCTAssertEqual(regional[first].notes.first, "前進又始也早也")
+        let ancient = try RimeIndex(book: "王力")
+        let old = try XCTUnwrap(ancient.readings("東").first)
+        XCTAssertEqual(ancient[old].initial, "t")
+        XCTAssertEqual(ancient[old].caption, "ɔŋ")
+        let suzhou = try RimeIndex(book: "蘇州評彈音韻")
+        let su = try XCTUnwrap(suzhou.readings("栋").first)
+        XCTAssertEqual(suzhou[su].notes, ["", "(树名，阴去异)"])
+    }
+}

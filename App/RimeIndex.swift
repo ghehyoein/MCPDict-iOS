@@ -1,0 +1,199 @@
+import Foundation
+
+/// Locations identify source groups, including homographs in different readings.
+struct RimeLocation: Hashable, Identifiable {
+    let heading, section, row: Int
+    var id: Self { self }
+}
+
+struct RimeIndex {
+    struct Group: Decodable {
+        let initial, caption, head: String
+        let characters, notes: [String]
+        let guangyun: GyGroup?
+
+        init(_ group: GyGroup) {
+            initial = group.initial
+            caption = group.fanqie
+            head = group.characters.first ?? ""
+            characters = group.characters
+            notes = group.notes
+            guangyun = group
+        }
+
+        init(from decoder: Decoder) throws {
+            var row = try decoder.unkeyedContainer()
+            initial = try row.decode(String.self)
+            caption = try row.decode(String.self)
+            characters = try row.decode([String].self)
+            notes = try row.decode([String].self)
+            let title = try row.decode(String.self)
+            head = title.isEmpty ? characters.first ?? "" : title
+            guangyun = nil
+        }
+
+        var preview: String {
+            if let gy = guangyun { return gy.position }
+            if characters.count == 1 { return "" }
+            let words = characters.prefix(6).joined(separator: " ")
+            return words + (characters.count > 6 ? " …" : "")
+        }
+    }
+
+    struct Section: Decodable {
+        let label: String
+        let groups: [Group]
+        var characters: [String] {
+            var seen = Set<Data>()
+            return groups.flatMap(\.characters).filter { seen.insert(Data($0.utf8)).inserted }
+        }
+
+        // Keep the source order of initials and of readings under each initial.
+        init(label: String, groups: [Group]) {
+            self.label = label
+            let buckets = Dictionary(grouping: groups, by: \.initial)
+            self.groups = GyIndex.ordered(groups.map(\.initial)).flatMap { buckets[$0] ?? [] }
+        }
+        init(from decoder: Decoder) throws {
+            var row = try decoder.unkeyedContainer()
+            try self.init(label: row.decode(String.self), groups: row.decode([Group].self))
+        }
+    }
+
+    struct Heading: Decodable {
+        let name: String
+        let sections: [Section]
+        var initials: [String] {
+            GyIndex.ordered(sections.flatMap { $0.groups.map(\.initial) }).filter { !$0.isEmpty }
+        }
+
+        init(name: String, sections: [Section]) {
+            self.name = name
+            self.sections = sections
+        }
+        init(from decoder: Decoder) throws {
+            var row = try decoder.unkeyedContainer()
+            name = try row.decode(String.self)
+            sections = try row.decode([Section].self)
+        }
+
+        static func guangyun(_ groups: [GyGroup]) -> [Self] {
+            let byShe = Dictionary(grouping: groups, by: \.she)
+            var result = [Self]()
+            for she in GyIndex.ordered(groups.map(\.she)) {
+                let members = byShe[she] ?? []
+                let byRhyme = Dictionary(grouping: members, by: \.rhyme)
+                for rhyme in GyIndex.ordered(members.map(\.rhyme)) {
+                    let entries = byRhyme[rhyme] ?? []
+                    let byTitle = Dictionary(grouping: entries, by: \.title)
+                    let sections = GyIndex.ordered(entries.map(\.title)).map { title in
+                        Section(label: title, groups: (byTitle[title] ?? []).map(Group.init))
+                    }
+                    result.append(Self(name: rhyme, sections: sections))
+                }
+            }
+            return result
+        }
+    }
+
+    struct Directory: Identifiable {
+        let title: String
+        var indices: [Int]
+        var id: Int { indices[0] }
+    }
+
+    let headings: [Heading]
+    let book: String
+    private(set) var directory = [Directory]()
+    // Compatibility ideographs can have distinct entries despite Swift String equality.
+    private var reverse: [Data: [RimeLocation]] = [:]
+
+    init(book: String) throws {
+        self.book = book
+        if book == "廣韻" {
+            headings = Heading.guangyun(try GyIndex.loadGroups())
+        } else {
+            guard let url = Bundle.main.url(forResource: "rimes-" + book, withExtension: "json", subdirectory: "BundledTables")
+            else { throw CocoaError(.fileNoSuchFile) }
+            headings = try JSONDecoder().decode([Heading].self, from: Data(contentsOf: url))
+        }
+        guard !headings.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        for (i, heading) in headings.enumerated() {
+            try Task.checkCancellation()
+            guard !heading.sections.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+            let title = parent(i)
+            if directory.last?.title != title {
+                directory.append(Directory(title: title, indices: [i]))
+            } else {
+                directory[directory.count - 1].indices.append(i)
+            }
+            for (j, section) in heading.sections.enumerated() {
+                guard !section.groups.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+                for (k, group) in section.groups.enumerated() {
+                    guard !group.characters.isEmpty, group.notes.isEmpty || group.notes.count == group.characters.count
+                    else { throw CocoaError(.fileReadCorruptFile) }
+                    let location = RimeLocation(heading: i, section: j, row: k)
+                    for char in group.characters {
+                        for key in Self.keys(char) {
+                            if reverse[key]?.last != location { reverse[key, default: []].append(location) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    static func keys(_ word: String) -> [Data] {
+        var keys = [Data(word.utf8)]
+        if word.contains("〈") || word.hasPrefix("｛") {
+            for part in word.components(separatedBy: CharacterSet(charactersIn: "〈〉｛｝")) where !part.isEmpty {
+                keys.append(Data(part.utf8))
+            }
+        }
+        return keys
+    }
+
+    func parent(_ i: Int) -> String {
+        let heading = headings[i]
+        if let gy = heading.sections.first?.groups.first?.guangyun { return gy.she }
+        if book == "集韻" { return String(heading.name.prefix(2)) }
+        if book == "平水韻" { return String(heading.name.prefix { !$0.isNumber }) }
+        return ""
+    }
+
+    func path(_ i: Int) -> String {
+        book == "廣韻" ? parent(i) + " · " + headings[i].name : headings[i].name
+    }
+
+    subscript(_ location: RimeLocation) -> Group {
+        headings[location.heading].sections[location.section].groups[location.row]
+    }
+
+    func readings(_ word: String) -> [RimeLocation] {
+        if let exact = reverse[Data(word.utf8)] { return exact }
+        guard word.count == 1 else { return [] }
+        var seen = Set<RimeLocation>()
+        return CharacterVariants.pickerChoices(word).flatMap { reverse[Data($0.utf8)] ?? [] }
+            .filter { seen.insert($0).inserted }
+    }
+
+    func matches(_ word: String) -> [Int] {
+        Set(readings(word).map(\.heading)).sorted()
+    }
+
+    func locations(_ i: Int, initial: String = "") -> [RimeLocation] {
+        var result = [RimeLocation]()
+        for (j, section) in headings[i].sections.enumerated() {
+            for (k, group) in section.groups.enumerated() where initial.isEmpty || initial == group.initial {
+                result.append(RimeLocation(heading: i, section: j, row: k))
+            }
+        }
+        return result
+    }
+
+    func matching(_ reading: GyGroup, fields: Set<GyField>) -> [RimeLocation] {
+        headings.indices.flatMap { locations($0) }.filter {
+            self[$0].guangyun?.matches(reading, fields: fields) == true
+        }
+    }
+}
