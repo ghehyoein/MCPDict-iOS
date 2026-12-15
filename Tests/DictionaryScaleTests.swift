@@ -45,9 +45,8 @@ final class DictionaryScaleTests: XCTestCase {
         let rows = ["甲","甲","甲","乙","甲","丙","乙","甲"].enumerated().map {
             Reading(id: Int64($0.offset), characters: "中 忠 中", language: $0.element, pronunciation: "ka1", note: "註")
         }
-        for groups in [PreparedDictionarySearch.groupPronunciations(rows), PreparedDictionarySearch.groupNotes(rows)] {
-            XCTAssertEqual(groups.map { $0.map(\.id) }, [[0,1,2,4,7], [3,6], [5]])
-        }
+        let groups = PreparedDictionarySearch.groupPronunciations(rows)
+        XCTAssertEqual(groups.map { $0.map(\.id) }, [[0,1,2,4,7], [3,6], [5]])
         XCTAssertEqual(CharacterResults.index(rows)["中"]?.first?.readings.map(\.id), [0,1,2,4,7])
         XCTAssertEqual(ResultTableIndex(rows).cells["甲"]?["中"]?.map(\.id), [0,1,2,4,7])
     }

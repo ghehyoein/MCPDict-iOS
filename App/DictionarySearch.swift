@@ -59,7 +59,6 @@ struct ReadingSlice: RandomAccessCollection {
         endIndex += 1
     }
     subscript(index: Int) -> Reading { source[offsets.isEmpty ? firstOffset + index : offsets[index]] }
-    var language: String { first?.language ?? "" }
 }
 
 struct PreparedDictionarySearch {
@@ -69,7 +68,6 @@ struct PreparedDictionarySearch {
     let characters: [String]
     let groups: [String: [CharacterReadingGroup]]
     let homophones: [ReadingSlice]?
-    let notes: [ReadingSlice]?
 
     static func run(_ request: Request, tables: [TablePackage], range: CharacterSearchRange,
                     repository: DictionaryRepository, previous: [Reading], cachedRanks: [String: Int]? = nil) async throws -> Self {
@@ -101,24 +99,15 @@ struct PreparedDictionarySearch {
         let rows = previous.isEmpty ? sorted : previous + sorted
         try Task.checkCancellation()
         return Self(rows: rows, ranks: ranks, characters: choices, groups: mode == .pronunciation ? [:] : CharacterResults.index(rows),
-                    homophones: mode == .pronunciation ? groupPronunciations(rows) : nil,
-                    notes: mode == .note ? groupNotes(rows) : nil)
+                    homophones: mode == .pronunciation ? groupPronunciations(rows) : nil)
     }
 
     static func groupPronunciations(_ rows: [Reading]) -> [ReadingSlice] {
         struct Key: Hashable { let language: String; let pronunciation: String }
-        return indexed(rows) { Key(language: $0.language, pronunciation: $0.pronunciation) }
-    }
-
-    static func groupNotes(_ rows: [Reading]) -> [ReadingSlice] {
-        indexed(rows) { $0.language }
-    }
-
-    private static func indexed<Key: Hashable>(_ rows: [Reading], by key: (Reading) -> Key) -> [ReadingSlice] {
         var positions = [Key: Int](), groups = [ReadingSlice]()
         for (i, row) in rows.enumerated() {
             if i.isMultiple(of: 512), Task.isCancelled { return [] }
-            let value = key(row)
+            let value = Key(language: row.language, pronunciation: row.pronunciation)
             if let group = positions[value] { groups[group].append(i) }
             else {
                 positions[value] = groups.count

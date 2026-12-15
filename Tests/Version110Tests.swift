@@ -35,8 +35,14 @@ final class Version110Tests: XCTestCase {
         let grouped = PreparedDictionarySearch.groupPronunciations(sounds)
         XCTAssertEqual(grouped.count, names.count * 3)
         XCTAssertEqual(grouped.flatMap { $0.map(\.id) }, sounds.map(\.id))
-        let notes = try await repo.searchAll("詞 例", mode: .note, language: "", languages: names)
-        XCTAssertEqual(PreparedDictionarySearch.groupNotes(notes).count, names.count)
+        let notes = try await PreparedDictionarySearch.run(("詞 例", .note, "", names),
+            tables: [], range: .all, repository: repo, previous: [], cachedRanks: ranks)
+        XCTAssertEqual(notes.characters, ["中", "忠"])
+        for character in notes.characters {
+            let matches = try XCTUnwrap(notes.groups[character])
+            XCTAssertEqual(matches.map(\.language), Array(names.reversed()))
+            XCTAssertTrue(matches.allSatisfy { $0.readings.count == 4 && $0.character == character })
+        }
         let map = try await repo.mapSearch("中", mode: .character, names: Set(names))
         XCTAssertEqual(map.groups["中"]?.count, names.count)
     }

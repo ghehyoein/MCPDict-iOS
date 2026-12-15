@@ -93,7 +93,7 @@ final class AppModel: ObservableObject {
         if results.count <= 20_000 && grid.characters.count <= 128 { cachedGrid = grid }
         return grid
     }
-    @Published var results = [Reading]() { didSet { resultRevision += 1; cachedGrid = nil; characterGroupCache = [:]; completeCharacterIndex = false; homophoneCache = nil; noteCache = nil } }
+    @Published var results = [Reading]() { didSet { resultRevision += 1; cachedGrid = nil; characterGroupCache = [:]; completeCharacterIndex = false; homophoneCache = nil } }
     @Published var resultMode: SearchMode = .character
     @Published var resultQuery = ""
     @Published var resultCharacters = [String]()
@@ -286,7 +286,6 @@ final class AppModel: ObservableObject {
             characterGroupCache = prepared.groups
             completeCharacterIndex = request.1 != .pronunciation
             homophoneCache = prepared.homophones
-            noteCache = prepared.notes
             lastSearch = request
             resultMode = request.1; resultQuery = request.0
             resultCharacters = prepared.characters
@@ -295,29 +294,11 @@ final class AppModel: ObservableObject {
         } catch is CancellationError { return }
         catch { if token == generation { self.error = error.localizedDescription } }
     }
-    func clearInput() {
-        generation += 1
-        searching = false
-        query = ""
-        results = []
-        resultQuery = ""
-        resultCharacters = []
-        selectedResultCharacter = ""
-        hasMore = false
-        lastSearch = nil
-    }
-    func resetSearch() {
-        clearInput()
-        mode = .character
-        languageSelection.kind = .language
-        selectLanguages([])
-        selectionCache.save([], for: languageSelection.key)
-    }
     func resetSettings() {
         let defaults = selectionCache.defaults
         let keys = [IPAPlayback.preferenceKey, "appearance", "uiLanguage", "glyphStandard", "gameLanguage", AppTypography.interfaceKey, AppTypography.mapKey,
                     AppTypography.readingKey, "toneStyle", "pitchStyle", "colorScheme", "dictionaryPalette",
-                    "mapPalette", "wordSpelling", "mergeNoteResults", "uniqueSchemeRows", "dictionaryCompact", "baseMapStyle", "resultArrangement", CharacterSearchRange.preferenceKey, "preferredMapApp", ReferencePreferences.key, OnlineDictionaryPreferences.key, ReadingFormatPreferences.key, ComparisonPalette.key, "autoClearCache", "longTextFormat", "longTextLanguage"]
+                    "mapPalette", "wordSpelling", "uniqueSchemeRows", "baseMapStyle", "resultArrangement", CharacterSearchRange.preferenceKey, "preferredMapApp", ReferencePreferences.key, OnlineDictionaryPreferences.key, ReadingFormatPreferences.key, ComparisonPalette.key, "autoClearCache", "longTextFormat", "longTextLanguage"]
         let prefixes = ["languageSelection.", "selectionMode.", "grouping.", "roles.", "regionNode.", "island.", "history.", "islandMode.", "historyMode.", "transitions."]
         for key in defaults.dictionaryRepresentation().keys where keys.contains(key) || prefixes.contains(where: key.hasPrefix) {
             defaults.removeObject(forKey: key)
@@ -492,13 +473,6 @@ final class AppModel: ObservableObject {
         homophoneCache = values
         return values
     }
-    private var noteCache: [ReadingSlice]?
-    func mergedNotes() -> [ReadingSlice] {
-        if let noteCache { return noteCache }
-        let values = PreparedDictionarySearch.groupNotes(results)
-        noteCache = values
-        return values
-    }
     func restoreNotebook() throws {
         if FileManager.default.fileExists(atPath: favoritesURL.path) {
             notebook = try NotebookArchive.decode(Data(contentsOf: favoritesURL))
@@ -662,8 +636,6 @@ struct ReadingView: View {
 struct SearchView: View {
     @Environment(\.colorScheme) private var appearanceScheme
     @AppStorage(CharacterSearchRange.preferenceKey) private var characterRange = ""
-    @AppStorage("dictionaryCompact") private var compact = false
-    @AppStorage("mergeNoteResults") private var mergeNotes = false
     @AppStorage("resultArrangement") private var arrangement = "list"
     @AppStorage("colorScheme") private var palette = "atlas"
     @FocusState private var searchFocused: Bool
@@ -721,7 +693,7 @@ struct SearchView: View {
                 Section {
                     // Use the map's spacing once, without List insets between controls.
                     VStack(spacing: 8) {
-                        if !compact { LookupModes(mode: $model.mode) }
+                        LookupModes(mode: $model.mode)
                         HStack {
                             TextField(model.mode.prompt, text: $model.query).queryInputBox()
                                 .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -729,7 +701,7 @@ struct SearchView: View {
                             ReadingMarkerHelpButton()
                             QueryButton { submitQuery() }
                         }.queryHistoryAnchor("dictionary")
-                        if !compact { LanguageSelectionPanel(tables: model.installed?.tables ?? [], names: Binding(get: { model.selectedLanguageNames }, set: { model.selectLanguages($0) }), state: selector, entryID: "dictionaryLanguageSelection", finished: { if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { submitQuery() } }) }
+                        LanguageSelectionPanel(tables: model.installed?.tables ?? [], names: Binding(get: { model.selectedLanguageNames }, set: { model.selectLanguages($0) }), state: selector, entryID: "dictionaryLanguageSelection", finished: { if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { submitQuery() } })
                     }
                 }
                 if model.searching { ProgressView(ui("查詢中…")) }
@@ -771,9 +743,6 @@ struct SearchView: View {
             .navigationTitle(ui("漢字音典"))
             .toolbar { ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button(ui("清空本次查詢")) { model.resetSearch() }
-                    Toggle(ui("精簡查詢介面"), isOn: $compact)
-                    Toggle(ui("註釋結果合併顯示"), isOn: $mergeNotes)
                     Picker(ui("排列"), selection: $arrangement) {
                         ForEach(ResultArrangementSettings.choices, id: \.0) { value, title in Text(ui(title)).tag(value) }
                     }
@@ -789,11 +758,9 @@ struct SearchView: View {
                 if !model.resultQuery.isEmpty {
                     let hasCharacters = model.resultMode == .character || model.resultMode == .note
                     let chars = model.resultCharacters
-                    let merged = mergeNotes && model.resultMode == .note && arrangement == "list"
                     let current = model.selectedResultCharacter
                     Section {
-                        if merged { Text("□").font(.largeTitle) }
-                        else if hasCharacters, !current.isEmpty {
+                        if hasCharacters, !current.isEmpty {
                             CharacterReferenceHeader(character: current, show: { reference = $0 }, map: { model.openResultOnMap(current) })
                         }
                         if !model.resultQuery.isEmpty {
@@ -811,7 +778,6 @@ struct SearchView: View {
                                     }
                                 }
                             } else if arrangement != "list" { DictionaryResultTable(languagesAsRows: arrangement == "horizontal", viewportHeight: viewport.height) }
-                            else if merged { MergedNotesView().id(model.resultRevision) }
                             else if hasCharacters { CharacterResultsView(current: current).id(model.resultRevision) }
                             else { HomophoneResultsView().id(model.resultRevision) }
                         }
@@ -821,7 +787,7 @@ struct SearchView: View {
                                 searchFocused = false
                                 Task { await model.search(queryOverride: variant, modeOverride: .note) }
                             } }
-                            if hasCharacters && !merged {
+                            if hasCharacters {
                                 HStack(spacing: 4) {
                                 ScrollView(.horizontal) {
                                     LazyHStack {

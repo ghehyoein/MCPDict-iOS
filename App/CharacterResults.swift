@@ -77,31 +77,3 @@ struct CharacterResultsView: View {
         }
     }
 }
-
-struct MergedNotesView: View {
-    @EnvironmentObject private var selector: LanguageSelectionState
-    @AppStorage("uniqueSchemeRows") private var unique = false
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        let groups = model.mergedNotes()
-        let display = selector.kind == .custom ? selector.custom.inDisplayOrder(groups, language: { $0.language }, unique: unique) : groups
-        ResultRows(rows: display) { group in
-            let language = group.language
-            Button { model.tableDetail = model.table(named: language) } label: {
-                LanguageBadge(name: language, table: model.table(named: language))
-            }.buttonStyle(.borderless)
-            ResultRows(rows: group) { row in
-                VStack(alignment: .leading) {
-                    HStack(alignment: .firstTextBaseline) {
-                        FavoriteButton(reading: row)
-                        DictionaryReadingActions(reading: row)
-                        if row.characters != "□" { Text("[" + row.characters + "]").bold().textSelection(.enabled) }
-                        PronunciationView(raw: row.pronunciation, table: model.table(named: language), wrapReadings: true, showsPlayback: true)
-                    }
-                    if !row.displayNote.isEmpty { SystemText(row.displayNote, color: .secondaryLabel) }
-                }
-            }
-        }
-    }
-}

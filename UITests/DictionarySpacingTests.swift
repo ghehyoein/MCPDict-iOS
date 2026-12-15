@@ -4,8 +4,7 @@ final class DictionarySpacingTests: XCTestCase {
     @MainActor func testSearchControlsStayTogether() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiLanguage", "hans", "-appearance", "dark",
-                               "-tableGuidance.initialized", "YES", "-tableGuidance.welcomed", "YES",
-                               "-dictionaryCompact", "NO"]
+                               "-tableGuidance.initialized", "YES", "-tableGuidance.welcomed", "YES"]
         app.launch()
         let field = app.textFields["请输入汉字或 Unicode 码"]
         XCTAssertTrue(field.waitForExistence(timeout: 20))

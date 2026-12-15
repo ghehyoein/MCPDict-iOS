@@ -1546,9 +1546,6 @@ Chongniu class
 [切換地圖方向]
 Rotate map view
 
-[註釋結果合併顯示]
-Group note results by language
-
 [音系說明]
 Phonological description
 
@@ -1609,17 +1606,11 @@ Language entries
 [隱藏重複記錄]
 Hide duplicate entries
 
-[精簡查詢介面]
-Compact search view
-
 [讀音選項]
 Reading options
 
 [反查同音字]
 Find homophones
-
-[清空本次查詢]
-Clear current search
 
 [完整備份]
 Full backup

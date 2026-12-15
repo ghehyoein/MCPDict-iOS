@@ -1,6 +1,37 @@
 import XCTest
 
 final class SearchPresentationUITests: XCTestCase {
+    @MainActor func testArrangementOnlyOffersLayoutsAndIgnoresRetiredSettings() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection", "--map-search-fixture",
+                               "-dictionaryCompact", "YES", "-mergeNoteResults", "YES"]
+        app.launch()
+        let menu = app.buttons["resultArrangementMenu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["dictionaryLanguageSelection"].exists)
+        menu.tap()
+        XCTAssertTrue(app.buttons["呈列排列"].waitForExistence(timeout: 5))
+        for title in ["呈橫向表格排列", "呈縱向表格排列", "按聲母排列", "按韻母排列"] {
+            XCTAssertTrue(app.buttons[title].exists, title)
+        }
+        for title in ["清空本次查詢", "精簡查詢介面", "註釋結果合併顯示"] {
+            XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch.exists, title)
+        }
+        app.buttons["呈列排列"].tap()
+        app.segmentedControls.buttons["註釋"].tap()
+        let input = app.textFields["請輸入註釋"]
+        input.tap()
+        input.typeText("運送貨物的完整註釋")
+        app.buttons["查詢"].tap()
+        XCTAssertTrue(app.scrollViews["noteInputVariants"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["輸"].waitForExistence(timeout: 8))
+        app.buttons["輸"].tap()
+        let head = app.textViews["dictionaryHeadword"]
+        XCTAssertTrue(head.waitForExistence(timeout: 5))
+        XCTAssertEqual(head.label, "輸")
+        XCTAssertEqual(input.value as? String, "運送貨物的完整註釋")
+    }
+
     @MainActor func testClearInMapAndLookup() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-fixture", "--reset-selection"]
