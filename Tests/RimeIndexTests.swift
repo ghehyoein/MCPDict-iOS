@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import MCPDictIOS
 
 final class RimeIndexTests: XCTestCase {
@@ -66,6 +67,17 @@ extension RimeIndexTests {
                 }
             }
         }
+    }
+
+    func testRareHeadwordUsesBundledGlyph() throws {
+        let word = "𥎰"
+        let index = try RimeIndex(book: "廣韻")
+        let location = try XCTUnwrap(index.readings(word).first)
+        XCTAssertEqual(index[location].head, word)
+        let value = GlyphStandard.attributed(word, font: .systemFont(ofSize: 22), standard: .system)
+        XCTAssertEqual(value.string, word)
+        let font = try XCTUnwrap(value.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
+        XCTAssertEqual(font.fontName, "PlangothicP1")
     }
 
     func testGuangyunDirectoryInitialFilterAndPolyphonicReverseLookup() throws {

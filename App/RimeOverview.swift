@@ -183,11 +183,11 @@ private struct RimeColumns: View {
             } else {
                 Menu {
                     ForEach(readings) { location in
-                        Button(readingTitle(location)) { locate(location) }
+                        Button { locate(location) } label: { RimeText(readingTitle(location)) }
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Text(target.map(readingTitle) ?? ui("音韻地位")).lineLimit(1)
+                        RimeText(target.map(readingTitle) ?? ui("音韻地位")).lineLimit(1)
                         Image(systemName: "chevron.up.chevron.down").font(.caption)
                     }
                 }.accessibilityIdentifier("rimeReadings")
@@ -220,7 +220,7 @@ private struct RimeColumns: View {
                             detail = nil
                             jump = RimeLocation(heading: i, section: 0, row: 0)
                         } label: {
-                            Text(index.headings[i].name)
+                            RimeText(index.headings[i].name)
                                 .font(index.headings[i].name.count > 3 ? .subheadline : .title3)
                                 .fontWeight(heading == i ? .semibold : .regular)
                                 .foregroundStyle(heading == i ? AppAccent.color : Color.primary)
@@ -347,10 +347,10 @@ private struct RimeSummary: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(group.head).font(.title2.weight(.medium))
+            RimeText(group.head, size: 22).font(.title2.weight(.medium))
                 .frame(minWidth: 30, maxWidth: 52)
             VStack(alignment: .leading, spacing: 3) {
-                if !group.caption.isEmpty { Text(group.caption).font(.subheadline.weight(.medium)) }
+                if !group.caption.isEmpty { RimeText(group.caption, size: 15).font(.subheadline.weight(.medium)) }
                 if let gy = group.guangyun {
                     Text(gy.position).font(.subheadline).foregroundStyle(AppAccent.color)
                 } else {
@@ -358,9 +358,9 @@ private struct RimeSummary: View {
                         Text(ui("聲母") + " " + group.initial).font(.caption).foregroundStyle(AppAccent.color)
                     }
                     if !group.preview.isEmpty {
-                        Text(group.preview).font(.subheadline).lineLimit(2)
+                        RimeText(group.preview, size: 15).font(.subheadline).lineLimit(2)
                     } else if group.caption.isEmpty, let note = group.notes.first, !note.isEmpty {
-                        Text(note).font(.subheadline).lineLimit(2)
+                        RimeText(note, size: 15).font(.subheadline).lineLimit(2)
                     }
                 }
                 Text(ui("字數") + " " + String(group.characters.count)).font(.caption).foregroundStyle(.secondary)
@@ -370,5 +370,42 @@ private struct RimeSummary: View {
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
+    }
+}
+
+/// Keep native Text sizing and button hit testing. SwiftUI does not always
+/// inherit UIKit's font cascade for extension-plane headwords (e.g. 𥎰).
+struct RimeText: View {
+    let value: String
+    @ScaledMetric private var size: CGFloat
+    @AppStorage("glyphStandard") private var standard = ""
+
+    init(_ value: String, size: CGFloat = 17) {
+        self.value = value
+        _size = ScaledMetric(wrappedValue: size, relativeTo: .body)
+    }
+
+    var body: some View {
+        if value.unicodeScalars.contains(where: {
+            (0x3400...0x4DBF).contains($0.value) || (0xF900...0xFAFF).contains($0.value) || $0.value >= 0x20000
+        }) {
+            Text(attributed)
+        } else {
+            Text(value)
+        }
+    }
+
+    private var attributed: AttributedString {
+        let styled = GlyphStandard.attributed(value, font: .systemFont(ofSize: size),
+                                              standard: GlyphStandard(rawValue: standard) ?? .system)
+        var result = AttributedString()
+        styled.enumerateAttribute(.font, in: NSRange(location: 0, length: styled.length)) { attribute, range, _ in
+            var part = AttributedString((value as NSString).substring(with: range))
+            if let font = attribute as? UIFont, font.fontName.hasPrefix("Plangothic") {
+                part.font = Font.custom(font.fontName, fixedSize: size)
+            }
+            result.append(part)
+        }
+        return result
     }
 }

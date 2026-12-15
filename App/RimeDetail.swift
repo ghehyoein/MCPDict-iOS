@@ -68,9 +68,9 @@ struct RimeDetail: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(path.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(group.head).font(.largeTitle.weight(.semibold)).foregroundStyle(AppAccent.color)
+                        RimeText(group.head, size: 34).font(.largeTitle.weight(.semibold)).foregroundStyle(AppAccent.color)
                             .accessibilityIdentifier("rimeHead")
-                        if !group.caption.isEmpty { Text(group.caption).font(.headline) }
+                        if !group.caption.isEmpty { RimeText(group.caption).font(.headline) }
                     }
                     if let gy = group.guangyun {
                         Text(gy.position).font(.headline)
@@ -123,7 +123,7 @@ struct RimeComparison: View {
         let matches = index.matching(reading, fields: fields)
         NavigationStack {
             List {
-                Section(reading.label) {
+                Section {
                     ForEach(GyField.allCases, id: \.self) { field in
                         Toggle(isOn: Binding(get: { fields.contains(field) }, set: { enabled in
                             if enabled { fields.insert(field) } else { fields.remove(field) }
@@ -135,14 +135,14 @@ struct RimeComparison: View {
                             }
                         }
                     }
-                }
+                } header: { RimeText(reading.label, size: 13) }
                 Section(ui("結果") + " · " + String(matches.count)) {
                     ForEach(matches) { match in
                         let group = index[match]
                         Button { select(match) } label: {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(group.guangyun?.label ?? group.head).font(.headline)
-                                Text(group.characters.joined(separator: " ")).foregroundStyle(.primary)
+                                RimeText(group.guangyun?.label ?? group.head).font(.headline)
+                                RimeText(group.characters.joined(separator: " ")).foregroundStyle(.primary)
                             }
                         }
                     }
