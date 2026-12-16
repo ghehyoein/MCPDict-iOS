@@ -13,9 +13,3 @@
 ## 数据与源码
 
 语言点档案和字表来自 [osfans/MCPDict](https://github.com/osfans/MCPDict)。各版本的数据快照以相应源代码和发布附件为准。上游许可说明见仓库中的 `UPSTREAM-LICENSE.txt`（如该版本提供）。
-
-## 模拟发音引擎
-
-`tools/bundle_tables.py` 会在打包字表时自动取 [mcpdict-ipa-tts](https://github.com/ghehyoein/mcpdict-ipa-tts) 的 `main`，一次构建固定到同一个提交。语音规则、模型、字表和词表读音处理均由该仓库维护。构建日志和 `BundledTables/IPA-REVISION.txt` 记录实际版本。需要复现时，在打包前设置 `IPA_TTS_REVISION` 为该版本的完整提交 SHA。
-
-单独验证语音包可运行 `python3 tools/build_ipa_voice.py /tmp/ipa-voice`。App 在设备上离线合成，不下载可执行更新。原项目变更随下一次打包进入 App，已安装用户需更新应用。
