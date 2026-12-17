@@ -1851,3 +1851,6 @@ Lookup results
 
 [開合、等及重紐依《廣韻》]
 Openness, division and Chongniu class follow the Guangyun.
+
+[點選排序項目，拖動已選項目調整優先順序。]
+Tap to add or remove sort keys. Drag selected rows to change their priority.

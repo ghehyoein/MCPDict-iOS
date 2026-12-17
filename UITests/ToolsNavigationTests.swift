@@ -410,3 +410,38 @@ extension ToolsNavigationTests {
         done.tap()
     }
 }
+
+extension ToolsNavigationTests {
+    @MainActor func testCustomRimeSortPriority() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection"]
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["工具"].waitForExistence(timeout: 20))
+        app.tabBars.buttons["工具"].tap()
+        app.buttons["韻書總覽"].tap()
+        let options = app.buttons["rimeOptions"]
+        XCTAssertTrue(options.waitForExistence(timeout: 12))
+        options.tap()
+        let subclass = app.buttons["rimeSort-重紐"]
+        let tone = app.buttons["rimeSort-聲調"]
+        let division = app.buttons["rimeSort-等"]
+        XCTAssertTrue(subclass.waitForExistence(timeout: 5))
+        subclass.tap()
+        tone.tap()
+        division.tap()
+        app.buttons["applyRimeOptions"].tap()
+        options.tap()
+        XCTAssertTrue(subclass.waitForExistence(timeout: 5))
+        XCTAssertLessThan(subclass.frame.midY, tone.frame.midY)
+        XCTAssertLessThan(tone.frame.midY, division.frame.midY)
+        subclass.tap()
+        app.buttons["applyRimeOptions"].tap()
+        options.tap()
+        XCTAssertTrue(tone.waitForExistence(timeout: 5))
+        XCTAssertLessThan(tone.frame.midY, division.frame.midY)
+        XCTAssertLessThan(division.frame.midY, subclass.frame.midY)
+        app.buttons["rimeOriginalOrder"].tap()
+        app.buttons["applyRimeOptions"].tap()
+        XCTAssertTrue(app.buttons["rimeEntry-0-0-0"].waitForExistence(timeout: 5))
+    }
+}

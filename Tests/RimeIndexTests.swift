@@ -149,19 +149,35 @@ extension RimeIndexTests {
         }
         XCTAssertFalse(expected.isEmpty)
         XCTAssertEqual(index.visibleHeadings(options), Set(expected.map(\.heading)))
-        for order in index.orders {
+        func permutations(_ axes: [RimeAxis]) -> [[RimeAxis]] {
+            axes.flatMap { first -> [[RimeAxis]] in
+                let rest = axes.filter { $0 != first }
+                return [[first]] + permutations(rest).map { [first] + $0 }
+            }
+        }
+        let orders = permutations(index.sortableAxes)
+        XCTAssertEqual(orders.count, 64)
+        for order in orders {
             options.order = order
             let arranged = index.arranged(all, options: options)
-            XCTAssertEqual(arranged, ["A", "B"].flatMap { value in expected.filter { index[$0].features.subclass == value } })
+            let byClass = ["A", "B"].flatMap { value in expected.filter { index[$0].features.subclass == value } }
+            XCTAssertEqual(arranged, order.contains(.subclass) ? byClass : expected)
         }
         options.toggle("平", for: .tone)
         XCTAssertNil(options.filters[.tone])
-        for order in index.orders {
+        for order in orders {
             let rows = index.arranged(all, options: RimeOptions(order: order))
             XCTAssertEqual(rows.count, all.count)
             XCTAssertEqual(Set(rows), Set(all))
             let first = try XCTUnwrap(order.first)
             XCTAssertEqual(GyIndex.ordered(rows.map { index[$0].features[first] }), index.choices[first])
+            let ranks = order.map { axis in
+                Dictionary(uniqueKeysWithValues: (index.choices[axis] ?? []).enumerated().map { ($1, $0) })
+            }
+            let keys = rows.map { row in
+                order.indices.map { ranks[$0][index[row].features[order[$0]]] ?? -1 }
+            }
+            XCTAssertFalse(zip(keys, keys.dropFirst()).contains { $1.lexicographicallyPrecedes($0) })
         }
     }
 
@@ -179,7 +195,7 @@ extension RimeIndexTests {
         }
         for name in ["蒙古字韻", "集韻", "蘇州評彈音韻", "分韻撮要"] {
             let index = try RimeIndex(book: name)
-            XCTAssertEqual(Array(index.choices.keys), [.tone])
+            XCTAssertEqual(index.sortableAxes, [.tone])
         }
         for name in RimeCategory.ancient.books + ["西儒耳目資"] {
             XCTAssertTrue(try RimeIndex(book: name).choices.isEmpty)

@@ -80,11 +80,8 @@ extension RimeIndex {
         return result
     }
 
-    var orders: [[RimeAxis]] {
-        let available = RimeAxis.allCases.filter { (choices[$0]?.count ?? 0) > 1 }
-        return available.filter { $0 != .subclass }.map { first in
-            [first] + available.filter { $0 != first }
-        }
+    var sortableAxes: [RimeAxis] {
+        RimeAxis.allCases.filter { (choices[$0]?.count ?? 0) > 1 }
     }
 
     func visibleHeadings(_ options: RimeOptions) -> Set<Int> {
