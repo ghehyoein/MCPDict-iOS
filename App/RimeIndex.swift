@@ -66,9 +66,6 @@ struct RimeIndex {
     struct Heading: Decodable {
         let name: String
         let sections: [Section]
-        var initials: [String] {
-            GyIndex.ordered(sections.flatMap { $0.groups.map(\.initial) }).filter { !$0.isEmpty }
-        }
 
         init(name: String, sections: [Section]) {
             self.name = name
@@ -126,7 +123,7 @@ struct RimeIndex {
         for (i, heading) in headings.enumerated() {
             try Task.checkCancellation()
             guard !heading.sections.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
-            traits.append(Set(heading.sections.flatMap { $0.groups.map(\.features) }))
+            var features = Set<RimeFeatures>()
             let title = parent(i)
             if directory.last?.title != title {
                 directory.append(Directory(title: title, indices: [i]))
@@ -138,6 +135,7 @@ struct RimeIndex {
                 for (k, group) in section.groups.enumerated() {
                     guard !group.characters.isEmpty, group.notes.isEmpty || group.notes.count == group.characters.count
                     else { throw CocoaError(.fileReadCorruptFile) }
+                    features.insert(group.features)
                     let location = RimeLocation(heading: i, section: j, row: k)
                     for char in group.characters {
                         for key in Self.keys(char) {
@@ -146,6 +144,7 @@ struct RimeIndex {
                     }
                 }
             }
+            traits.append(features)
         }
         let all = Set(traits.joined())
         for axis in RimeAxis.allCases {
@@ -203,8 +202,17 @@ struct RimeIndex {
     }
 
     func matching(_ reading: GyGroup, fields: Set<GyField>) -> [RimeLocation] {
-        headings.indices.flatMap { locations($0) }.filter {
-            self[$0].guangyun?.matches(reading, fields: fields) == true
+        var result = [RimeLocation]()
+        for (i, heading) in headings.enumerated() {
+            if fields.contains(.rhyme), heading.name != reading.rhyme { continue }
+            if fields.contains(.she), parent(i) != reading.she { continue }
+            for (j, section) in heading.sections.enumerated() {
+                for (k, group) in section.groups.enumerated()
+                    where group.guangyun?.matches(reading, fields: fields) == true {
+                    result.append(RimeLocation(heading: i, section: j, row: k))
+                }
+            }
         }
+        return result
     }
 }

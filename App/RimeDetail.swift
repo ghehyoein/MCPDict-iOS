@@ -6,7 +6,7 @@ struct RimeDetail: View {
     let highlight: String
     let inline: Bool
     let changed: (RimeLocation) -> Void
-    @State private var offset: Int
+    @State private var location: RimeLocation
     @State private var citations = ""
 
     init(index: RimeIndex, locations: [RimeLocation], start: RimeLocation,
@@ -16,12 +16,11 @@ struct RimeDetail: View {
         self.highlight = highlight
         self.inline = inline
         self.changed = changed
-        _offset = State(initialValue: locations.firstIndex(of: start) ?? 0)
+        _location = State(initialValue: start)
     }
 
     var body: some View {
-        if locations.indices.contains(offset) {
-            let location = locations[offset]
+        if let offset = locations.firstIndex(of: location) {
             let group = index[location]
             let title = ui(group.guangyun == nil ? "韻部詳情" : "小韻詳情")
             if inline {
@@ -29,35 +28,34 @@ struct RimeDetail: View {
                     HStack {
                         Text(title).font(.headline)
                         Spacer()
-                        arrows
+                        arrows(at: offset)
                     }.padding(.horizontal, 10)
                     content(location, group)
                 }
             } else {
                 content(location, group)
                     .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { arrows } }
+                    .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { arrows(at: offset) } }
             }
         }
     }
 
-    private var arrows: some View {
+    private func arrows(at offset: Int) -> some View {
         HStack(spacing: 0) {
-            Button { move(-1) } label: {
+            Button { move(to: offset - 1) } label: {
                 Image(systemName: "chevron.left").frame(width: 40, height: 44)
             }.disabled(offset == 0).accessibilityLabel(ui("上一條")).accessibilityIdentifier("rimePrev")
-            Button { move(1) } label: {
+            Button { move(to: offset + 1) } label: {
                 Image(systemName: "chevron.right").frame(width: 40, height: 44)
             }.disabled(offset + 1 >= locations.count).accessibilityLabel(ui("下一條")).accessibilityIdentifier("rimeNext")
         }
     }
 
-    private func move(_ step: Int) {
-        let next = offset + step
+    private func move(to next: Int) {
         guard locations.indices.contains(next) else { return }
         citations = ""
-        offset = next
-        changed(locations[next])
+        location = locations[next]
+        changed(location)
     }
 
     private func content(_ location: RimeLocation, _ group: RimeIndex.Group) -> some View {

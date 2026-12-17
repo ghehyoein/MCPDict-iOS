@@ -89,7 +89,4 @@ jobs:
         run: |
           tag="iphone-dev-${GITHUB_RUN_NUMBER}-${GITHUB_SHA:0:7}"
           RELEASE_TAG="$tag" python tools/carry_diagnostics.py
-          version=$(python -c 'import json; print(json.load(open("dist/MCPDict-iPhone-unsigned.json"))["version"])')
-          gh release create "$tag" dist/* --latest --title "汉字音典 ${version}（构建 ${GITHUB_RUN_NUMBER}）" --notes-file INSTALL-IPHONE.md --target "$GITHUB_SHA"
-
-
+          gh release create "$tag" dist/* --latest --title "" --notes "" --target "$GITHUB_SHA"

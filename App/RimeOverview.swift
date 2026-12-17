@@ -119,6 +119,7 @@ private struct RimeColumns: View {
     @State private var showingMatches = false
     @State private var results = [RimeLookup]()
     @State private var activeWord = ""
+    @State private var completedQuery: UUID?
 
     private func locations(_ i: Int) -> [RimeLocation] {
         index.arranged(index.locations(i, initial: initial), options: options)
@@ -129,7 +130,8 @@ private struct RimeColumns: View {
             if !results.isEmpty { reverseBar }
             GeometryReader { geometry in
                 let wide = geometry.size.width >= 850
-                let rows = locations(heading)
+                let page = index.page(heading, initial: initial, options: options)
+                let rows = page.rows
                 ScrollViewReader { sidebar in
                     HStack(spacing: 0) {
                         directory
@@ -140,7 +142,7 @@ private struct RimeColumns: View {
                             }
                         Divider()
                         VStack(spacing: 0) {
-                            controls(sidebar)
+                            controls(sidebar, initials: page.initials)
                             if rows.isEmpty {
                                 Text(ui("沒有符合篩選條件的結果")).foregroundStyle(.secondary)
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -172,6 +174,8 @@ private struct RimeColumns: View {
             }
         }
         .task(id: query.id) {
+            // Returning from a detail view must not resubmit a batch or reopen its sheet.
+            guard completedQuery != query.id else { return }
             let source = index
             let input = query.word
             let task = Task.detached(priority: .userInitiated) { try source.lookup(input) }
@@ -179,6 +183,7 @@ private struct RimeColumns: View {
                 try? await task.value
             } onCancel: { task.cancel() }
             guard !Task.isCancelled, let found else { return }
+            completedQuery = query.id
             results = found
             selectFirstMatch()
             showingMatches = found.count > 1
@@ -189,22 +194,22 @@ private struct RimeColumns: View {
         }
         .sheet(isPresented: $editingOptions) {
             RimeOptionsView(index: index, draft: options) { draft in
+                guard draft != options else { return }
                 options = draft
-                detail = nil
-                if !initial.isEmpty && !locations(heading).isEmpty {
-                    if let target, !draft.accepts(index[target].features) { self.target = nil }
-                    jump = target ?? locations(heading).first
-                } else if let target, draft.accepts(index[target].features) {
-                    locate(target)
-                } else {
-                    selectFirstMatch()
-                    if target == nil {
-                        let visible = index.visibleHeadings(draft)
-                        if !visible.contains(heading) { heading = visible.min() ?? heading }
-                        initial = ""
-                        jump = locations(heading).first
-                    }
+                let visible = index.visibleHeadings(draft)
+                if !visible.contains(heading) { heading = visible.min() ?? heading }
+                var rows = locations(heading)
+                if rows.isEmpty && !initial.isEmpty {
+                    initial = ""
+                    rows = locations(heading)
                 }
+                if let detail, !rows.contains(detail) { self.detail = nil }
+                if let target, !rows.contains(target) {
+                    self.target = nil
+                    // Prefer another reading of the chosen character before moving to another word.
+                    if initial.isEmpty { selectFirstMatch(preferred: activeWord) }
+                }
+                jump = detail ?? target ?? rows.first
             }
         }
         .sheet(isPresented: $showingMatches) { lookupList }
@@ -218,9 +223,16 @@ private struct RimeColumns: View {
         }
     }
 
-    private func selectFirstMatch() {
+    private func selectFirstMatch(preferred: String = "") {
         target = nil
         activeWord = ""
+        if !preferred.isEmpty,
+           let selected = results.first(where: { $0.id == Data(preferred.utf8) }),
+           let match = index.arranged(selected.matches, options: options).first {
+            activeWord = preferred
+            locate(match)
+            return
+        }
         for result in results {
             if let first = index.arranged(result.matches, options: options).first {
                 activeWord = result.word
@@ -325,6 +337,7 @@ private struct RimeColumns: View {
                                 heading = i
                                 initial = ""
                                 target = nil
+                                activeWord = ""
                                 detail = nil
                                 jump = locations(i).first
                             } label: {
@@ -360,11 +373,7 @@ private struct RimeColumns: View {
         .background(Color(uiColor: .systemGroupedBackground))
     }
 
-    private func controls(_ sidebar: ScrollViewProxy) -> some View {
-        let initials = GyIndex.ordered(index.locations(heading).compactMap { row -> String? in
-            let group = index[row]
-            return options.accepts(group.features) && !group.initial.isEmpty ? group.initial : nil
-        })
+    private func controls(_ sidebar: ScrollViewProxy, initials: [String]) -> some View {
         return HStack(spacing: 4) {
             Button(index.path(heading)) { sidebar.scrollTo(heading, anchor: .center) }
                 .accessibilityIdentifier("rimeHeading")

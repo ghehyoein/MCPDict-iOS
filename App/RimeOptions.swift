@@ -88,12 +88,35 @@ extension RimeIndex {
         Set(headings.indices.filter { options.filters.isEmpty || traits[$0].contains(where: options.accepts) })
     }
 
+    // One scan supplies both the initial picker and the filtered rows.
+    func page(_ heading: Int, initial: String, options: RimeOptions) -> (rows: [RimeLocation], initials: [String]) {
+        var initials = [String]()
+        var seen = Set<String>()
+        var rows = [RimeLocation]()
+        for (j, section) in headings[heading].sections.enumerated() {
+            for (k, group) in section.groups.enumerated() where options.accepts(group.features) {
+                if !group.initial.isEmpty, seen.insert(group.initial).inserted { initials.append(group.initial) }
+                if initial.isEmpty || group.initial == initial {
+                    rows.append(RimeLocation(heading: heading, section: j, row: k))
+                }
+            }
+        }
+        return (ordered(rows, by: options.order), initials)
+    }
+
     func arranged(_ locations: [RimeLocation], options: RimeOptions) -> [RimeLocation] {
         let filtered = options.filters.isEmpty ? locations : locations.filter { options.accepts(self[$0].features) }
+        return ordered(filtered, by: options.order)
+    }
+
+    private func ordered(_ rows: [RimeLocation], by order: [RimeAxis]) -> [RimeLocation] {
+        guard rows.count > 1 else { return rows }
         // Stable passes preserve source order for identical feature combinations.
-        return options.order.reversed().reduce(filtered) { rows, axis in
+        return order.reversed().reduce(rows) { rows, axis in
+            guard let values = choices[axis] else { return rows }
             let buckets = Dictionary(grouping: rows) { self[$0].features[axis] }
-            return (choices[axis] ?? []).flatMap { buckets[$0] ?? [] }
+            if buckets.count == 1 { return rows }
+            return values.flatMap { buckets[$0] ?? [] }
         }
     }
 }

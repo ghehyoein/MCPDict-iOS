@@ -398,7 +398,16 @@ extension ToolsNavigationTests {
         let dong = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "多動切")).firstMatch
         XCTAssertTrue(dong.waitForExistence(timeout: 4))
         dong.tap()
+        let entry = app.buttons["rimeEntry-0-1-0"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 8))
+        entry.tap()
+        let head = app.staticTexts["rimeHead"]
+        XCTAssertTrue(head.waitForExistence(timeout: 5))
+        XCTAssertEqual(head.label, "董")
+        app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.buttons["rimeMatches"].waitForExistence(timeout: 5))
+        XCTAssertFalse(done.exists)
+        XCTAssertTrue(entry.exists)
         app.buttons["rimeOptions"].tap()
         let open = app.buttons["rimeFilter-呼-開"]
         XCTAssertTrue(open.waitForExistence(timeout: 5))

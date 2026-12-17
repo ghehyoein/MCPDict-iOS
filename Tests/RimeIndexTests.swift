@@ -202,3 +202,38 @@ extension RimeIndexTests {
         }
     }
 }
+
+extension RimeIndexTests {
+    func testFilteredPagesAndInitialChoicesAgreeWithReverseLookup() throws {
+        for book in RimeCategory.allCases.flatMap(\.books) {
+            let index = try RimeIndex(book: book)
+            var options = RimeOptions(order: Array(index.sortableAxes.reversed()))
+            if let tone = index.choices[.tone]?.first { options.toggle(tone, for: .tone) }
+            let visible = index.visibleHeadings(options)
+            for heading in index.headings.indices {
+                let all = index.locations(heading).filter { options.accepts(index[$0].features) }
+                XCTAssertEqual(visible.contains(heading), !all.isEmpty, book)
+                let page = index.page(heading, initial: "", options: options)
+                XCTAssertEqual(page.rows, index.arranged(all, options: options), book)
+                XCTAssertEqual(page.initials, GyIndex.ordered(all.map { index[$0].initial }).filter { !$0.isEmpty }, book)
+                if let initial = page.initials.last {
+                    let filtered = index.page(heading, initial: initial, options: options)
+                    XCTAssertEqual(filtered.initials, page.initials, book)
+                    XCTAssertEqual(filtered.rows, page.rows.filter { index[$0].initial == initial }, book)
+                }
+            }
+        }
+    }
+
+    func testComparisonMatchesReferenceAcrossHeadings() throws {
+        let index = try RimeIndex(book: "廣韻")
+        let all = index.headings.indices.flatMap { index.locations($0) }
+        let target = try XCTUnwrap(index.readings("行").last)
+        let reading = try XCTUnwrap(index[target].guangyun)
+        let combinations: [Set<GyField>] = [[], [.she], [.rhyme], [.tone, .division], Set(GyField.allCases)]
+        for fields in combinations {
+            let expected = all.filter { index[$0].guangyun?.matches(reading, fields: fields) == true }
+            XCTAssertEqual(index.matching(reading, fields: fields), expected)
+        }
+    }
+}
