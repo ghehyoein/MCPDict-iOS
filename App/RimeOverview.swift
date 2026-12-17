@@ -51,7 +51,7 @@ struct RimeOverview: View {
                 }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("rimeBook")
             }.padding(.horizontal)
             HStack {
-                TextField(ui("輸入單字反查"), text: $input)
+                TextField(ui("輸入漢字反查"), text: $input)
                     .textFieldStyle(.roundedBorder).focused($focused).autocorrectionDisabled()
                     .onSubmit(submit).accessibilityIdentifier("rimeInput")
                 Button(ui("查詢"), action: submit).accessibilityIdentifier("rimeLookup")
@@ -108,62 +108,124 @@ private struct RimeColumns: View {
     let query: RimeQuery
     @State private var heading = 0
     @State private var initial = ""
-    @State private var readings = [RimeLocation]()
     @State private var target: RimeLocation?
     @State private var comparison: RimeLocation?
     @State private var detail: RimeLocation?
     @State private var pushed: RimeLocation?
     @State private var jump: RimeLocation?
 
+    @State private var options = RimeOptions()
+    @State private var editingOptions = false
+    @State private var showingMatches = false
+    @State private var results = [RimeLookup]()
+    @State private var activeWord = ""
+
+    private func locations(_ i: Int) -> [RimeLocation] {
+        index.arranged(index.locations(i, initial: initial), options: options)
+    }
+
     var body: some View {
         VStack(spacing: 4) {
-            if !query.word.isEmpty { reverseBar }
+            if !results.isEmpty { reverseBar }
             GeometryReader { geometry in
                 let wide = geometry.size.width >= 850
-                let locations = index.locations(heading, initial: initial)
+                let rows = locations(heading)
                 ScrollViewReader { sidebar in
                     HStack(spacing: 0) {
                         directory
                             .frame(width: min(155, max(76, geometry.size.width * 0.21)))
+                            .onChange(of: heading) { sidebar.scrollTo(heading, anchor: .center) }
                             .onChange(of: jump, initial: true) {
                                 if let target, jump == target { sidebar.scrollTo(target.heading, anchor: .center) }
                             }
                         Divider()
                         VStack(spacing: 0) {
                             controls(sidebar)
-                            RimeResults(index: index, heading: heading, locations: locations,
-                                        target: target, jump: $jump, selected: wide ? detail : nil) { location in
-                                if wide { detail = location } else { pushed = location }
+                            if rows.isEmpty {
+                                Text(ui("沒有符合篩選條件的結果")).foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            } else {
+                                RimeResults(index: index, heading: heading, locations: rows, axis: options.order.first,
+                                            target: target, jump: $jump, selected: wide ? detail : nil) { location in
+                                    if wide { detail = location } else { pushed = location }
+                                }
                             }
                         }
-                        if wide {
+                        if wide, let location = detail ?? rows.first {
                             Divider()
-                            if let location = detail ?? locations.first {
-                                RimeDetail(index: index, locations: locations, start: location,
-                                           highlight: query.word, inline: true) { detail = $0 }
-                                    .id(location)
-                                    .frame(width: geometry.size.width * 0.41)
-                            }
+                            RimeDetail(index: index, locations: rows, start: location,
+                                       highlight: activeWord, inline: true) { detail = $0 }
+                                .id(location)
+                                .frame(width: geometry.size.width * 0.41)
                         }
                     }
                 }
             }
         }
-        .onChange(of: query.id, initial: true) {
-            readings = query.word.isEmpty ? [] : index.readings(query.word)
-            if let first = readings.first { locate(first) }
-            else { target = nil }
+        .toolbar {
+            if !index.choices.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { editingOptions = true } label: {
+                        Image(systemName: options == RimeOptions() ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                    }.accessibilityLabel(ui("排序與篩選")).accessibilityIdentifier("rimeOptions")
+                }
+            }
+        }
+        .task(id: query.id) {
+            let source = index
+            let input = query.word
+            let task = Task.detached(priority: .userInitiated) { try source.lookup(input) }
+            let found = await withTaskCancellationHandler {
+                try? await task.value
+            } onCancel: { task.cancel() }
+            guard !Task.isCancelled, let found else { return }
+            results = found
+            selectFirstMatch()
+            showingMatches = found.count > 1
         }
         .navigationDestination(item: $pushed) { location in
-            RimeDetail(index: index, locations: index.locations(location.heading, initial: initial),
-                       start: location, highlight: query.word, inline: false) { _ in }
+            RimeDetail(index: index, locations: locations(location.heading),
+                       start: location, highlight: activeWord, inline: false) { _ in }
         }
+        .sheet(isPresented: $editingOptions) {
+            RimeOptionsView(index: index, draft: options) { draft in
+                options = draft
+                detail = nil
+                if !initial.isEmpty && !locations(heading).isEmpty {
+                    if let target, !draft.accepts(index[target].features) { self.target = nil }
+                    jump = target ?? locations(heading).first
+                } else if let target, draft.accepts(index[target].features) {
+                    locate(target)
+                } else {
+                    selectFirstMatch()
+                    if target == nil {
+                        let visible = index.visibleHeadings(draft)
+                        if !visible.contains(heading) { heading = visible.min() ?? heading }
+                        initial = ""
+                        jump = locations(heading).first
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showingMatches) { lookupList }
         .sheet(item: $comparison) { location in
             if let gy = index[location].guangyun {
-                RimeComparison(index: index, reading: gy) { match in
+                RimeComparison(index: index, reading: gy, options: options) { match in
                     comparison = nil
                     locate(match)
                 }
+            }
+        }
+    }
+
+    private func selectFirstMatch() {
+        target = nil
+        activeWord = ""
+        for result in results {
+            if let first = index.arranged(result.matches, options: options).first {
+                activeWord = result.word
+                locate(first)
+                break
             }
         }
     }
@@ -176,26 +238,69 @@ private struct RimeColumns: View {
         detail = location
     }
 
+    private func emptyMessage(_ result: RimeLookup) -> String {
+        if !result.matches.isEmpty { return ui("沒有符合篩選條件的結果") }
+        return ui(index.book == "廣韻" ? "廣韻未收此字" : "未收此字")
+    }
+
+    private var lookupList: some View {
+        NavigationStack {
+            List {
+                ForEach(results) { result in
+                    let matches = index.arranged(result.matches, options: options)
+                    Section {
+                        if matches.isEmpty { Text(emptyMessage(result)).foregroundStyle(.secondary) }
+                        ForEach(matches) { location in
+                            Button {
+                                activeWord = result.word
+                                locate(location)
+                                showingMatches = false
+                            } label: {
+                                RimeText(readingTitle(location)).multilineTextAlignment(.leading)
+                            }
+                        }
+                    } header: {
+                        RimeText(result.word + " · " + String(matches.count)).font(.headline)
+                    }
+                }
+            }
+            .appPageStyle().navigationTitle(ui("反查結果")).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(ui("完成")) { showingMatches = false }.accessibilityIdentifier("closeRimeMatches")
+                }
+            }
+        }
+    }
+
     private var reverseBar: some View {
         HStack {
-            if readings.isEmpty {
-                Text(ui(index.book == "廣韻" ? "廣韻未收此字" : "未收此字")).foregroundStyle(.secondary)
-            } else {
-                Menu {
-                    ForEach(readings) { location in
-                        Button { locate(location) } label: { RimeText(readingTitle(location)) }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        RimeText(target.map(readingTitle) ?? ui("音韻地位")).lineLimit(1)
-                        Image(systemName: "chevron.up.chevron.down").font(.caption)
-                    }
-                }.accessibilityIdentifier("rimeReadings")
-                Spacer()
-                if let target, index[target].guangyun != nil {
-                    Button(ui("比對條件")) { comparison = target }
-                        .accessibilityIdentifier("rimeCompare")
+            if results.count > 1 {
+                Button { showingMatches = true } label: {
+                    Label(ui("反查結果"), systemImage: "list.bullet")
+                }.accessibilityIdentifier("rimeMatches")
+                if !activeWord.isEmpty { RimeText(activeWord).font(.headline) }
+            } else if let result = results.first {
+                let matches = index.arranged(result.matches, options: options)
+                if matches.isEmpty {
+                    Text(emptyMessage(result)).foregroundStyle(.secondary)
+                } else {
+                    Menu {
+                        ForEach(matches) { location in
+                            Button { locate(location) } label: { RimeText(readingTitle(location)) }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            RimeText(target.map(readingTitle) ?? ui("音韻地位")).lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down").font(.caption)
+                        }
+                    }.accessibilityIdentifier("rimeReadings")
                 }
+            }
+            Spacer()
+            if let target, index[target].guangyun != nil {
+                Button(ui("比對條件")) { comparison = target }
+                    .accessibilityIdentifier("rimeCompare")
             }
         }.font(.subheadline).padding(.horizontal)
     }
@@ -209,40 +314,44 @@ private struct RimeColumns: View {
     }
 
     private var directory: some View {
-        List {
+        let visible = index.visibleHeadings(options)
+        return List {
             ForEach(index.directory) { part in
-                Section {
-                    ForEach(part.indices, id: \.self) { i in
-                        Button {
-                            heading = i
-                            initial = ""
-                            target = nil
-                            detail = nil
-                            jump = RimeLocation(heading: i, section: 0, row: 0)
-                        } label: {
-                            RimeText(index.headings[i].name)
-                                .font(index.headings[i].name.count > 3 ? .subheadline : .title3)
-                                .fontWeight(heading == i ? .semibold : .regular)
-                                .foregroundStyle(heading == i ? AppAccent.color : Color.primary)
-                                .multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.horizontal, 3)
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                                .background(heading == i ? AppAccent.color.opacity(0.14) : .clear,
-                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .contentShape(Rectangle())
+                let indices = part.indices.filter(visible.contains)
+                if !indices.isEmpty {
+                    Section {
+                        ForEach(indices, id: \.self) { i in
+                            Button {
+                                heading = i
+                                initial = ""
+                                target = nil
+                                detail = nil
+                                jump = locations(i).first
+                            } label: {
+                                RimeText(index.headings[i].name)
+                                    .font(index.headings[i].name.count > 3 ? .subheadline : .title3)
+                                    .fontWeight(heading == i ? .semibold : .regular)
+                                    .foregroundStyle(heading == i ? AppAccent.color : Color.primary)
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.horizontal, 3)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(heading == i ? AppAccent.color.opacity(0.14) : .clear,
+                                                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("rimeSidebar-\(i)")
+                            .accessibilityAddTraits(heading == i ? .isSelected : [])
+                            .listRowInsets(EdgeInsets(top: 1, leading: 5, bottom: 1, trailing: 5))
+                            .listRowBackground(Color.clear).listRowSeparator(.hidden)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("rimeSidebar-\(i)")
-                        .accessibilityAddTraits(heading == i ? .isSelected : [])
-                        .listRowInsets(EdgeInsets(top: 1, leading: 5, bottom: 1, trailing: 5))
-                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                    }
-                } header: {
-                    if !part.title.isEmpty {
-                        Text(part.title).font(.footnote.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .listRowInsets(EdgeInsets(top: 6, leading: 2, bottom: 6, trailing: 2))
+                    } header: {
+                        if !part.title.isEmpty {
+                            Text(part.title).font(.footnote.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .listRowInsets(EdgeInsets(top: 6, leading: 2, bottom: 6, trailing: 2))
+                        }
                     }
                 }
             }
@@ -252,7 +361,10 @@ private struct RimeColumns: View {
     }
 
     private func controls(_ sidebar: ScrollViewProxy) -> some View {
-        let initials = index.headings[heading].initials
+        let initials = GyIndex.ordered(index.locations(heading).compactMap { row -> String? in
+            let group = index[row]
+            return options.accepts(group.features) && !group.initial.isEmpty ? group.initial : nil
+        })
         return HStack(spacing: 4) {
             Button(index.path(heading)) { sidebar.scrollTo(heading, anchor: .center) }
                 .accessibilityIdentifier("rimeHeading")
@@ -263,7 +375,7 @@ private struct RimeColumns: View {
                     initial = value
                     if let target, !value.isEmpty, index[target].initial != value { self.target = nil }
                     detail = nil
-                    jump = index.locations(heading, initial: value).first
+                    jump = locations(heading).first
                 })) {
                     Text(ui("全部聲母")).tag("")
                     ForEach(initials, id: \.self) { text in
@@ -280,46 +392,46 @@ private struct RimeResults: View {
     let index: RimeIndex
     let heading: Int
     let locations: [RimeLocation]
+    let axis: RimeAxis?
     let target: RimeLocation?
     @Binding var jump: RimeLocation?
     let selected: RimeLocation?
     let open: (RimeLocation) -> Void
 
     var body: some View {
-        let sections = index.headings[heading].sections
-        let buckets = Dictionary(grouping: locations, by: \.section)
-        let visible = sections.indices.filter { buckets[$0] != nil }
+        let groups = resultGroups
         ScrollViewReader { proxy in
             VStack(spacing: 0) {
-                if visible.count > 1 {
+                if groups.count > 1 {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 4) {
-                            ForEach(visible, id: \.self) { j in
-                                Button(shortTitle(sections[j].label)) {
-                                    if let first = buckets[j]?.first { proxy.scrollTo(first, anchor: .top) }
+                            ForEach(groups) { group in
+                                Button(shortTitle(group.title)) {
+                                    if let first = group.rows.first { proxy.scrollTo(first, anchor: .top) }
                                 }
                                 .font(.subheadline).buttonStyle(.bordered)
-                                .accessibilityIdentifier("rimeSection-\(j)")
+                                .accessibilityIdentifier("rimeSection-\(group.id)")
                             }
                         }.padding(.horizontal, 8)
                     }.frame(minHeight: 43)
                 }
                 List {
-                    ForEach(visible, id: \.self) { j in
+                    ForEach(groups) { group in
                         Section {
-                            ForEach(buckets[j] ?? []) { location in
+                            ForEach(group.rows) { location in
                                 Button { open(location) } label: {
-                                    RimeSummary(group: index[location])
+                                    RimeSummary(group: index[location], context: axis == nil ? "" :
+                                        index.headings[heading].sections[location.section].label)
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityIdentifier("rimeEntry-\(heading)-\(j)-\(location.row)")
+                                .accessibilityIdentifier("rimeEntry-\(heading)-\(location.section)-\(location.row)")
                                 .listRowInsets(EdgeInsets(top: 9, leading: 10, bottom: 9, trailing: 10))
                                 .listRowBackground(location == target || location == selected
                                     ? AppAccent.color.opacity(0.13) : Color(uiColor: AppTheme.surface))
                             }
                         } header: {
-                            if !sections[j].label.isEmpty {
-                                Text(sections[j].label).textCase(nil)
+                            if !group.title.isEmpty {
+                                Text(group.title).textCase(nil)
                             }
                         }
                     }
@@ -336,6 +448,30 @@ private struct RimeResults: View {
         }
     }
 
+    private struct ResultGroup: Identifiable {
+        let id: Int
+        let title: String
+        let rows: [RimeLocation]
+    }
+
+    private var resultGroups: [ResultGroup] {
+        if let axis {
+            let buckets = Dictionary(grouping: locations) { index[$0].features[axis] }
+            let values = index.choices[axis] ?? []
+            return values.enumerated().compactMap { offset, value in
+                guard let rows = buckets[value] else { return nil }
+                let title = value.isEmpty ? ui("未標註") : value
+                return ResultGroup(id: offset, title: title, rows: rows)
+            }
+        }
+        let sections = index.headings[heading].sections
+        let buckets = Dictionary(grouping: locations, by: \.section)
+        return sections.indices.compactMap { j in
+            guard let rows = buckets[j] else { return nil }
+            return ResultGroup(id: j, title: sections[j].label, rows: rows)
+        }
+    }
+
     private func shortTitle(_ name: String) -> String {
         guard index.book == "廣韻", let tone = name.firstIndex(of: "聲") else { return name }
         return String(name[..<tone].suffix(1)) + " " + String(name[name.index(after: tone)...].drop(while: { $0.isNumber }))
@@ -344,12 +480,14 @@ private struct RimeResults: View {
 
 private struct RimeSummary: View {
     let group: RimeIndex.Group
+    let context: String
 
     var body: some View {
         HStack(spacing: 8) {
             RimeText(group.head, size: 22).font(.title2.weight(.medium))
                 .frame(minWidth: 30, maxWidth: 52)
             VStack(alignment: .leading, spacing: 3) {
+                if !context.isEmpty { Text(context).font(.caption).foregroundStyle(.secondary) }
                 if !group.caption.isEmpty { RimeText(group.caption, size: 15).font(.subheadline.weight(.medium)) }
                 if let gy = group.guangyun {
                     Text(gy.position).font(.subheadline).foregroundStyle(AppAccent.color)

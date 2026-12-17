@@ -115,12 +115,13 @@ struct RimeDetail: View {
 struct RimeComparison: View {
     let index: RimeIndex
     let reading: GyGroup
+    let options: RimeOptions
     let select: (RimeLocation) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var fields = Set(GyField.allCases)
 
     var body: some View {
-        let matches = index.matching(reading, fields: fields)
+        let matches = index.arranged(index.matching(reading, fields: fields), options: options)
         NavigationStack {
             List {
                 Section {

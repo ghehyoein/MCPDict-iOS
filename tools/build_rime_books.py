@@ -16,12 +16,12 @@ class Book:
     def __init__(self):
         self.headings = {}
 
-    def add(self, name, characters, section="", *, initial="", caption="", head="", note="", source=None):
+    def add(self, name, characters, section="", *, initial="", caption="", head="", note="", source=None, features=()):
         # The source key distinguishes identically labelled groups. Preserve
         # independent readings and keep each gloss next to its own headword.
         if not name:
             return
-        key = (initial or "", caption or "", head, source)
+        key = (initial or "", caption or "", head, source, features)
         for char in characters:
             if char and char != "□":
                 groups = self.headings.setdefault(name, {}).setdefault(section, {})
@@ -31,9 +31,9 @@ class Book:
 
     @staticmethod
     def entries(groups):
-        for (initial, caption, head, _), chars in groups.items():
+        for (initial, caption, head, _, features), chars in groups.items():
             glosses = ["\n".join(notes) for notes in chars.values()] if any(chars.values()) else []
-            yield [initial, caption, list(chars), glosses, head]
+            yield [initial, caption, list(chars), glosses, head] + ([features] if features else [])
 
     def data(self):
         return [[name, [[section, list(self.entries(groups))] for section, groups in sections.items()]]
@@ -93,8 +93,10 @@ def build_rime_books(checkout, output):
         return books.setdefault(title, Book())
 
     for row in rows('廣韻.tsv'):
+        openness, division, subclass, tone = re.fullmatch(
+            r".([開合]?)([一二三四])([ABC]?).([平上去入])", row[2]).groups()
         book('平水韻').add(row[6], han(row[1]), row[5], initial=row[2][0], source=row[0],
-                       caption=row[7], note=row[-1])
+                       caption=row[7], note=row[-1], features=(openness, division, subclass, tone))
     title = None
     for n, line in enumerate((data / '集韻.md').read_text(encoding='utf8').splitlines()):
         if line.startswith('# '):
@@ -107,12 +109,15 @@ def build_rime_books(checkout, output):
             group, caption = n, line[4:].split()[0]
         elif title and not line.startswith('#') and line.endswith('`'):
             words, _, note = line[:-1].partition('`')
-            book('集韻').add(title, han(words), caption=caption, note=note, source=group)
+            book('集韻').add(title, han(words), caption=caption, note=note, source=group,
+                             features=("", "", "", tone))
     for row in rows('中原音韻.tsv'):
         book('中原音韻').add(row[3][:2], han(row[1]), row[3][2:] + ' · ' + row[4],
-                         initial=row[2], head=row[0], note='\n'.join(filter(None, row[10:12])))
+                         initial=row[2], head=row[0], features=(row[3][2:3], "", "", row[4]),
+                         note='\n'.join(filter(None, row[10:12])))
     for row in rows('《分韻撮要》擬音及粵拼(壁魚本)-KC-2026.7.4.tsv'):
-        book('分韻撮要').add(row[2], han(row[0]), row[4], initial=row[1], head=row[3], note=row[5])
+        book('分韻撮要').add(row[2], han(row[0]), row[4], initial=row[1], head=row[3], note=row[5],
+                                features=("", "", "", row[4]))
     for n, row in enumerate(rows('西儒耳目資·列音韻譜.tsv')):
         if len(row) >= 7 and row[0].isdigit():
             fanqie = ''.join(row[3:5])
@@ -123,14 +128,16 @@ def build_rime_books(checkout, output):
     jing = book('荆音韻彙')
     for row in rows('../output/1792宜興.tsv'):
         for match in re.finditer('〚(.)(.)(.*?)〛', row[1]):
-            jing.add(match[2], [row[0]], match[3], initial=match[1], note=row[2], caption=row[1].split('〚')[0])
+            jing.add(match[2], [row[0]], match[3], initial=match[1], note=row[2], caption=row[1].split('〚')[0],
+                     features=(match[3][:1], '', '', match[3][1:]))
     jing.headings = {k: jing.headings[k] for k in '音隨泉更何法畫一翻查諸聲要宜諧俗從吾方言求而各得'}
     for n, row in enumerate(rows('苏州评弹音韵.tsv')):
         if len(row) >= 4:
             # Parentheses qualify the immediately preceding character.
             for item in re.finditer(r'([^()])((?:\([^()]*\))*)', row[3]):
                 book('蘇州評彈音韻').add(row[1], han(item[1]), caption=' · '.join(filter(None, (row[2], row[0]))),
-                                     note=item[2], source=n)
+                                     note=item[2], source=n,
+                                     features=('', '', '', row[0][-1:] if row[0][-1:].isdigit() else ''))
     for line in (data / 'DrienghTriang.txt').read_text().splitlines()[1:]:
         row = line.split(' ')  # Empty columns must survive.
         book('鄭張尚芳').add(row[10], [row[0]], row[11], caption=row[12], note=row[16])
@@ -144,6 +151,10 @@ def build_rime_books(checkout, output):
                 book('古音匯纂').add(heading, [row[0]], source=row[0], note=field)
     result = {title: b.data() for title, b in books.items()}
     result.update(json.loads(EXTERNAL.read_text(encoding='utf8')))
+    for _, sections in result['蒙古字韻']:
+        for tone, groups in sections:
+            for group in groups:
+                group.append(['', '', '', tone])
     for title, groups in result.items():
         print(title, len(groups), sum(len(item[2]) for _, sections in groups for _, items in sections for item in items))
         (output / ('rimes-' + title + '.json')).write_text(

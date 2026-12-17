@@ -1,0 +1,102 @@
+import Foundation
+
+enum RimeAxis: String, CaseIterable {
+    case openness = "呼", division = "等", subclass = "重紐", tone = "聲調"
+
+    private var order: [String] {
+        switch self {
+        case .openness: return ["開", "齊", "合", "撮"]
+        case .division: return ["一", "二", "三", "四"]
+        case .subclass: return ["A", "B", "C"]
+        case .tone: return ["平", "陰", "陽", "陰平", "陽平", "上", "陰上", "陽上",
+                            "去", "陰去", "陽去", "入", "陰入", "陽入", "入作陽", "入作上", "入作去", "去作陽"]
+        }
+    }
+
+    func sorted(_ values: Set<String>) -> [String] {
+        let known = order
+        return known.filter(values.contains) + values.subtracting(known).subtracting([""]).sorted()
+            + (values.contains("") ? [""] : [])
+    }
+}
+
+struct RimeFeatures: Hashable, Decodable {
+    let openness, division, subclass, tone: String
+
+    init(_ openness: String = "", _ division: String = "", _ subclass: String = "", _ tone: String = "") {
+        self.openness = openness
+        self.division = division
+        self.subclass = subclass
+        self.tone = tone
+    }
+
+    init(from decoder: Decoder) throws {
+        var row = try decoder.unkeyedContainer()
+        try self.init(row.decode(String.self), row.decode(String.self), row.decode(String.self), row.decode(String.self))
+    }
+
+    subscript(axis: RimeAxis) -> String {
+        switch axis {
+        case .openness: return openness
+        case .division: return division
+        case .subclass: return subclass
+        case .tone: return tone
+        }
+    }
+}
+
+struct RimeOptions: Hashable {
+    var order = [RimeAxis]()
+    var filters = [RimeAxis: Set<String>]()
+
+    func accepts(_ features: RimeFeatures) -> Bool {
+        filters.allSatisfy { $0.value.contains(features[$0.key]) }
+    }
+
+    mutating func toggle(_ value: String, for axis: RimeAxis) {
+        var values = filters[axis] ?? []
+        if !values.insert(value).inserted { values.remove(value) }
+        filters[axis] = values.isEmpty ? nil : values
+    }
+}
+
+struct RimeLookup: Identifiable {
+    let word: String
+    let matches: [RimeLocation]
+    var id: Data { Data(word.utf8) }
+}
+
+extension RimeIndex {
+    func lookup(_ input: String) throws -> [RimeLookup] {
+        var seen = Set<Data>()
+        var result = [RimeLookup]()
+        for character in input where !character.isWhitespace && !character.isPunctuation {
+            try Task.checkCancellation()
+            let word = String(character)
+            if seen.insert(Data(word.utf8)).inserted {
+                result.append(RimeLookup(word: word, matches: readings(word)))
+            }
+        }
+        return result
+    }
+
+    var orders: [[RimeAxis]] {
+        let available = RimeAxis.allCases.filter { (choices[$0]?.count ?? 0) > 1 }
+        return available.filter { $0 != .subclass }.map { first in
+            [first] + available.filter { $0 != first }
+        }
+    }
+
+    func visibleHeadings(_ options: RimeOptions) -> Set<Int> {
+        Set(headings.indices.filter { options.filters.isEmpty || traits[$0].contains(where: options.accepts) })
+    }
+
+    func arranged(_ locations: [RimeLocation], options: RimeOptions) -> [RimeLocation] {
+        let filtered = options.filters.isEmpty ? locations : locations.filter { options.accepts(self[$0].features) }
+        // Stable passes preserve source order for identical feature combinations.
+        return options.order.reversed().reduce(filtered) { rows, axis in
+            let buckets = Dictionary(grouping: rows) { self[$0].features[axis] }
+            return (choices[axis] ?? []).flatMap { buckets[$0] ?? [] }
+        }
+    }
+}

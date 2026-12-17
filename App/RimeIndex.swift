@@ -11,6 +11,7 @@ struct RimeIndex {
         let initial, caption, head: String
         let characters, notes: [String]
         let guangyun: GyGroup?
+        let features: RimeFeatures
 
         init(_ group: GyGroup) {
             initial = group.initial
@@ -19,6 +20,7 @@ struct RimeIndex {
             characters = group.characters
             notes = group.notes
             guangyun = group
+            features = RimeFeatures(group.openness, group.division, group.subclass, group.tone)
         }
 
         init(from decoder: Decoder) throws {
@@ -30,6 +32,7 @@ struct RimeIndex {
             let title = try row.decode(String.self)
             head = title.isEmpty ? characters.first ?? "" : title
             guangyun = nil
+            features = row.isAtEnd ? RimeFeatures() : try row.decode(RimeFeatures.self)
         }
 
         var preview: String {
@@ -105,6 +108,8 @@ struct RimeIndex {
     let headings: [Heading]
     let book: String
     private(set) var directory = [Directory]()
+    private(set) var traits = [Set<RimeFeatures>]()
+    private(set) var choices = [RimeAxis: [String]]()
     // Compatibility ideographs can have distinct entries despite Swift String equality.
     private var reverse: [Data: [RimeLocation]] = [:]
 
@@ -121,6 +126,7 @@ struct RimeIndex {
         for (i, heading) in headings.enumerated() {
             try Task.checkCancellation()
             guard !heading.sections.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+            traits.append(Set(heading.sections.flatMap { $0.groups.map(\.features) }))
             let title = parent(i)
             if directory.last?.title != title {
                 directory.append(Directory(title: title, indices: [i]))
@@ -140,6 +146,11 @@ struct RimeIndex {
                     }
                 }
             }
+        }
+        let all = Set(traits.joined())
+        for axis in RimeAxis.allCases {
+            let values = Set(all.map { $0[axis] })
+            if values.contains(where: { !$0.isEmpty }) { choices[axis] = axis.sorted(values) }
         }
     }
 

@@ -379,3 +379,34 @@ extension ToolsNavigationTests {
         XCTAssertEqual(app.staticTexts["rimeHead"].label, "法")
     }
 }
+
+extension ToolsNavigationTests {
+    @MainActor func testBatchRimeLookupAndFiltering() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection"]
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["工具"].waitForExistence(timeout: 20))
+        app.tabBars.buttons["工具"].tap()
+        app.buttons["韻書總覽"].tap()
+        let field = app.textFields["rimeInput"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("東董")
+        app.buttons["rimeLookup"].tap()
+        let done = app.buttons["closeRimeMatches"]
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        let dong = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "多動切")).firstMatch
+        XCTAssertTrue(dong.waitForExistence(timeout: 4))
+        dong.tap()
+        XCTAssertTrue(app.buttons["rimeMatches"].waitForExistence(timeout: 5))
+        app.buttons["rimeOptions"].tap()
+        let open = app.buttons["rimeFilter-呼-開"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.tap()
+        app.buttons["applyRimeOptions"].tap()
+        app.buttons["rimeMatches"].tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertFalse(dong.exists)
+        done.tap()
+    }
+}

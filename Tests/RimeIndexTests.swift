@@ -117,3 +117,72 @@ extension RimeIndexTests {
         XCTAssertEqual(suzhou[su].notes, ["", "(树名，阴去异)"])
     }
 }
+
+extension RimeIndexTests {
+    func testBatchLookupKeepsOrderPolyphonyAndMissingWords() throws {
+        let index = try RimeIndex(book: "廣韻")
+        let results = try index.lookup("東、行 東\n𥎰，🧭")
+        XCTAssertEqual(results.map(\.word), ["東", "行", "𥎰", "🧭"])
+        XCTAssertEqual(results[1].matches, index.readings("行"))
+        XCTAssertGreaterThan(results[1].matches.count, 1)
+        XCTAssertFalse(results[2].matches.isEmpty)
+        XCTAssertTrue(results[3].matches.isEmpty)
+        let western = try RimeIndex(book: "西儒耳目資")
+        let words = try western.lookup("黹黹")
+        XCTAssertEqual(words.count, 2)
+        XCTAssertTrue(words.allSatisfy { !$0.matches.isEmpty })
+    }
+
+    func testMultiAxisFilterAndStableGrouping() throws {
+        let index = try RimeIndex(book: "廣韻")
+        let all = index.headings.indices.flatMap { index.locations($0) }
+        var options = RimeOptions()
+        XCTAssertEqual(index.arranged(all, options: options), all)
+        options.toggle("開", for: .openness)
+        options.toggle("三", for: .division)
+        options.toggle("A", for: .subclass)
+        options.toggle("B", for: .subclass)
+        options.toggle("平", for: .tone)
+        let expected = all.filter {
+            let gy = index[$0].guangyun!
+            return gy.openness == "開" && gy.division == "三" && ["A", "B"].contains(gy.subclass) && gy.tone == "平"
+        }
+        XCTAssertFalse(expected.isEmpty)
+        XCTAssertEqual(index.visibleHeadings(options), Set(expected.map(\.heading)))
+        for order in index.orders {
+            options.order = order
+            let arranged = index.arranged(all, options: options)
+            XCTAssertEqual(arranged, ["A", "B"].flatMap { value in expected.filter { index[$0].features.subclass == value } })
+        }
+        options.toggle("平", for: .tone)
+        XCTAssertNil(options.filters[.tone])
+        for order in index.orders {
+            let rows = index.arranged(all, options: RimeOptions(order: order))
+            XCTAssertEqual(rows.count, all.count)
+            XCTAssertEqual(Set(rows), Set(all))
+            let first = try XCTUnwrap(order.first)
+            XCTAssertEqual(GyIndex.ordered(rows.map { index[$0].features[first] }), index.choices[first])
+        }
+    }
+
+    func testBookSpecificFeatures() throws {
+        for name in ["廣韻", "平水韻"] {
+            let index = try RimeIndex(book: name)
+            XCTAssertEqual(index.choices[.subclass], ["A", "B", "C", ""])
+            let dong = try XCTUnwrap(index.readings("東").first)
+            XCTAssertEqual(index[dong].features, RimeFeatures("", "一", "", "平"))
+        }
+        for name in ["荆音韻彙", "中原音韻"] {
+            let index = try RimeIndex(book: name)
+            XCTAssertEqual(index.choices[.openness], ["開", "齊", "合", "撮"])
+            XCTAssertNil(index.choices[.division])
+        }
+        for name in ["蒙古字韻", "集韻", "蘇州評彈音韻", "分韻撮要"] {
+            let index = try RimeIndex(book: name)
+            XCTAssertEqual(Array(index.choices.keys), [.tone])
+        }
+        for name in RimeCategory.ancient.books + ["西儒耳目資"] {
+            XCTAssertTrue(try RimeIndex(book: name).choices.isEmpty)
+        }
+    }
+}
