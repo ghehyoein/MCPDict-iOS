@@ -52,6 +52,20 @@ struct NativeDialectMap: UIViewRepresentable {
         var centerChanged: (TableLocation) -> Void = { _ in }
         var inspect: ((String) -> Void)?
         var choose: (String) -> Void
+        private let layouts = MapLayoutCache()
+        private var pending: Task<Void, Never>?
+        private var pendingKey: LayoutRequest?
+        private var requestedFit = 0
+        private var renderedGlyph = GlyphStandard.current
+        private struct LayoutRequest: Equatable {
+            let revision: UUID
+            let size, labelSize: Double
+            let glyph: GlyphStandard
+        }
+        var preparingLayouts: Bool { pending != nil }
+        #if DEBUG
+        private(set) var lastApplySeconds = 0.0
+        #endif
         private weak var attachedMap: MKMapView?
         private let deferred = NSHashTable<LabelAnnotationView>.weakObjects()
         private let editors = NSHashTable<LabelAnnotationView>.weakObjects()
@@ -61,9 +75,10 @@ struct NativeDialectMap: UIViewRepresentable {
             NotificationCenter.default.addObserver(self, selector: #selector(releaseOffscreenBuffers(_:)),
                 name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
         }
-        deinit { NotificationCenter.default.removeObserver(self) }
+        deinit { pending?.cancel(); NotificationCenter.default.removeObserver(self) }
         @objc private func releaseOffscreenBuffers(_ notification: Notification) {
             guard let map = attachedMap else { return }
+            layouts.clear()
             deferred.removeAllObjects()
             let nearby = drawingRect(map)
             for annotation in map.annotations {
@@ -108,9 +123,40 @@ struct NativeDialectMap: UIViewRepresentable {
         }
         func update(_ map: MKMapView, points: [DialectPoint], fit: Int, fontSize: Double = 16, readingSize: Double = 16, revision: UUID? = nil) {
             attachedMap = map
-            let fontChanged = self.fontSize != fontSize || self.readingSize != readingSize
+            requestedFit = fit
+            let glyph = GlyphStandard.current
+            let key = revision.map { LayoutRequest(revision: $0, size: readingSize, labelSize: fontSize, glyph: glyph) }
+            if let key, key == pendingKey { return }
+            pending?.cancel()
+            pending = nil
+            pendingKey = nil
+            let fontChanged = self.fontSize != fontSize || self.readingSize != readingSize || renderedGlyph != glyph
             let contentChanged = revision.map { $0 != self.revision } ?? (self.points != points)
-            if contentChanged || fontChanged {
+            if let key, points.count > 1000, map.window != nil, (contentChanged || fontChanged),
+               points.contains(where: { !$0.reading.isEmpty }) {
+                let cache = layouts
+                pendingKey = key
+                pending = Task { @MainActor [weak self, weak map] in
+                    await cache.prepare(points, size: readingSize, glyph: glyph)
+                    guard !Task.isCancelled, let self, let map, self.pendingKey == key else { return }
+                    self.pendingKey = nil; self.pending = nil
+                    self.apply(map, points: points, revision: revision, fontSize: fontSize, readingSize: readingSize,
+                               glyph: glyph, changed: true, fontChanged: fontChanged)
+                }
+                return
+            }
+            apply(map, points: points, revision: revision, fontSize: fontSize, readingSize: readingSize,
+                  glyph: glyph, changed: contentChanged || fontChanged, fontChanged: fontChanged)
+        }
+        private func apply(_ map: MKMapView, points: [DialectPoint], revision: UUID?, fontSize: Double,
+                           readingSize: Double, glyph: GlyphStandard, changed: Bool, fontChanged: Bool) {
+            #if DEBUG
+            let start = CACurrentMediaTime()
+            defer { lastApplySeconds = CACurrentMediaTime() - start }
+            #endif
+            if changed {
+                renderedGlyph = glyph
+                if points.count <= 1000 { layouts.clear() }
                 self.fontSize = fontSize; self.readingSize = readingSize
                 let densityChanged = (self.points.count > 1000) != (points.count > 1000)
                 self.points = points; self.revision = revision
@@ -125,6 +171,7 @@ struct NativeDialectMap: UIViewRepresentable {
                     annotation.point = next
                     if changed || fontChanged || densityChanged, let view = map.view(for: annotation) as? LabelAnnotationView {
                         view.dense = points.count > 1000
+                        view.layoutCache = view.dense ? layouts : nil
                         view.configure(next, fontSize: readingSize, labelSize: fontSize) { [weak self] in self?.choose(next.id) }
                     }
                 }
@@ -133,8 +180,8 @@ struct NativeDialectMap: UIViewRepresentable {
                 if !added.isEmpty { map.addAnnotations(added) }
                 (map as? CachedAccessibilityMapView)?.invalidateAccessibilitySnapshot()
             }
-            if self.fit != fit {
-                self.fit = fit
+            if self.fit != requestedFit {
+                self.fit = requestedFit
                 if let rect = Self.automaticMapRect(points: points, viewport: map.bounds.size) {
                     map.setVisibleMapRect(rect, animated: true)
                 }
@@ -174,6 +221,7 @@ struct NativeDialectMap: UIViewRepresentable {
             view.setDrawingActive(true)
             view.dense = points.count > 1000
             view.inspect = { [weak self] name in self?.inspect?(name) }
+            view.layoutCache = view.dense ? layouts : nil
             view.beganEditing = { [weak self] editor in self?.editors.add(editor) }
             view.configure(point.point, fontSize: readingSize, labelSize: fontSize) { [weak self] in self?.choose(point.point.id) }
             return view
@@ -319,6 +367,93 @@ private final class MapLabelElement: UIAccessibilityElement {
     override func accessibilityActivate() -> Bool { activate?() ?? false }
 }
 
+// Immutable after construction. Only the attributed text and its measurements
+// are shared, never a UITextView, its selection or a MapKit annotation view.
+private final class MapReadingLayout {
+    let full, preview: NSAttributedString
+    let rect: CGRect
+    let point: DialectPoint
+    let fontSize: Double
+    let standard: GlyphStandard
+
+    func matches(_ other: DialectPoint, size: Double, glyph: GlyphStandard) -> Bool {
+        fontSize == size && standard == glyph && point.reading == other.reading &&
+            point.toneParts == other.toneParts && point.noteParts == other.noteParts
+    }
+
+    init(_ point: DialectPoint, fontSize: Double, standard: GlyphStandard) {
+        self.point = point
+        self.fontSize = fontSize
+        self.standard = standard
+        let text = NSMutableAttributedString(string: "")
+        let font = GlyphStandard.font(UIFont.systemFont(ofSize: fontSize), standard: standard)
+        let parts = point.toneParts ?? [.init(id: 0, base: point.reading, pitch: "", tone: "", stacked: false)]
+        for (offset, part) in parts.enumerated() {
+            let color = point.noteParts?.contains(offset) == true ? AppTheme.secondaryText : AppTheme.text
+            text.append(NSAttributedString(string: part.base, attributes: [.font: font, .foregroundColor: color]))
+            if part.stacked {
+                let tiny = GlyphStandard.font(UIFont.systemFont(ofSize: fontSize * 0.55), standard: standard)
+                let attrs: [NSAttributedString.Key: Any] = [.font: tiny, .foregroundColor: AppTheme.text]
+                let width = max((part.pitch as NSString).size(withAttributes: attrs).width, (part.tone as NSString).size(withAttributes: attrs).width) + 2
+                let attachment = NSTextAttachment()
+                attachment.image = UIGraphicsImageRenderer(size: CGSize(width: width, height: fontSize * 1.35)).image { _ in
+                    (part.pitch as NSString).draw(at: .zero, withAttributes: attrs)
+                    (part.tone as NSString).draw(at: CGPoint(x: 0, y: fontSize * 0.65), withAttributes: attrs)
+                }
+                attachment.bounds = CGRect(x: 0, y: -fontSize * 0.25, width: width, height: fontSize * 1.35)
+                text.append(NSAttributedString(attachment: attachment))
+            } else { text.append(NSAttributedString(string: part.pitch + part.tone, attributes: [.font: font, .foregroundColor: AppTheme.text])) }
+        }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byCharWrapping
+        text.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
+        GlyphStandard.apply(to: text, standard: standard)
+        full = text
+        let range = (text.string as NSString).rangeOfComposedCharacterSequences(for: NSRange(location: 0, length: min(text.length, 1024)))
+        let sample = range.length == text.length ? text : text.attributedSubstring(from: range)
+        preview = sample
+        rect = sample.boundingRect(with: CGSize(width: 260, height: CGFloat.greatestFiniteMagnitude),
+                                   options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+    }
+}
+
+private final class MapLayoutCache: @unchecked Sendable {
+    private let values = NSCache<NSString, MapReadingLayout>()
+    init() {
+        values.countLimit = 4000
+        values.totalCostLimit = 16 * 1024 * 1024
+    }
+
+    func clear() { values.removeAllObjects() }
+
+    func layout(_ point: DialectPoint, size: Double, glyph: GlyphStandard) -> MapReadingLayout {
+        let key = (point.comparisonPitch.map { "pitch:" + $0 } ?? point.id) as NSString
+        if let hit = values.object(forKey: key), hit.matches(point, size: size, glyph: glyph) { return hit }
+        let result = MapReadingLayout(point, fontSize: size, standard: glyph)
+        let cost = 512 + result.full.length * 24 + (point.toneParts?.count ?? 0) * 160
+        values.setObject(result, forKey: key, cost: cost)
+        return result
+    }
+
+    func prepare(_ points: [DialectPoint], size: Double, glyph: GlyphStandard) async {
+        // Use bounded workers even when the user selects the complete catalog.
+        await withTaskGroup(of: Void.self) { group in
+            let workers = min(2, ProcessInfo.processInfo.activeProcessorCount)
+            for start in 0..<workers {
+                group.addTask {
+                    for i in stride(from: start, to: points.count, by: workers) {
+                        guard !Task.isCancelled else { return }
+                        let point = points[i]
+                        // Stacked tones draw image attachments on the main thread.
+                        guard !point.reading.isEmpty, point.toneParts?.contains(where: { $0.stacked }) != true else { continue }
+                        autoreleasepool { _ = self.layout(point, size: size, glyph: glyph) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 private final class MapReadingTap: UITapGestureRecognizer, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
@@ -332,6 +467,7 @@ final class LabelAnnotationView: MKAnnotationView {
     private var previousNotes: Set<Int>?
     private weak var readingTap: MapReadingTap?
 
+    fileprivate weak var layoutCache: MapLayoutCache?
     var beganEditing: ((LabelAnnotationView) -> Void)?
     var dense = false {
         didSet { nameCanvas.dense = dense; readingCanvas?.dense = dense }
@@ -546,31 +682,14 @@ final class LabelAnnotationView: MKAnnotationView {
             renderedReading = NSAttributedString(string: ""); previewText = renderedReading
             cachedReadingRect = .zero
         } else if textChanged {
-        let text = NSMutableAttributedString(string: "")
-        let font = GlyphStandard.font(UIFont.systemFont(ofSize: fontSize))
-        let parts = point.toneParts ?? [.init(id: 0, base: point.reading, pitch: "", tone: "", stacked: false)]
-        for (offset, part) in parts.enumerated() {
-            let color = point.noteParts?.contains(offset) == true ? AppTheme.secondaryText : AppTheme.text
-            text.append(NSAttributedString(string: part.base, attributes: [.font: font, .foregroundColor: color]))
-            if part.stacked {
-                let tiny = GlyphStandard.font(UIFont.systemFont(ofSize: fontSize * 0.55))
-                let attrs: [NSAttributedString.Key: Any] = [.font: tiny, .foregroundColor: AppTheme.text]
-                let width = max((part.pitch as NSString).size(withAttributes: attrs).width, (part.tone as NSString).size(withAttributes: attrs).width) + 2
-                let attachment = NSTextAttachment()
-                attachment.image = UIGraphicsImageRenderer(size: CGSize(width: width, height: fontSize * 1.35)).image { _ in
-                    (part.pitch as NSString).draw(at: .zero, withAttributes: attrs)
-                    (part.tone as NSString).draw(at: CGPoint(x: 0, y: fontSize * 0.65), withAttributes: attrs)
-                }
-                attachment.bounds = CGRect(x: 0, y: -fontSize * 0.25, width: width, height: fontSize * 1.35)
-                text.append(NSAttributedString(attachment: attachment))
-            } else { text.append(NSAttributedString(string: part.pitch + part.tone, attributes: [.font: font, .foregroundColor: AppTheme.text])) }
-        }
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byCharWrapping
-        text.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
-        let contentChanged = previousReading != point.reading
-        GlyphStandard.apply(to: text)
-        renderedReading = text
+            let standard = GlyphStandard(rawValue: glyph) ?? .system
+            let layout = layoutCache?.layout(point, size: fontSize, glyph: standard)
+                ?? MapReadingLayout(point, fontSize: fontSize, standard: standard)
+            let contentChanged = previousReading != point.reading
+            let text = layout.full
+            renderedReading = text
+            previewText = layout.preview
+            cachedReadingRect = layout.rect
             if let readingView {
                 let selection = readingView.selectedRange
                 readingView.attributedText = text
@@ -578,9 +697,6 @@ final class LabelAnnotationView: MKAnnotationView {
                 if contentChanged { readingView.setContentOffset(.zero, animated: false) }
             }
             previousReading = point.reading; previousParts = point.toneParts; previousFontSize = fontSize; previousGlyph = glyph
-            let range = (text.string as NSString).rangeOfComposedCharacterSequences(for: NSRange(location: 0, length: min(text.length, 1024)))
-            previewText = range.length == text.length ? text : text.attributedSubstring(from: range)
-            cachedReadingRect = previewText.boundingRect(with: CGSize(width: 260, height: CGFloat.greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
             changed = true
         }
         readingElement.accessibilityLabel = point.reading

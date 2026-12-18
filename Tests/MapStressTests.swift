@@ -66,8 +66,15 @@ final class MapStressTests: XCTestCase {
         try await Task.sleep(nanoseconds: 2_000_000_000)
         let before = footprint(), start = CACurrentMediaTime(), revision = UUID()
         coordinator.update(map, points: points, fit: 1, revision: revision)
+        let submitted = CACurrentMediaTime() - start
+        while coordinator.preparingLayouts, CACurrentMediaTime() - start < 30 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertFalse(coordinator.preparingLayouts)
         let updateSeconds = CACurrentMediaTime() - start
+        XCTAssertEqual(map.annotations.count, points.count)
         try await Task.sleep(nanoseconds: 3_000_000_000)
+        let applySeconds = coordinator.lastApplySeconds
         let loaded = footprint()
         let probe = FrameProbe()
         let displayLink = CADisplayLink(target: probe, selector: #selector(FrameProbe.frame(_:)))
@@ -89,7 +96,7 @@ final class MapStressTests: XCTestCase {
         let intervals = probe.intervals.sorted()
         XCTAssertFalse(intervals.isEmpty)
         let report: [String: Any] = ["points": points.count, "max_views": maxViews, "viewport_width": map.bounds.width,
-            "update_seconds": updateSeconds, "before_bytes": before, "loaded_bytes": loaded, "peak_bytes": peak,
+            "apply_seconds": applySeconds, "submit_seconds": submitted, "update_seconds": updateSeconds, "before_bytes": before, "loaded_bytes": loaded, "peak_bytes": peak,
             "app_cache_before_bytes": cacheBefore, "app_cache_after_bytes": cacheDirectoryBytes(),
             "http_memory_cache_bytes": URLCache.shared.currentMemoryUsage, "http_disk_cache_bytes": URLCache.shared.currentDiskUsage,
             "frames": intervals.count, "p95_gap_ms": intervals[Int(Double(intervals.count - 1) * 0.95)] * 1000,

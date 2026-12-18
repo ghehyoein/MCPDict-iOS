@@ -83,3 +83,33 @@ final class MapToneTests: XCTestCase {
         print("TONE_MAP points=\(names.count) prepare=\(prepare) eight_switches=\(Date().timeIntervalSince(switched))")
     }
 }
+
+extension MapToneTests {
+    @MainActor func testSupersededDenseLayoutCannotReplaceCurrentMap() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        window.rootViewController = controller
+        let map = CachedAccessibilityMapView(frame: window.bounds)
+        controller.view.addSubview(map)
+        window.makeKeyAndVisible()
+        let coordinator = NativeDialectMap.Coordinator { _ in }
+        map.delegate = coordinator
+        defer { map.delegate = nil; window.isHidden = true }
+        let points = (0..<1100).map { i in
+            DialectPoint(id: String(i), name: String(i), longitude: 113, latitude: 23, color: "#008080",
+                         reading: "a1 " + String(repeating: "注釋", count: 40))
+        }
+        coordinator.update(map, points: points, fit: 0, revision: UUID())
+        XCTAssertTrue(coordinator.preparingLayouts)
+        await Task.yield()
+        var current = points[0]
+        current.reading = "31"
+        current.comparisonPitch = "31"
+        coordinator.update(map, points: [current], fit: 0, revision: UUID())
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertFalse(coordinator.preparingLayouts)
+        XCTAssertEqual(map.annotations.count, 1)
+        XCTAssertEqual((map.annotations.first as? NativeDialectMap.PointAnnotation)?.point, current)
+    }
+}
