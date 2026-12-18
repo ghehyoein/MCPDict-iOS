@@ -27,6 +27,7 @@ enum RimeCategory: String, CaseIterable {
 private struct RimeQuery {
     let id = UUID()
     let word: String
+    var live = false
 }
 
 struct RimeOverview: View {
@@ -53,13 +54,17 @@ struct RimeOverview: View {
             HStack {
                 TextField(ui("輸入漢字反查"), text: $input)
                     .textFieldStyle(.roundedBorder).focused($focused).autocorrectionDisabled()
-                    .onSubmit(submit).accessibilityIdentifier("rimeInput")
+                    .onSubmit { focused = false }
+                    .onChange(of: Data(input.utf8)) {
+                        query = RimeQuery(word: input, live: true)
+                    }
+                    .accessibilityIdentifier("rimeInput")
                 Button(ui("查詢"), action: submit).accessibilityIdentifier("rimeLookup")
-                if !query.word.isEmpty {
-                    Button(ui("清除")) { input = ""; submit() }
+                if !input.isEmpty {
+                    Button(ui("清除")) { input = ""; focused = false }
                 }
             }.padding(.horizontal)
-            RimeBrowser(book: book, query: query).id(book)
+            RimeBrowser(book: book, query: query, focused: $focused).id(book)
         }.appPageStyle().navigationTitle(ui("韻書總覽")).navigationBarTitleDisplayMode(.inline)
     }
 
@@ -72,13 +77,14 @@ struct RimeOverview: View {
 private struct RimeBrowser: View {
     let book: String
     let query: RimeQuery
+    @FocusState.Binding var focused: Bool
     @State private var index: RimeIndex?
     @State private var failure: String?
 
     var body: some View {
         Group {
             if let index {
-                RimeColumns(index: index, query: query)
+                RimeColumns(index: index, query: query, focused: $focused)
             } else if let failure {
                 Text(failure)
             } else {
@@ -106,6 +112,7 @@ private struct RimeBrowser: View {
 private struct RimeColumns: View {
     let index: RimeIndex
     let query: RimeQuery
+    @FocusState.Binding var focused: Bool
     @State private var heading = 0
     @State private var initial = ""
     @State private var tone = ""
@@ -118,6 +125,7 @@ private struct RimeColumns: View {
     @State private var options = RimeOptions()
     @State private var editingOptions = false
     @State private var showingMatches = false
+    @State private var liveMatches = false
     @State private var results = [RimeLookup]()
     @State private var activeWord = ""
     @State private var completedQuery: UUID?
@@ -127,6 +135,94 @@ private struct RimeColumns: View {
     }
 
     var body: some View {
+        Group {
+            if liveMatches {
+                VStack(spacing: 0) {
+                    HStack {
+                        Text(ui("反查結果")).font(.headline)
+                        Spacer()
+                        Button(ui("完成")) { finishLookup() }
+                            .accessibilityIdentifier("finishLiveLookup")
+                    }.padding(.horizontal).frame(minHeight: 40)
+                    matchList.scrollDismissesKeyboard(.interactively)
+                }
+            } else {
+                columns
+            }
+        }
+        .toolbar {
+            if !index.choices.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { editingOptions = true } label: {
+                        Image(systemName: options == RimeOptions() ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                    }.accessibilityLabel(ui("排序與篩選")).accessibilityIdentifier("rimeOptions")
+                }
+            }
+        }
+        .task(id: query.id) {
+            // Returning from a detail view must not resubmit a batch or reopen its sheet.
+            guard completedQuery != query.id else { return }
+            if query.live && !query.word.isEmpty {
+                do { try await Task.sleep(for: .milliseconds(180)) }
+                catch { return }
+            }
+            let source = index
+            let request = query
+            let task = Task.detached(priority: .userInitiated) {
+                // Leave phonetic composition in the editor. Only look up committed Han characters live.
+                let input = request.live ? request.word.filter { character in
+                    character.unicodeScalars.first?.properties.isIdeographic == true
+                } : request.word
+                return try source.lookup(input)
+            }
+            let found = await withTaskCancellationHandler {
+                try? await task.value
+            } onCancel: { task.cancel() }
+            guard !Task.isCancelled, let found else { return }
+            completedQuery = query.id
+            results = found
+            if found.isEmpty { jump = nil; detail = nil }
+            selectFirstMatch()
+            liveMatches = query.live && !found.isEmpty
+            showingMatches = !query.live && found.count > 1
+        }
+        .navigationDestination(item: $pushed) { location in
+            RimeDetail(index: index, locations: locations(location.heading),
+                       start: location, highlight: activeWord, inline: false) { _ in }
+        }
+        .sheet(isPresented: $editingOptions) {
+            RimeOptionsView(index: index, draft: options) { draft in
+                guard draft != options else { return }
+                if draft.filters != options.filters { tone = "" }
+                options = draft
+                let visible = index.visibleHeadings(draft)
+                if !visible.contains(heading) { heading = visible.min() ?? heading }
+                var rows = locations(heading)
+                if rows.isEmpty && !initial.isEmpty {
+                    initial = ""
+                    rows = locations(heading)
+                }
+                if let detail, !rows.contains(detail) { self.detail = nil }
+                if let target, !rows.contains(target) {
+                    self.target = nil
+                    // Prefer another reading of the chosen character before moving to another word.
+                    if initial.isEmpty { selectFirstMatch(preferred: activeWord) }
+                }
+                jump = detail ?? target ?? rows.first
+            }
+        }
+        .sheet(isPresented: $showingMatches) { lookupList }
+        .sheet(item: $comparison) { location in
+            if let gy = index[location].guangyun {
+                RimeComparison(index: index, reading: gy, options: options) { match in
+                    comparison = nil
+                    locate(match)
+                }
+            }
+        }
+    }
+
+    private var columns: some View {
         VStack(spacing: 4) {
             if !results.isEmpty { reverseBar }
             GeometryReader { geometry in
@@ -166,64 +262,6 @@ private struct RimeColumns: View {
                 }
             }
         }
-        .toolbar {
-            if !index.choices.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { editingOptions = true } label: {
-                        Image(systemName: options == RimeOptions() ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                    }.accessibilityLabel(ui("排序與篩選")).accessibilityIdentifier("rimeOptions")
-                }
-            }
-        }
-        .task(id: query.id) {
-            // Returning from a detail view must not resubmit a batch or reopen its sheet.
-            guard completedQuery != query.id else { return }
-            let source = index
-            let input = query.word
-            let task = Task.detached(priority: .userInitiated) { try source.lookup(input) }
-            let found = await withTaskCancellationHandler {
-                try? await task.value
-            } onCancel: { task.cancel() }
-            guard !Task.isCancelled, let found else { return }
-            completedQuery = query.id
-            results = found
-            selectFirstMatch()
-            showingMatches = found.count > 1
-        }
-        .navigationDestination(item: $pushed) { location in
-            RimeDetail(index: index, locations: locations(location.heading),
-                       start: location, highlight: activeWord, inline: false) { _ in }
-        }
-        .sheet(isPresented: $editingOptions) {
-            RimeOptionsView(index: index, draft: options) { draft in
-                guard draft != options else { return }
-                if draft.filters != options.filters { tone = "" }
-                options = draft
-                let visible = index.visibleHeadings(draft)
-                if !visible.contains(heading) { heading = visible.min() ?? heading }
-                var rows = locations(heading)
-                if rows.isEmpty && !initial.isEmpty {
-                    initial = ""
-                    rows = locations(heading)
-                }
-                if let detail, !rows.contains(detail) { self.detail = nil }
-                if let target, !rows.contains(target) {
-                    self.target = nil
-                    // Prefer another reading of the chosen character before moving to another word.
-                    if initial.isEmpty { selectFirstMatch(preferred: activeWord) }
-                }
-                jump = detail ?? target ?? rows.first
-            }
-        }
-        .sheet(isPresented: $showingMatches) { lookupList }
-        .sheet(item: $comparison) { location in
-            if let gy = index[location].guangyun {
-                RimeComparison(index: index, reading: gy, options: options) { match in
-                    comparison = nil
-                    locate(match)
-                }
-            }
-        }
     }
 
     private func selectFirstMatch(preferred: String = "") {
@@ -259,34 +297,53 @@ private struct RimeColumns: View {
         return ui(index.book == "廣韻" ? "廣韻未收此字" : "未收此字")
     }
 
+    private func finishLookup() {
+        focused = false
+        liveMatches = false
+        showingMatches = false
+    }
+
     private var lookupList: some View {
         NavigationStack {
-            List {
-                ForEach(results) { result in
-                    let matches = index.arranged(result.matches, options: options)
-                    Section {
-                        if matches.isEmpty { Text(emptyMessage(result)).foregroundStyle(.secondary) }
-                        ForEach(matches) { location in
+            matchList
+                .navigationTitle(ui("反查結果")).navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(ui("完成")) { finishLookup() }.accessibilityIdentifier("closeRimeMatches")
+                    }
+                }
+        }
+    }
+
+    private var matchList: some View {
+        List {
+            ForEach(results) { result in
+                let matches = index.arranged(result.matches, options: options)
+                Section {
+                    if matches.isEmpty { Text(emptyMessage(result)).foregroundStyle(.secondary) }
+                    ForEach(matches) { location in
+                        VStack(alignment: .leading, spacing: 6) {
                             Button {
                                 activeWord = result.word
                                 locate(location)
-                                showingMatches = false
+                                finishLookup()
                             } label: {
-                                RimeText(readingTitle(location)).multilineTextAlignment(.leading)
-                            }
+                                HStack {
+                                    RimeText(readingTitle(location)).multilineTextAlignment(.leading)
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "chevron.right").font(.caption)
+                                }.contentShape(Rectangle())
+                            }.buttonStyle(.borderless)
+                            RimeMatchDetails(index: index, location: location, result: result)
                         }
-                    } header: {
-                        RimeText(result.word + " · " + String(matches.count)).font(.headline)
                     }
-                }
-            }
-            .appPageStyle().navigationTitle(ui("反查結果")).navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(ui("完成")) { showingMatches = false }.accessibilityIdentifier("closeRimeMatches")
+                } header: {
+                    RimeText(result.word + " · " + String(matches.count)).font(.headline)
+                        .foregroundStyle(.primary).textCase(nil)
                 }
             }
         }
+        .appPageStyle()
     }
 
     private var reverseBar: some View {

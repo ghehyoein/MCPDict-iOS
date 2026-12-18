@@ -294,3 +294,39 @@ extension RimeIndexTests {
         }
     }
 }
+
+extension RimeIndexTests {
+    func testLookupNotesFollowTheMatchedHeadword() throws {
+        let index = try RimeIndex(book: "廣韻")
+        let words = try index.lookup("鶇、東鶇 凇 行🧭")
+        XCTAssertEqual(words.map(\.word), ["鶇", "東", "凇", "行", "🧭"])
+        let sameGroup = try XCTUnwrap(words[0].matches.first)
+        XCTAssertEqual(sameGroup, words[1].matches.first)
+        let group = index[sameGroup]
+        let bird = try XCTUnwrap(words[0].offsets[sameGroup]?.first)
+        XCTAssertEqual(group.characters[bird], "鶇")
+        XCTAssertTrue(group.notes[bird].hasPrefix("鶇鵍鳥名"))
+        XCTAssertEqual(words[1].offsets[sameGroup], [0])
+        let alias = try XCTUnwrap(words[2].matches.first { index[$0].characters.contains("淞〈凇〉") })
+        let aliasOffset = try XCTUnwrap(words[2].offsets[alias]?.first)
+        XCTAssertEqual(index[alias].characters[aliasOffset], "淞〈凇〉")
+        XCTAssertTrue(index[alias].notes[aliasOffset].hasPrefix("凍落皃"))
+        XCTAssertGreaterThan(words[3].matches.count, 1)
+        XCTAssertTrue(words[4].offsets.isEmpty)
+        for book in RimeCategory.allCases.flatMap(\.books) {
+            let source = try RimeIndex(book: book)
+            for word in try source.lookup("东東董行先一") {
+                XCTAssertEqual(word.matches, source.readings(word.word))
+                for location in word.matches {
+                    let offsets = try XCTUnwrap(word.offsets[location])
+                    XCTAssertFalse(offsets.isEmpty, book + word.word)
+                    for offset in offsets {
+                        let entry = source[location]
+                        XCTAssertTrue(entry.characters.indices.contains(offset))
+                        XCTAssertTrue(entry.notes.isEmpty || entry.notes.indices.contains(offset))
+                    }
+                }
+            }
+        }
+    }
+}

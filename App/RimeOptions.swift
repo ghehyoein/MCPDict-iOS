@@ -60,6 +60,7 @@ struct RimeOptions: Hashable {
 struct RimeLookup: Identifiable {
     let word: String
     let matches: [RimeLocation]
+    let offsets: [RimeLocation: [Int]]
     var id: Data { Data(word.utf8) }
 }
 
@@ -71,7 +72,7 @@ extension RimeIndex {
             try Task.checkCancellation()
             let word = String(character)
             if seen.insert(Data(word.utf8)).inserted {
-                result.append(RimeLookup(word: word, matches: readings(word)))
+                result.append(lookupWord(word))
             }
         }
         return result

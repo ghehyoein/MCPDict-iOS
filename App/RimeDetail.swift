@@ -153,3 +153,28 @@ struct RimeComparison: View {
         }
     }
 }
+
+struct RimeMatchDetails: View {
+    let index: RimeIndex
+    let location: RimeLocation
+    let result: RimeLookup
+
+    var body: some View {
+        let group = index[location]
+        if let gy = group.guangyun {
+            let parts = [index.path(location.heading), gy.title, ui("小韻號") + " " + gy.number]
+            RimeText(parts.joined(separator: " · "), size: 14)
+                .font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+        }
+        ForEach(result.offsets[location] ?? [], id: \.self) { offset in
+            let character = group.characters[offset]
+            if Data(character.utf8) != result.id {
+                RimeText(character).font(.headline).textSelection(.enabled)
+            }
+            if group.notes.indices.contains(offset), !group.notes[offset].isEmpty {
+                SystemText(group.notes[offset])
+                    .accessibilityIdentifier("rimeNote-" + result.word)
+            }
+        }
+    }
+}

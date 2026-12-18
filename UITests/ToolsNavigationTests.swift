@@ -483,3 +483,32 @@ extension ToolsNavigationTests {
         }
     }
 }
+
+extension ToolsNavigationTests {
+    @MainActor func testLiveRimeNotesWithoutSubmitting() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection"]
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["工具"].waitForExistence(timeout: 20))
+        app.tabBars.buttons["工具"].tap()
+        app.buttons["韻書總覽"].tap()
+        let field = app.textFields["rimeInput"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("鶇")
+        let matches = app.descendants(matching: .any)
+        let note = matches.matching(NSPredicate(format: "label BEGINSWITH %@", "鶇鵍鳥名")).firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 12))
+        field.typeText("董")
+        let dong = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "多動切")).firstMatch
+        XCTAssertTrue(dong.waitForExistence(timeout: 6))
+        XCTAssertTrue(note.exists)
+        XCTAssertFalse(app.buttons["closeRimeMatches"].exists)
+        field.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(dong.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(note.exists)
+        field.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(app.buttons["rimeHeading"].waitForExistence(timeout: 5))
+        XCTAssertFalse(note.exists)
+    }
+}

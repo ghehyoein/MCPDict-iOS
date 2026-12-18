@@ -182,12 +182,34 @@ struct RimeIndex {
         headings[location.heading].sections[location.section].groups[location.row]
     }
 
-    func readings(_ word: String) -> [RimeLocation] {
-        if let exact = reverse[Data(word.utf8)] { return exact }
+    private func lookupKeys(_ word: String) -> [Data] {
+        let exact = Data(word.utf8)
+        if reverse[exact] != nil { return [exact] }
         guard word.count == 1 else { return [] }
+        return CharacterVariants.pickerChoices(word).map { Data($0.utf8) }.filter { reverse[$0] != nil }
+    }
+
+    private func locations(for keys: [Data]) -> [RimeLocation] {
+        if keys.count == 1 { return reverse[keys[0]] ?? [] }
         var seen = Set<RimeLocation>()
-        return CharacterVariants.pickerChoices(word).flatMap { reverse[Data($0.utf8)] ?? [] }
-            .filter { seen.insert($0).inserted }
+        return keys.flatMap { reverse[$0] ?? [] }.filter { seen.insert($0).inserted }
+    }
+
+    func readings(_ word: String) -> [RimeLocation] {
+        locations(for: lookupKeys(word))
+    }
+
+    func lookupWord(_ word: String) -> RimeLookup {
+        let keys = lookupKeys(word)
+        let matches = locations(for: keys)
+        let wanted = Set(keys)
+        // Notes are paired by source row, including aliases such as 淞〈凇〉.
+        let offsets = matches.map { location in
+            let words = self[location].characters
+            return words.indices.filter { Self.keys(words[$0]).contains(where: wanted.contains) }
+        }
+        return RimeLookup(word: word, matches: matches,
+                          offsets: Dictionary(uniqueKeysWithValues: zip(matches, offsets)))
     }
 
     func matches(_ word: String) -> [Int] {
