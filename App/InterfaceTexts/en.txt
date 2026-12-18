@@ -1866,3 +1866,33 @@ Compare tones
 
 [返回漢字]
 Back to characters
+
+[聲調格局]
+Tone patterns
+
+[返回格局]
+Back to patterns
+
+[返回地圖]
+Back to map
+
+[調值]
+Pitch values
+
+[調線]
+Contours
+
+[兩者]
+Both
+
+[上排陰]
+Top · Yin
+
+[下排陽]
+Bottom · Yang
+
+[居中未分陰陽]
+Middle · Unsplit
+
+[＋ 其他調類]
++ Other tones

@@ -23,6 +23,7 @@ struct DialectPoint: Codable, Identifiable, Equatable {
     var copyText: String? = nil
     var toneParts: [ToneDisplay.Part]? = nil
     var noteParts: Set<Int>? = nil
+    var tonePattern: MapTonePattern? = nil
     var comparisonPitch: String? = nil
     var opensReading: Bool? = nil
     static func make(_ table: TablePackage, grouping: TableGrouping, reading: String = "") -> DialectPoint? {

@@ -39,4 +39,44 @@ final class MapToneUITests: XCTestCase {
         app.buttons["按點查看"].tap()
         assertLabel("su1")
     }
+
+    @MainActor func testPatternsWithoutQueryAndReturnToSearch() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection", "--map-search-fixture", "--map-tone-fixture"]
+        app.launch()
+        let map = app.tabBars.buttons["地圖"]
+        XCTAssertTrue(map.waitForExistence(timeout: 20))
+        map.tap()
+        let entry = app.buttons["mapTonePatterns"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 8))
+        entry.tap()
+        let reading = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24)).firstMatch
+        let summary = "陰平 33 · 陽平 31 · 陰入 213 · 陽入 213"
+        func waitForLabel(_ value: String) {
+            let predicate = NSPredicate(format: "exists == true AND label == %@", value)
+            let expectation = XCTNSPredicateExpectation(predicate: predicate, object: reading)
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
+        }
+        waitForLabel(summary)
+        for title in ["調值", "調線", "兩者"] { app.segmentedControls.buttons[title].tap() }
+        reading.tap()
+        let tone = app.buttons["mapTone-7"]
+        XCTAssertTrue(tone.waitForExistence(timeout: 6))
+        tone.tap()
+        waitForLabel("213")
+        app.buttons["returnFromToneMap"].tap()
+        waitForLabel(summary)
+        app.buttons["closeTonePatterns"].tap()
+        let field = app.textFields["請輸入漢字或 Unicode 碼"]
+        XCTAssertTrue(field.waitForExistence(timeout: 6))
+        field.tap()
+        field.typeText("输")
+        app.buttons["查詢"].tap()
+        waitForLabel("su1")
+        entry.tap()
+        waitForLabel(summary)
+        app.buttons["closeTonePatterns"].tap()
+        waitForLabel("su1")
+        XCTAssertEqual(field.value as? String, "输")
+    }
 }

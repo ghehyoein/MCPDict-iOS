@@ -113,3 +113,57 @@ extension MapToneTests {
         XCTAssertEqual((map.annotations.first as? NativeDialectMap.PointAnnotation)?.point, current)
     }
 }
+
+extension MapToneTests {
+    func testPatternRetainsUnsplitDuplicateAndNonstandardCategories() throws {
+        let a = table("甲", tones: #"{"1":["33","1","","陰平",""],"2":["31","2","","陽平",""],"3":["42","3","","上",""],"7":["213","7","","陰入",""],"8":["213","8","","陽入",""],"9":["","","","輕聲",""],"10":["55","","","陰平",""]}"#)
+        let b = table("乙", tones: #"{"1":["51-42","","","甲調",""]}"#)
+        let c = table("丙", tones: "missing")
+        let tables = ["甲": a, "乙": b, "丙": c]
+        let names = ["甲", "乙", "丙"]
+        let index = try MapToneIndex(names: names, tables: tables, includePatterns: true)
+        let pattern = try XCTUnwrap(index.patterns["甲"])
+        XCTAssertEqual(pattern.cells.map(\.pitch), ["33", "31", "42", "213", "213"])
+        XCTAssertEqual(pattern.cells.map(\.row), [.yin, .yang, .single, .yin, .yang])
+        XCTAssertEqual(pattern.cells.map(\.column), [0, 0, 1, 3, 3])
+        XCTAssertEqual(pattern.extraCount, 2)
+        XCTAssertTrue(pattern.summary.contains("輕聲 —"))
+        XCTAssertEqual(index.values(for: "陰平")["甲"], "33 / 55")
+        let projection = MapProjection(group: [:], mode: .character, tableByName: tables,
+                                       colorGrouping: .atlas, colors: ["甲": "#007788"],
+                                       toneStyle: "hidden", pitchStyle: "hidden")
+        for style in MapToneStyle.allCases {
+            let points = try projection.project(names, patterns: index.patterns, style: style)
+            XCTAssertEqual(points.map(\.reading), ["", "甲調 51-42", "—"])
+            XCTAssertEqual(points[0].tonePattern?.style, style)
+            XCTAssertEqual(points[0].color, "#007788")
+            XCTAssertTrue(points.allSatisfy { $0.opensReading == true })
+        }
+    }
+
+    @MainActor func testGridTapAndReuseBetweenReadingAndGrid() throws {
+        let table = table("甲", tones: #"{"1":["33","1","","陰平",""]}"#)
+        var point = try XCTUnwrap(DialectPoint.make(table, grouping: .atlas, reading: "a1"))
+        let view = LabelAnnotationView(annotation: nil, reuseIdentifier: "test")
+        view.configure(point, fontSize: 16) {}
+        XCTAssertEqual(view.readingText.text, "a1")
+        var inspected = ""
+        view.inspect = { inspected = $0 }
+        point.reading = ""
+        point.opensReading = true
+        point.tonePattern = MapTonePattern(MapTone.inventory(table))
+        view.configure(point, fontSize: 16) {}
+        let full = view.bounds
+        let control = try XCTUnwrap(view.hitTest(CGPoint(x: full.midX, y: full.midY), with: nil) as? UIControl)
+        control.sendActions(for: .touchUpInside)
+        XCTAssertEqual(inspected, "甲")
+        XCTAssertNil(view.readingView)
+        view.configure(point, fontSize: 16, compact: true) {}
+        XCTAssertLessThan(view.bounds.height, full.height)
+        view.prepareForReuse()
+        point.tonePattern = nil
+        point.reading = "a2"
+        view.configure(point, fontSize: 16) {}
+        XCTAssertEqual(view.readingText.text, "a2")
+    }
+}

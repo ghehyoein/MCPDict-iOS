@@ -46,13 +46,17 @@ struct MapToneIndex {
     let names: [String]
     private var pitches = [String: [String: String]]()
 
-    init(names: [String], tables: [String: TablePackage]) throws {
+    private(set) var patterns = [String: MapTonePattern]()
+
+    init(names: [String], tables: [String: TablePackage], includePatterns: Bool = false) throws {
         self.names = names
         for name in names {
             try Task.checkCancellation()
             guard let table = tables[name], table.location?.valid == true else { continue }
             var byClass = [String: [String]]()
-            for tone in MapTone.inventory(table) where !tone.name.isEmpty {
+            let inventory = MapTone.inventory(table)
+            if includePatterns { patterns[name] = MapTonePattern(inventory) }
+            for tone in inventory where !tone.name.isEmpty {
                 byClass[tone.name, default: []].append(tone.pitch.isEmpty ? "—" : tone.pitch)
             }
             for (key, values) in byClass {
