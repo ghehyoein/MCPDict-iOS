@@ -431,26 +431,55 @@ extension ToolsNavigationTests {
         let options = app.buttons["rimeOptions"]
         XCTAssertTrue(options.waitForExistence(timeout: 12))
         options.tap()
-        let subclass = app.buttons["rimeSort-重紐"]
+        let openness = app.buttons["rimeSort-呼"]
         let tone = app.buttons["rimeSort-聲調"]
         let division = app.buttons["rimeSort-等"]
-        XCTAssertTrue(subclass.waitForExistence(timeout: 5))
-        subclass.tap()
+        XCTAssertTrue(openness.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["rimeSort-重紐"].exists)
+        openness.tap()
         tone.tap()
         division.tap()
         app.buttons["applyRimeOptions"].tap()
         options.tap()
-        XCTAssertTrue(subclass.waitForExistence(timeout: 5))
-        XCTAssertLessThan(subclass.frame.midY, tone.frame.midY)
+        XCTAssertTrue(openness.waitForExistence(timeout: 5))
+        XCTAssertLessThan(openness.frame.midY, tone.frame.midY)
         XCTAssertLessThan(tone.frame.midY, division.frame.midY)
-        subclass.tap()
+        openness.tap()
         app.buttons["applyRimeOptions"].tap()
         options.tap()
         XCTAssertTrue(tone.waitForExistence(timeout: 5))
         XCTAssertLessThan(tone.frame.midY, division.frame.midY)
-        XCTAssertLessThan(division.frame.midY, subclass.frame.midY)
+        XCTAssertLessThan(division.frame.midY, openness.frame.midY)
         app.buttons["rimeOriginalOrder"].tap()
         app.buttons["applyRimeOptions"].tap()
         XCTAssertTrue(app.buttons["rimeEntry-0-0-0"].waitForExistence(timeout: 5))
+    }
+}
+
+extension ToolsNavigationTests {
+    @MainActor func testRimeToneBarFiltersWithinOneFamily() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection"]
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["工具"].waitForExistence(timeout: 20))
+        app.tabBars.buttons["工具"].tap()
+        app.buttons["韻書總覽"].tap()
+        for book in ["集韻", "平水韻"] {
+            let picker = app.buttons["rimeBook"]
+            XCTAssertTrue(picker.waitForExistence(timeout: 10))
+            picker.tap()
+            app.buttons[book].firstMatch.tap()
+            let upper = app.buttons["rimeTone-上董"]
+            XCTAssertTrue(upper.waitForExistence(timeout: 12))
+            upper.tap()
+            XCTAssertTrue(app.buttons["rimeEntry-0-1-0"].waitForExistence(timeout: 6))
+            XCTAssertFalse(app.buttons["rimeEntry-0-0-0"].exists)
+            let heading = app.buttons["rimeHeading"]
+            XCTAssertTrue(heading.label.contains("東") || (heading.value as? String) == "東")
+            app.buttons["rimeTone-平東"].tap()
+            XCTAssertTrue(app.buttons["rimeEntry-0-0-0"].waitForExistence(timeout: 6))
+            app.buttons["rimeSidebar-1"].tap()
+            XCTAssertTrue(app.buttons["rimeTone-平冬"].waitForExistence(timeout: 6))
+        }
     }
 }

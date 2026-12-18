@@ -1,7 +1,7 @@
 import Foundation
 
 enum GyField: String, CaseIterable {
-    case she = "攝", rhyme = "韻", initial = "聲母", openness = "開合", division = "等", subclass = "重紐", tone = "聲調"
+    case she = "攝", rhyme = "韻", initial = "聲母", openness = "開合", division = "等", tone = "聲調"
 }
 
 struct GyGroup: Decodable, Identifiable {
@@ -18,8 +18,7 @@ struct GyGroup: Decodable, Identifiable {
         case .rhyme: return rhyme
         case .initial: return initial
         case .openness: return openness
-        case .division: return division
-        case .subclass: return subclass
+        case .division: return division + subclass
         case .tone: return tone
         }
     }

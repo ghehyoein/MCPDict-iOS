@@ -8,6 +8,8 @@ import re
 from urllib.parse import quote
 from urllib.request import urlopen
 
+from rime_families import group_families
+
 BASE = Path(__file__).parent
 EXTERNAL = BASE / 'rime_sources.json'
 
@@ -93,8 +95,11 @@ def build_rime_books(checkout, output):
         return books.setdefault(title, Book())
 
     for row in rows('廣韻.tsv'):
-        openness, division, subclass, tone = re.fullmatch(
-            r".([開合]?)([一二三四])([ABC]?).([平上去入])", row[2]).groups()
+        openness, division, subclass = re.fullmatch(
+            r".([開合]?)([一二三四])([ABC]?).[平上去入]", row[2]).groups()
+        # The 平水韻 heading determines the tone, even for editorial exceptions
+        # where the reconstructed 切韻 position carries a different tone.
+        tone = '平' if row[6][1] == '平' else row[6][0]
         book('平水韻').add(row[6], han(row[1]), row[5], initial=row[2][0], source=row[0],
                        caption=row[7], note=row[-1], features=(openness, division, subclass, tone))
     title = None
@@ -150,13 +155,15 @@ def build_rime_books(checkout, output):
             for heading in re.findall(r'([東冬蒸侵支歌微脂之幽魚侯文真元談耕錫宵陽屋緝月葉質職藥覺鐸物漁鱼候])部', field):
                 book('古音匯纂').add(heading, [row[0]], source=row[0], note=field)
     result = {title: b.data() for title, b in books.items()}
+    for name in ('集韻', '平水韻'):
+        result[name] = group_families(name, result[name])
     result.update(json.loads(EXTERNAL.read_text(encoding='utf8')))
     for _, sections in result['蒙古字韻']:
         for tone, groups in sections:
             for group in groups:
                 group.append(['', '', '', tone])
     for title, groups in result.items():
-        print(title, len(groups), sum(len(item[2]) for _, sections in groups for _, items in sections for item in items))
+        print(title, len(groups), sum(len(item[2]) for _, sections in groups for section in sections for item in section[1]))
         (output / ('rimes-' + title + '.json')).write_text(
             json.dumps(groups, ensure_ascii=False, separators=(',', ':')), encoding='utf8')
 

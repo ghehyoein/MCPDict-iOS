@@ -12,7 +12,7 @@ final class RimeIndexTests: XCTestCase {
     }
 
     func testBundledSourcesAndReverseIndex() throws {
-        let counts = ["集韻": 206, "平水韻": 106, "蒙古字韻": 15,
+        let counts = ["集韻": 61, "平水韻": 31, "蒙古字韻": 15,
                       "中原音韻": 19, "西儒耳目資": 50, "分韻撮要": 52, "荆音韻彙": 24,
                       "蘇州評彈音韻": 20, "王力": 30, "李方桂": 23, "鄭張尚芳": 49, "古音匯纂": 33]
         for (name, count) in counts {
@@ -44,7 +44,7 @@ final class RimeIndexTests: XCTestCase {
         XCTAssertTrue(headwords.contains(Data("黹".utf8)))
         XCTAssertTrue(headwords.contains(Data("黹".utf8)))
         let index = try RimeIndex(book: "平水韻")
-        XCTAssertEqual(index.matches("東").map { index.headings[$0].name }, ["上平1東"])
+        XCTAssertEqual(index.matches("東").map { index.headings[$0].name }, ["東"])
         XCTAssertGreaterThan(index.matches("行").count, 1)
     }
 }
@@ -139,9 +139,8 @@ extension RimeIndexTests {
         var options = RimeOptions()
         XCTAssertEqual(index.arranged(all, options: options), all)
         options.toggle("開", for: .openness)
-        options.toggle("三", for: .division)
-        options.toggle("A", for: .subclass)
-        options.toggle("B", for: .subclass)
+        options.toggle("三A", for: .division)
+        options.toggle("三B", for: .division)
         options.toggle("平", for: .tone)
         let expected = all.filter {
             let gy = index[$0].guangyun!
@@ -156,12 +155,12 @@ extension RimeIndexTests {
             }
         }
         let orders = permutations(index.sortableAxes)
-        XCTAssertEqual(orders.count, 64)
+        XCTAssertEqual(orders.count, 15)
         for order in orders {
             options.order = order
             let arranged = index.arranged(all, options: options)
-            let byClass = ["A", "B"].flatMap { value in expected.filter { index[$0].features.subclass == value } }
-            XCTAssertEqual(arranged, order.contains(.subclass) ? byClass : expected)
+            let byClass = ["A", "B"].flatMap { value in expected.filter { index[$0].features.division == "三" + value } }
+            XCTAssertEqual(arranged, order.contains(.division) ? byClass : expected)
         }
         options.toggle("平", for: .tone)
         XCTAssertNil(options.filters[.tone])
@@ -184,7 +183,7 @@ extension RimeIndexTests {
     func testBookSpecificFeatures() throws {
         for name in ["廣韻", "平水韻"] {
             let index = try RimeIndex(book: name)
-            XCTAssertEqual(index.choices[.subclass], ["A", "B", "C", ""])
+            XCTAssertEqual(index.choices[.division], ["一", "二", "三", "三A", "三B", "三C", "四"])
             let dong = try XCTUnwrap(index.readings("東").first)
             XCTAssertEqual(index[dong].features, RimeFeatures("", "一", "", "平"))
         }
@@ -234,6 +233,64 @@ extension RimeIndexTests {
         for fields in combinations {
             let expected = all.filter { index[$0].guangyun?.matches(reading, fields: fields) == true }
             XCTAssertEqual(index.matching(reading, fields: fields), expected)
+        }
+    }
+}
+
+extension RimeIndexTests {
+    func testToneFamiliesPreserveEveryReadingAndSourceHeading() throws {
+        for (book, count, titles) in [("集韻", 4486, 206), ("平水韻", 3884, 106)] {
+            let index = try RimeIndex(book: book)
+            XCTAssertTrue(index.directory.allSatisfy { $0.title.isEmpty })
+            let sourceNames = index.headings.flatMap(\.sections).map { $0.label.components(separatedBy: " · ")[0] }
+            XCTAssertEqual(Set(sourceNames).count, titles)
+            XCTAssertEqual(index.headings.indices.reduce(0) { $0 + index.locations($1).count }, count)
+            let dong = try XCTUnwrap(index.headings.firstIndex { $0.name == "東" })
+            XCTAssertEqual(index.page(dong, initial: "", options: RimeOptions()).tones, ["平東", "上董", "去送", "入屋"])
+            for i in index.headings.indices {
+                let page = index.page(i, initial: "", options: RimeOptions())
+                XCTAssertEqual(Set(page.tones).count, page.tones.count)
+                var combined = [RimeLocation]()
+                for tone in page.tones {
+                    let slice = index.page(i, initial: "", options: RimeOptions(), tone: tone)
+                    XCTAssertEqual(slice.tones, page.tones)
+                    XCTAssertFalse(slice.rows.isEmpty)
+                    XCTAssertTrue(slice.rows.allSatisfy { index[$0].features.tone == String(tone.prefix(1)) })
+                    combined += slice.rows
+                }
+                XCTAssertEqual(combined, page.rows)
+            }
+            let upper = index.page(dong, initial: "", options: RimeOptions(), tone: "上董")
+            XCTAssertTrue(upper.rows.contains { index[$0].characters.contains("董") })
+            var options = RimeOptions()
+            options.toggle("入", for: .tone)
+            XCTAssertEqual(index.page(dong, initial: "", options: options).tones, ["入屋"])
+        }
+    }
+
+    func testIrregularFamiliesAndCombinedDivision() throws {
+        let ji = try RimeIndex(book: "集韻")
+        func tones(_ name: String) throws -> [String] {
+            let i = try XCTUnwrap(ji.headings.firstIndex { $0.name == name })
+            return ji.page(i, initial: "", options: RimeOptions()).tones
+        }
+        XCTAssertEqual(try tones("祭"), ["去祭"])
+        XCTAssertEqual(try tones("臻"), ["平臻", "入櫛"])
+        XCTAssertEqual(try tones("冬"), ["平冬", "去宋", "入𣵽"])
+        XCTAssertEqual(try tones("山").last, "入黠")
+        let ps = try RimeIndex(book: "平水韻")
+        let zheng = try XCTUnwrap(ps.headings.firstIndex { $0.name == "蒸" })
+        let upper = ps.page(zheng, initial: "", options: RimeOptions(), tone: "上迥")
+        let names = Set(upper.rows.map { ps.headings[zheng].sections[$0.section].label })
+        XCTAssertEqual(names, ["上声24迥 · 上聲42拯", "上声24迥 · 上聲43等"])
+        let gy = try RimeIndex(book: "廣韻")
+        let all = gy.headings.indices.flatMap { gy.locations($0) }
+        for division in ["三", "三A", "三B", "三C"] {
+            let rows = gy.arranged(all, options: RimeOptions(filters: [.division: [division]]))
+            let first = try XCTUnwrap(rows.first)
+            let group = try XCTUnwrap(gy[first].guangyun)
+            XCTAssertEqual(group.value(.division), division)
+            XCTAssertEqual(gy.matching(group, fields: [.division]), rows)
         }
     }
 }

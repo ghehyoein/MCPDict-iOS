@@ -1,13 +1,12 @@
 import Foundation
 
 enum RimeAxis: String, CaseIterable {
-    case openness = "呼", division = "等", subclass = "重紐", tone = "聲調"
+    case openness = "呼", division = "等", tone = "聲調"
 
     private var order: [String] {
         switch self {
         case .openness: return ["開", "齊", "合", "撮"]
-        case .division: return ["一", "二", "三", "四"]
-        case .subclass: return ["A", "B", "C"]
+        case .division: return ["一", "二", "三", "三A", "三B", "三C", "四"]
         case .tone: return ["平", "陰", "陽", "陰平", "陽平", "上", "陰上", "陽上",
                             "去", "陰去", "陽去", "入", "陰入", "陽入", "入作陽", "入作上", "入作去", "去作陽"]
         }
@@ -21,12 +20,11 @@ enum RimeAxis: String, CaseIterable {
 }
 
 struct RimeFeatures: Hashable, Decodable {
-    let openness, division, subclass, tone: String
+    let openness, division, tone: String
 
     init(_ openness: String = "", _ division: String = "", _ subclass: String = "", _ tone: String = "") {
         self.openness = openness
-        self.division = division
-        self.subclass = subclass
+        self.division = division + subclass
         self.tone = tone
     }
 
@@ -39,7 +37,6 @@ struct RimeFeatures: Hashable, Decodable {
         switch axis {
         case .openness: return openness
         case .division: return division
-        case .subclass: return subclass
         case .tone: return tone
         }
     }
@@ -89,19 +86,25 @@ extension RimeIndex {
     }
 
     // One scan supplies both the initial picker and the filtered rows.
-    func page(_ heading: Int, initial: String, options: RimeOptions) -> (rows: [RimeLocation], initials: [String]) {
+    func page(_ heading: Int, initial: String, options: RimeOptions, tone: String = "")
+        -> (rows: [RimeLocation], initials: [String], tones: [String]) {
+        var tones = [String]()
         var initials = [String]()
         var seen = Set<String>()
         var rows = [RimeLocation]()
         for (j, section) in headings[heading].sections.enumerated() {
             for (k, group) in section.groups.enumerated() where options.accepts(group.features) {
+                if let label = section.toneLabel {
+                    if tones.last != label { tones.append(label) }
+                    if !tone.isEmpty && label != tone { break }
+                }
                 if !group.initial.isEmpty, seen.insert(group.initial).inserted { initials.append(group.initial) }
                 if initial.isEmpty || group.initial == initial {
                     rows.append(RimeLocation(heading: heading, section: j, row: k))
                 }
             }
         }
-        return (ordered(rows, by: options.order), initials)
+        return (ordered(rows, by: options.order), initials, tones)
     }
 
     func arranged(_ locations: [RimeLocation], options: RimeOptions) -> [RimeLocation] {

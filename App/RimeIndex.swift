@@ -45,6 +45,7 @@ struct RimeIndex {
 
     struct Section: Decodable {
         let label: String
+        let toneLabel: String?
         let groups: [Group]
         var characters: [String] {
             var seen = Set<Data>()
@@ -52,14 +53,18 @@ struct RimeIndex {
         }
 
         // Keep the source order of initials and of readings under each initial.
-        init(label: String, groups: [Group]) {
+        init(label: String, groups: [Group], toneLabel: String? = nil) {
+            self.toneLabel = toneLabel
             self.label = label
             let buckets = Dictionary(grouping: groups, by: \.initial)
             self.groups = GyIndex.ordered(groups.map(\.initial)).flatMap { buckets[$0] ?? [] }
         }
         init(from decoder: Decoder) throws {
             var row = try decoder.unkeyedContainer()
-            try self.init(label: row.decode(String.self), groups: row.decode([Group].self))
+            let label = try row.decode(String.self)
+            let groups = try row.decode([Group].self)
+            let toneLabel = row.isAtEnd ? nil : try row.decode(String.self)
+            self.init(label: label, groups: groups, toneLabel: toneLabel)
         }
     }
 
@@ -166,8 +171,6 @@ struct RimeIndex {
     func parent(_ i: Int) -> String {
         let heading = headings[i]
         if let gy = heading.sections.first?.groups.first?.guangyun { return gy.she }
-        if book == "集韻" { return String(heading.name.prefix(2)) }
-        if book == "平水韻" { return String(heading.name.prefix { !$0.isNumber }) }
         return ""
     }
 

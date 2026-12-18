@@ -108,6 +108,7 @@ private struct RimeColumns: View {
     let query: RimeQuery
     @State private var heading = 0
     @State private var initial = ""
+    @State private var tone = ""
     @State private var target: RimeLocation?
     @State private var comparison: RimeLocation?
     @State private var detail: RimeLocation?
@@ -122,7 +123,7 @@ private struct RimeColumns: View {
     @State private var completedQuery: UUID?
 
     private func locations(_ i: Int) -> [RimeLocation] {
-        index.arranged(index.locations(i, initial: initial), options: options)
+        index.page(i, initial: initial, options: options, tone: tone).rows
     }
 
     var body: some View {
@@ -130,7 +131,7 @@ private struct RimeColumns: View {
             if !results.isEmpty { reverseBar }
             GeometryReader { geometry in
                 let wide = geometry.size.width >= 850
-                let page = index.page(heading, initial: initial, options: options)
+                let page = index.page(heading, initial: initial, options: options, tone: tone)
                 let rows = page.rows
                 ScrollViewReader { sidebar in
                     HStack(spacing: 0) {
@@ -142,6 +143,7 @@ private struct RimeColumns: View {
                             }
                         Divider()
                         VStack(spacing: 0) {
+                            if !page.tones.isEmpty { toneBar(page.tones) }
                             controls(sidebar, initials: page.initials)
                             if rows.isEmpty {
                                 Text(ui("沒有符合篩選條件的結果")).foregroundStyle(.secondary)
@@ -195,6 +197,7 @@ private struct RimeColumns: View {
         .sheet(isPresented: $editingOptions) {
             RimeOptionsView(index: index, draft: options) { draft in
                 guard draft != options else { return }
+                if draft.filters != options.filters { tone = "" }
                 options = draft
                 let visible = index.visibleHeadings(draft)
                 if !visible.contains(heading) { heading = visible.min() ?? heading }
@@ -244,6 +247,7 @@ private struct RimeColumns: View {
 
     private func locate(_ location: RimeLocation) {
         heading = location.heading
+        tone = ""
         initial = ""
         target = location
         jump = location
@@ -335,6 +339,7 @@ private struct RimeColumns: View {
                         ForEach(indices, id: \.self) { i in
                             Button {
                                 heading = i
+                                tone = ""
                                 initial = ""
                                 target = nil
                                 activeWord = ""
@@ -371,6 +376,44 @@ private struct RimeColumns: View {
         }
         .listStyle(.plain).scrollContentBackground(.hidden)
         .background(Color(uiColor: .systemGroupedBackground))
+    }
+
+    private func toneBar(_ labels: [String]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(labels.count > 1 ? [""] + labels : labels, id: \.self) { label in
+                    let selected = label == tone || labels.count == 1
+                    Button {
+                        guard !selected else { return }
+                        tone = label
+                        var rows = locations(heading)
+                        if rows.isEmpty && !initial.isEmpty {
+                            initial = ""
+                            rows = locations(heading)
+                        }
+                        if let target, !rows.contains(target) {
+                            self.target = nil
+                            activeWord = ""
+                        }
+                        detail = nil
+                        jump = rows.first
+                    } label: {
+                        RimeText(label.isEmpty ? ui("全部") : label, size: 15)
+                            .font(.subheadline.weight(selected ? .semibold : .regular))
+                            .padding(.horizontal, 9).frame(minHeight: 32)
+                            .background(AppAccent.color.opacity(selected ? 0.16 : 0),
+                                        in: RoundedRectangle(cornerRadius: 9))
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(selected ? AppAccent.color : Color.primary)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("rimeTone-" + label)
+                }
+            }.padding(.horizontal, 6)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .id(heading)
     }
 
     private func controls(_ sidebar: ScrollViewProxy, initials: [String]) -> some View {
@@ -411,7 +454,7 @@ private struct RimeResults: View {
         let groups = resultGroups
         ScrollViewReader { proxy in
             VStack(spacing: 0) {
-                if groups.count > 1 {
+                if groups.count > 1 && showSectionLinks {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 4) {
                             ForEach(groups) { group in
@@ -455,6 +498,11 @@ private struct RimeResults: View {
                 }
             }
         }
+    }
+
+    private var showSectionLinks: Bool {
+        if index.headings[heading].sections.first?.toneLabel == nil { return true }
+        return axis != nil && axis != .tone
     }
 
     private struct ResultGroup: Identifiable {
