@@ -102,7 +102,7 @@ enum ToneDisplay {
     private static let mappings: NSCache<NSString, ToneMap> = {
         let cache = NSCache<NSString, ToneMap>(); cache.countLimit = 512; return cache
     }()
-    private static let tokenRegex = try! NSRegularExpression(pattern: "[0-9]+[a-z]?")
+    static let tokenRegex = try! NSRegularExpression(pattern: "[0-9]+[a-z]?")
     static func mapping(_ table: TablePackage?) -> [String: [String]] {
         guard let raw = table?.metadata?["聲調"] else { return [:] }
         if let found = mappings.object(forKey: raw as NSString) { return found.values }

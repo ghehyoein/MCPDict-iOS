@@ -66,7 +66,7 @@ final class AppModel: ObservableObject {
         let choices = Set(found.choices)
         var seen = [String: [String: Set<MapSearchResult.Line>]]()
         for row in results {
-            let line = MapSearchResult.Line(text: row.pronunciation, pronunciation: row.pronunciation, note: mode == .note ? row.note : "")
+            let line = MapSearchResult.Line(text: row.pronunciation, pronunciation: row.pronunciation, note: row.note)
             for c in row.characters where !c.isWhitespace {
                 let key = String(c)
                 if choices.contains(key), seen[key, default: [:]][row.language, default: []].insert(line).inserted {
@@ -298,7 +298,7 @@ final class AppModel: ObservableObject {
         let defaults = selectionCache.defaults
         let keys = [IPAPlayback.preferenceKey, "appearance", "uiLanguage", "glyphStandard", "gameLanguage", AppTypography.interfaceKey, AppTypography.mapKey,
                     AppTypography.readingKey, "toneStyle", "pitchStyle", "colorScheme", "dictionaryPalette",
-                    "mapPalette", "wordSpelling", "uniqueSchemeRows", "baseMapStyle", "resultArrangement", CharacterSearchRange.preferenceKey, "preferredMapApp", ReferencePreferences.key, OnlineDictionaryPreferences.key, ReadingFormatPreferences.key, ComparisonPalette.key, "autoClearCache", "longTextFormat", "longTextLanguage"]
+                    "mapPalette", "mapCharacterNotes", "wordSpelling", "uniqueSchemeRows", "baseMapStyle", "resultArrangement", CharacterSearchRange.preferenceKey, "preferredMapApp", ReferencePreferences.key, OnlineDictionaryPreferences.key, ReadingFormatPreferences.key, ComparisonPalette.key, "autoClearCache", "longTextFormat", "longTextLanguage"]
         let prefixes = ["languageSelection.", "selectionMode.", "grouping.", "roles.", "regionNode.", "island.", "history.", "islandMode.", "historyMode.", "transitions."]
         for key in defaults.dictionaryRepresentation().keys where keys.contains(key) || prefixes.contains(where: key.hasPrefix) {
             defaults.removeObject(forKey: key)

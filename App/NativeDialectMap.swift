@@ -18,6 +18,7 @@ struct NativeDialectMap: UIViewRepresentable {
     var readingSize: Double = 16
     var mapStyle: String = "standard"
     var centerChanged: (TableLocation) -> Void = { _ in }
+    var inspect: ((String) -> Void)? = nil
     let choose: (String) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(choose: choose) }
     func makeUIView(context: Context) -> MKMapView {
@@ -29,6 +30,7 @@ struct NativeDialectMap: UIViewRepresentable {
     }
     func updateUIView(_ map: MKMapView, context: Context) {
         context.coordinator.choose = choose
+        context.coordinator.inspect = inspect
         context.coordinator.centerChanged = centerChanged
         let type = (BaseMapStyle(rawValue: mapStyle) ?? .standard).type
         if map.mapType != type { map.mapType = type }
@@ -48,6 +50,7 @@ struct NativeDialectMap: UIViewRepresentable {
         var fontSize = 16.0
         var readingSize = 16.0
         var centerChanged: (TableLocation) -> Void = { _ in }
+        var inspect: ((String) -> Void)?
         var choose: (String) -> Void
         private weak var attachedMap: MKMapView?
         private let deferred = NSHashTable<LabelAnnotationView>.weakObjects()
@@ -170,6 +173,7 @@ struct NativeDialectMap: UIViewRepresentable {
             deferred.remove(view)
             view.setDrawingActive(true)
             view.dense = points.count > 1000
+            view.inspect = { [weak self] name in self?.inspect?(name) }
             view.beganEditing = { [weak self] editor in self?.editors.add(editor) }
             view.configure(point.point, fontSize: readingSize, labelSize: fontSize) { [weak self] in self?.choose(point.point.id) }
             return view
@@ -253,6 +257,7 @@ final class CachedAccessibilityMapView: MKMapView {
 private final class MapLabelCanvas: UIView {
     var text = NSAttributedString(string: "")
     var colors = [UIColor]()
+    var contour = [Int]()
     // Dense maps use at most 2x backing pixels for idle labels. Geometry,
     // selectable text and the interactive UIKit controls stay at native scale.
     var dense = false {
@@ -290,7 +295,20 @@ private final class MapLabelCanvas: UIView {
             let size = text.size()
             text.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
         } else {
-            text.draw(with: bounds.insetBy(dx: inset, dy: inset), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+            var area = bounds.insetBy(dx: inset, dy: inset)
+            if !contour.isEmpty {
+                let width = min(42, area.height * 1.65)
+                let rect = CGRect(x: area.minX + 1, y: area.minY + 1, width: width, height: max(1, area.height - 2))
+                context.setStrokeColor(AppAccent.uiColor.cgColor)
+                context.setLineWidth(1.65)
+                context.setLineCap(.round)
+                context.setLineJoin(.round)
+                context.addPath(MapTone.path(contour, in: rect))
+                context.strokePath()
+                area.origin.x += width + 7
+                area.size.width -= width + 7
+            }
+            text.draw(with: area, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
         }
         context.restoreGState()
     }
@@ -301,7 +319,19 @@ private final class MapLabelElement: UIAccessibilityElement {
     override func accessibilityActivate() -> Bool { activate?() ?? false }
 }
 
+private final class MapReadingTap: UITapGestureRecognizer, UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+}
+
 final class LabelAnnotationView: MKAnnotationView {
+    var inspect: ((String) -> Void)?
+    private var readingName: String?
+    private var contour = [Int]()
+    private var previousPitch: String?
+    private var previousNotes: Set<Int>?
+    private weak var readingTap: MapReadingTap?
+
     var beganEditing: ((LabelAnnotationView) -> Void)?
     var dense = false {
         didSet { nameCanvas.dense = dense; readingCanvas?.dense = dense }
@@ -337,7 +367,11 @@ final class LabelAnnotationView: MKAnnotationView {
     private lazy var readingElement: MapLabelElement = {
         let element = MapLabelElement(accessibilityContainer: self)
         element.accessibilityTraits = .staticText
-        element.activate = { [weak self] in self?.readingText.becomeFirstResponder() ?? false }
+        element.activate = { [weak self] in
+            guard let self else { return false }
+            if let readingName { inspect?(readingName); return true }
+            return readingText.becomeFirstResponder()
+        }
         return element
     }()
     var nameButton: UIButton {
@@ -358,6 +392,21 @@ final class LabelAnnotationView: MKAnnotationView {
         addSubview(value); button = value; nameCanvas.isHidden = true; updateAccessibility()
         return value
     }
+    @objc private func openReading() {
+        guard let name = readingName, readingView?.selectedRange.length == 0 else { return }
+        inspect?(name)
+    }
+    private func updateReadingTap(_ text: UITextView) {
+        if readingName == nil {
+            if let readingTap { text.removeGestureRecognizer(readingTap); self.readingTap = nil }
+        } else if readingTap == nil {
+            let tap = MapReadingTap(target: self, action: #selector(openReading))
+            tap.cancelsTouchesInView = false
+            tap.delegate = tap
+            text.addGestureRecognizer(tap)
+            readingTap = tap
+        }
+    }
     var readingText: UITextView {
         if let readingView { return readingView }
         let text = UITextView()
@@ -373,6 +422,7 @@ final class LabelAnnotationView: MKAnnotationView {
         text.frame = readingFrame; text.isScrollEnabled = readingNeedsScroll
         text.accessibilityIdentifier = readingElement.accessibilityIdentifier
         text.accessibilityLabel = readingElement.accessibilityLabel
+        updateReadingTap(text)
         addSubview(text); readingView = text; readingCanvas?.isHidden = true
         beganEditing?(self)
         if window != nil { MapTextGestureGate.install(above: self) }
@@ -422,6 +472,7 @@ final class LabelAnnotationView: MKAnnotationView {
                 canvas.colors = [MapReadingAppearance.background]
                 insertSubview(canvas, at: 0); readingCanvas = canvas
             }
+            readingCanvas?.contour = contour
             readingCanvas?.text = previewText; readingCanvas?.frame = readingFrame
             readingCanvas?.isHidden = !drawingActive || readingView != nil
         }
@@ -449,10 +500,12 @@ final class LabelAnnotationView: MKAnnotationView {
         guard let text = readingView, !text.isFirstResponder, text.selectedRange.length == 0, text.contentOffset == .zero,
               CACurrentMediaTime() - lastReadingInteraction > 2,
               !(text.gestureRecognizers ?? []).contains(where: { $0.state == .began || $0.state == .changed }) else { return }
+        readingTap = nil
         text.removeFromSuperview(); readingView = nil; readingCanvas?.isHidden = !drawingActive; updateAccessibility()
     }
     override func prepareForReuse() {
         super.prepareForReuse()
+        readingTap = nil; readingName = nil
         readingView?.resignFirstResponder(); readingView?.removeFromSuperview(); readingView = nil
         button?.removeFromSuperview(); button = nil; buttonGradient = nil
         nameCanvas.isHidden = !drawingActive; readingCanvas?.isHidden = !drawingActive; updateAccessibility()
@@ -478,8 +531,15 @@ final class LabelAnnotationView: MKAnnotationView {
             button?.backgroundColor = colors.first
             buttonGradient?.colors = colors.map(\.cgColor); buttonGradient?.isHidden = colors.count <= 1
         }
-        let textChanged = previousReading != point.reading || previousParts != point.toneParts || previousFontSize != fontSize || previousGlyph != glyph
+        readingName = point.opensReading == true ? point.name : nil
+        readingElement.accessibilityTraits = readingName == nil ? .staticText : .button
+        if let readingView { updateReadingTap(readingView) }
+        let textChanged = previousPitch != point.comparisonPitch || previousNotes != point.noteParts || previousReading != point.reading || previousParts != point.toneParts || previousFontSize != fontSize || previousGlyph != glyph
+        previousNotes = point.noteParts
+        previousPitch = point.comparisonPitch
+        contour = point.comparisonPitch.map(MapTone.levels) ?? []
         if point.reading.isEmpty {
+            readingTap = nil
             if previousReading != nil { changed = true }
             previousReading = nil; previousParts = nil
             readingView?.removeFromSuperview(); readingView = nil
@@ -489,8 +549,9 @@ final class LabelAnnotationView: MKAnnotationView {
         let text = NSMutableAttributedString(string: "")
         let font = GlyphStandard.font(UIFont.systemFont(ofSize: fontSize))
         let parts = point.toneParts ?? [.init(id: 0, base: point.reading, pitch: "", tone: "", stacked: false)]
-        for part in parts {
-            text.append(NSAttributedString(string: part.base, attributes: [.font: font, .foregroundColor: AppTheme.text]))
+        for (offset, part) in parts.enumerated() {
+            let color = point.noteParts?.contains(offset) == true ? AppTheme.secondaryText : AppTheme.text
+            text.append(NSAttributedString(string: part.base, attributes: [.font: font, .foregroundColor: color]))
             if part.stacked {
                 let tiny = GlyphStandard.font(UIFont.systemFont(ofSize: fontSize * 0.55))
                 let attrs: [NSAttributedString.Key: Any] = [.font: tiny, .foregroundColor: AppTheme.text]
@@ -527,7 +588,8 @@ final class LabelAnnotationView: MKAnnotationView {
         readingView?.accessibilityLabel = point.reading; readingView?.accessibilityIdentifier = readingElement.accessibilityIdentifier
         let nameSize = nameText.size()
         let nameWidth = nameSize.width + 12, nameHeight = max(nameSize.height, CGFloat(labelSize) * 1.4)
-        let readingWidth = point.reading.isEmpty ? 0 : min(268, ceil(cachedReadingRect.width) + 8)
+        let graphWidth: CGFloat = contour.isEmpty ? 0 : min(42, ceil(cachedReadingRect.height) * 1.65) + 7
+        let readingWidth = point.reading.isEmpty ? 0 : min(268, ceil(cachedReadingRect.width) + 8 + graphWidth)
         let readingHeight = point.reading.isEmpty ? 0 : min(180, ceil(cachedReadingRect.height) + 8)
         let size = CGSize(width: max(nameWidth, readingWidth), height: nameHeight + readingHeight)
         if bounds.size != size { changed = true }

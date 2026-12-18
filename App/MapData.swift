@@ -22,6 +22,9 @@ struct DialectPoint: Codable, Identifiable, Equatable {
     var reading: String
     var copyText: String? = nil
     var toneParts: [ToneDisplay.Part]? = nil
+    var noteParts: Set<Int>? = nil
+    var comparisonPitch: String? = nil
+    var opensReading: Bool? = nil
     static func make(_ table: TablePackage, grouping: TableGrouping, reading: String = "") -> DialectPoint? {
         guard let location = table.location, location.valid else { return nil }
         let rawColor = grouping == .dictionary ? table.dictionaryColor : table.atlasColor
@@ -75,7 +78,7 @@ extension DictionaryRepository {
                 let key = mode == .pronunciation ? "" : char
                 if mode == .note, known.insert(char).inserted { result.choices.append(char) }
                 let line = MapSearchResult.Line(text: mode == .pronunciation ? char : row.pronunciation,
-                                                pronunciation: row.pronunciation, note: mode == .note ? row.note : "")
+                                                pronunciation: row.pronunciation, note: mode == .pronunciation ? "" : row.note)
                 if seen[key, default: [:]][row.language, default: []].insert(line).inserted {
                     result.groups[key, default: [:]][row.language, default: []].append(line)
                 }
