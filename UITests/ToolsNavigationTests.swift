@@ -485,7 +485,18 @@ extension ToolsNavigationTests {
             XCTAssertTrue(app.buttons["rimeEntry-0-0-0"].waitForExistence(timeout: 6))
             app.buttons["rimeSidebar-1"].tap()
             XCTAssertTrue(app.buttons["rimeTone-平冬"].waitForExistence(timeout: 6))
+            if book == "集韻" { app.buttons["rimeTone-去宋"].tap() }
         }
+        app.buttons["rimeBook"].tap()
+        app.buttons["集韻"].firstMatch.tap()
+        let restored = app.buttons["rimeTone-去宋"]
+        XCTAssertTrue(restored.waitForExistence(timeout: 10))
+        XCTAssertTrue(restored.isSelected)
+        XCTAssertFalse(app.buttons["rimeSortMenu"].exists)
+        app.buttons["rimeOptions"].tap()
+        XCTAssertTrue(app.buttons["rimeOriginalOrder"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["rimeFilter-聲調-平"].exists)
+        app.buttons["applyRimeOptions"].tap()
     }
 }
 

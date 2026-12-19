@@ -96,20 +96,26 @@ struct RimeOptionsView: View {
 
     private func filters(_ axis: RimeAxis, values: [String]) -> some View {
         Section(axis.title(for: index.book)) {
-            WrappingInformationLayout(spacing: 6) {
-                token(ui("全部"), selected: draft.filters[axis] == nil) { draft.filters[axis] = nil }
-                    .accessibilityIdentifier("rimeAll-" + axis.rawValue)
-                ForEach(values, id: \.self) { value in
-                    token(value.isEmpty ? ui("未標註") : value,
-                          selected: draft.filters[axis]?.contains(value) == true) {
-                        draft.toggle(value, for: axis)
+            // Some sources contain hundreds of finals. Let List realize only
+            // the visible batches while preserving natural widths for IPA.
+            let batch = 30
+            ForEach(0..<((values.count + batch - 1) / batch), id: \.self) { offset in
+                WrappingInformationLayout(spacing: 6) {
+                    if offset == 0 {
+                        token(ui("全部"), selected: draft.filters[axis] == nil) { draft.filters[axis] = nil }
+                            .accessibilityIdentifier("rimeAll-" + axis.rawValue)
                     }
-                    .accessibilityIdentifier("rimeFilter-\(axis.rawValue)-\(value)")
+                    ForEach(values.dropFirst(offset * batch).prefix(batch), id: \.self) { value in
+                        token(value.isEmpty ? ui("未標註") : value,
+                              selected: draft.filters[axis]?.contains(value) == true) {
+                            draft.toggle(value, for: axis)
+                        }
+                        .accessibilityIdentifier("rimeFilter-\(axis.rawValue)-\(value)")
+                    }
                 }
+                .listRowInsets(EdgeInsets(top: 3, leading: 0, bottom: 3, trailing: 0))
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
-            .padding(.vertical, 3)
-            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-            .listRowBackground(Color.clear)
         }
     }
 

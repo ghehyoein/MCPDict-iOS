@@ -36,13 +36,6 @@ struct RimeIndex {
             features = row.isAtEnd ? RimeFeatures() : try row.decode(RimeFeatures.self)
             features.initial = initial
         }
-
-        var preview: String {
-            if let gy = guangyun { return gy.position }
-            if characters.count == 1 { return "" }
-            let words = characters.prefix(6).joined(separator: " ")
-            return words + (characters.count > 6 ? " …" : "")
-        }
     }
 
     struct Section: Decodable {
@@ -106,8 +99,10 @@ struct RimeIndex {
                     let byTitle = Dictionary(grouping: entries, by: \.title)
                     let sections = GyIndex.ordered(entries.map(\.title)).map { title in
                         let members = byTitle[title] ?? []
-                        let suffix = title.reversed().prefix { !$0.isNumber }.reversed()
-                        let tone = (members.first?.tone ?? "") + String(suffix)
+                        // Only ASCII digits number the heading. 陌 is itself a Unicode numeric character.
+                        let end = title.lastIndex { $0.isASCII && $0.isNumber }
+                        let suffix = end.map { String(title[title.index(after: $0)...]) } ?? ""
+                        let tone = (members.first?.tone ?? "") + suffix
                         return Section(label: title, groups: members.map(Group.init), toneLabel: tone)
                     }
                     result.append(Self(name: rhyme, sections: sections))

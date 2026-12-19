@@ -128,7 +128,6 @@ extension RimeIndex {
 
     // A section can contain several tones (Suzhou), and a tone can span
     // multiple sections (Zhongyuan). Read the tone of each matching row.
-
     func page(_ heading: Int, initial: String, options: RimeOptions, tone: String = "")
         -> (rows: [RimeLocation], initials: [String], tones: [String]) {
         var tones = [String]()

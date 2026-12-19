@@ -360,7 +360,7 @@ struct DialectMapView: View {
             Button { folded = false } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
-                    Text(result?.query ?? character).fontWeight(.medium).lineLimit(1)
+                    Text(result?.query ?? character).fontWeight(.medium).lineLimit(1).layoutPriority(-1)
                     Text(compactUI((result?.mode ?? mode).rawValue)).foregroundStyle(.secondary)
                 }.foregroundStyle(.primary)
             }
@@ -397,8 +397,10 @@ struct DialectMapView: View {
                 if !browsing { CharacterRangeButton() }
             }
             if !browsing || (result?.mode ?? mode) != .character {
-                SystemText(ui("\(points.count) 個語言點"), color: .secondaryLabel)
+                let status = result == nil ? ui("\(points.count) 個語言點") : ui("命中 \(points.count) 個語言點")
+                SystemText(status, color: .secondaryLabel)
                     .font(.caption).accessibilityIdentifier("mapPointStatus")
+                    .accessibilityHint(result == nil ? "" : ui("僅查已下載字表"))
             }
             if !browsing {
                 Button {

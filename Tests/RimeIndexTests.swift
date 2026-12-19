@@ -374,6 +374,8 @@ extension RimeIndexTests {
         }
         let gy = try RimeIndex(book: "廣韻")
         XCTAssertEqual(gy.page(0, initial: "", options: RimeOptions()).tones, ["平東", "上董", "去送", "入屋"])
+        let geng = try XCTUnwrap(gy.headings.firstIndex { $0.name == "庚" })
+        XCTAssertTrue(gy.page(geng, initial: "", options: RimeOptions()).tones.contains("入陌"))
         let zy = try RimeIndex(book: "中原音韻")
         XCTAssertTrue(Set(zy.choices[.tone] ?? []).isSuperset(of: ["入作上", "入作陽", "入作去", "去作陽"]))
         XCTAssertEqual(zy.page(0, initial: "", options: RimeOptions()).tones, ["陰", "陽", "上", "去"])

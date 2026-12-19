@@ -23,7 +23,17 @@ enum RimeCategory: String, CaseIterable {
     }
 }
 
+// Keep quick filters for this visit without retaining any book's reverse index.
+private final class RimeBookmarks {
+    struct Position {
+        let heading: Int
+        let tone, initial: String
+    }
+    var positions = [String: Position]()
+}
+
 struct RimeOverview: View {
+    @State private var bookmarks = RimeBookmarks()
     @State private var book = "廣韻"
     @State private var input = ""
     @State private var browsing = false
@@ -56,16 +66,16 @@ struct RimeOverview: View {
                     Button(ui("清除")) { input = ""; focused = false }
                 }
             }.padding(.horizontal)
-            RimeBrowser(book: book, input: input, browsing: $browsing, focused: $focused).id(book)
+            RimeBrowser(book: book, input: input, browsing: $browsing, bookmarks: bookmarks, focused: $focused).id(book)
         }.appPageStyle().navigationTitle(ui("韻書總覽")).navigationBarTitleDisplayMode(.inline)
     }
-
 }
 
 private struct RimeBrowser: View {
     let book: String
     let input: String
     @Binding var browsing: Bool
+    let bookmarks: RimeBookmarks
     @FocusState.Binding var focused: Bool
     @State private var index: RimeIndex?
     @State private var failure: String?
@@ -73,7 +83,7 @@ private struct RimeBrowser: View {
     var body: some View {
         Group {
             if let index {
-                RimeColumns(index: index, input: input, browsing: $browsing, focused: $focused)
+                RimeColumns(index: index, input: input, browsing: $browsing, bookmarks: bookmarks, focused: $focused)
             } else if let failure {
                 Text(failure)
             } else {
@@ -102,6 +112,7 @@ private struct RimeColumns: View {
     let index: RimeIndex
     let input: String
     @Binding var browsing: Bool
+    let bookmarks: RimeBookmarks
     @FocusState.Binding var focused: Bool
     @State private var heading = 0
     @State private var initial = ""
@@ -174,10 +185,20 @@ private struct RimeColumns: View {
                 }
             }
         }
+        .onDisappear {
+            if prepared {
+                bookmarks.positions[index.book] = .init(heading: heading, tone: tone, initial: initial)
+            }
+        }
         .task(id: Data(input.utf8)) {
             if !prepared {
                 options = index.restoredOptions()
-                heading = index.visibleHeadings(options).min() ?? 0
+                let visible = index.visibleHeadings(options)
+                if let saved = bookmarks.positions[index.book], visible.contains(saved.heading) {
+                    heading = saved.heading
+                    let page = index.page(heading, initial: saved.initial, options: options, tone: saved.tone)
+                    if !page.rows.isEmpty { tone = saved.tone; initial = saved.initial }
+                } else { heading = visible.min() ?? 0 }
                 prepared = true
             }
             // Retain a chosen reading after navigating back. Data keeps compatibility
@@ -237,12 +258,13 @@ private struct RimeColumns: View {
             rows = locations(heading)
         }
         if let detail, !rows.contains(detail) { self.detail = nil }
-        if target.map({ !draft.accepts(index[$0].features) }) ?? !results.isEmpty {
-            self.target = nil
+        if !results.isEmpty, target.map({ !draft.accepts(index[$0].features) }) ?? true {
             // Prefer another reading of the chosen character before moving to another word.
-            if initial.isEmpty { selectFirstMatch(preferred: activeWord) }
+            selectFirstMatch(preferred: activeWord)
+            if target != nil { return }
         }
-        jump = detail ?? target ?? rows.first
+        // A saved reverse lookup can refer to a different heading while browsing.
+        jump = detail ?? target.flatMap { rows.contains($0) ? $0 : nil } ?? rows.first
     }
 
     private var columns: some View {
@@ -256,7 +278,7 @@ private struct RimeColumns: View {
                     HStack(spacing: 0) {
                         directory
                             .frame(width: min(155, max(76, geometry.size.width * 0.21)))
-                            .onChange(of: heading) { sidebar.scrollTo(heading, anchor: .center) }
+                            .onChange(of: heading, initial: true) { sidebar.scrollTo(heading, anchor: .center) }
                             .onChange(of: jump, initial: true) {
                                 if let target, jump == target { sidebar.scrollTo(target.heading, anchor: .center) }
                             }
@@ -324,7 +346,7 @@ private struct RimeColumns: View {
     private func finishLookup() {
         focused = false
         browsing = true
-        if let target { jump = target }
+        if let target { locate(target) }
     }
 
     private var matchList: some View {
@@ -457,36 +479,41 @@ private struct RimeColumns: View {
     }
 
     private func toneBar(_ labels: [String]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(labels.count > 1 ? [""] + labels : labels, id: \.self) { label in
-                    let selected = label == tone || labels.count == 1
-                    Button {
-                        guard !selected else { return }
-                        tone = label
-                        var rows = locations(heading)
-                        if rows.isEmpty && !initial.isEmpty {
-                            initial = ""
-                            rows = locations(heading)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(labels.count > 1 ? [""] + labels : labels, id: \.self) { label in
+                        let selected = label == tone || labels.count == 1
+                        Button {
+                            guard !selected else { return }
+                            tone = label
+                            var rows = locations(heading)
+                            if rows.isEmpty && !initial.isEmpty {
+                                initial = ""
+                                rows = locations(heading)
+                            }
+                            detail = nil
+                            jump = rows.first
+                        } label: {
+                            RimeText(label.isEmpty ? ui("全部") : label, size: 15)
+                                .font(.subheadline.weight(selected ? .semibold : .regular))
+                                .padding(.horizontal, 9).frame(minHeight: 32)
+                                .background(AppAccent.color.opacity(selected ? 0.16 : 0),
+                                            in: RoundedRectangle(cornerRadius: 9))
+                                .frame(minHeight: 44).contentShape(Rectangle())
                         }
-                        detail = nil
-                        jump = rows.first
-                    } label: {
-                        RimeText(label.isEmpty ? ui("全部") : label, size: 15)
-                            .font(.subheadline.weight(selected ? .semibold : .regular))
-                            .padding(.horizontal, 9).frame(minHeight: 32)
-                            .background(AppAccent.color.opacity(selected ? 0.16 : 0),
-                                        in: RoundedRectangle(cornerRadius: 9))
-                            .frame(minHeight: 44).contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .foregroundStyle(selected ? AppAccent.color : Color.primary)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityIdentifier("rimeTone-" + label).id(label)
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(selected ? AppAccent.color : Color.primary)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityIdentifier("rimeTone-" + label)
-                }
-            }.padding(.horizontal, 6)
+                }.padding(.horizontal, 6)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .onChange(of: tone, initial: true) {
+                if labels.count > 1 { proxy.scrollTo(tone, anchor: .center) }
+            }
         }
-        .fixedSize(horizontal: false, vertical: true)
         .id(heading)
     }
 
@@ -593,7 +620,6 @@ private struct RimeResults: View {
             return ResultGroup(id: j, title: sections[j].label, rows: rows)
         }
     }
-
 }
 
 private struct RimeSummary: View {
@@ -613,7 +639,10 @@ private struct RimeSummary: View {
         if book == "平水韻" {
             fields.append(group.features.openness + group.features.division)
         }
-        if let axis, !context.isEmpty, context != group.features[axis] {
+        if let axis, book == "中原音韻" || book == "荆音韻彙" {
+            if axis != .openness { fields.append(ui("呼") + " " + group.features.openness) }
+            if axis != .tone { fields.append(group.features.tone) }
+        } else if let axis, !context.isEmpty, context != group.features[axis] {
             fields.append(context)
         }
         return fields.joined(separator: " · ")
@@ -648,8 +677,8 @@ private struct RimeSummary: View {
             }
             Spacer(minLength: 0)
             if group.guangyun == nil && book != "古音匯纂" {
-                Text(String(group.characters.count)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    .accessibilityLabel(ui("字數") + " " + String(group.characters.count))
+                Text(ui("\(group.characters.count) 字")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
         }

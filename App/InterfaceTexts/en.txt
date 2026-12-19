@@ -1932,3 +1932,9 @@ Map options
 
 [選擇漢字]
 Choose a character
+
+[{0} 字]
+{0} chars
+
+[命中 {0} 個語言點]
+{0} matches
