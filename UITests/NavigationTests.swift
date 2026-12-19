@@ -342,6 +342,8 @@ final class NavigationTests: XCTestCase {
         }
         let mark = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24)).firstMatch
         query("請輸入漢字或 Unicode 碼", "中输")
+        XCTAssertTrue(app.buttons["mapCharacterMenu"].waitForExistence(timeout: 8))
+        app.buttons["mapCharacterMenu"].tap()
         XCTAssertTrue(app.buttons["輸"].waitForExistence(timeout: 8))
         app.buttons["輸"].tap()
         XCTAssertEqual(mark.label, "su1")
@@ -353,6 +355,8 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(mark.label.contains("输") && mark.label.contains("輸"))
         app.segmentedControls.buttons["註釋"].tap()
         query("請輸入註釋", "運送貨物的完整註釋")
+        XCTAssertTrue(app.buttons["mapCharacterMenu"].waitForExistence(timeout: 8))
+        app.buttons["mapCharacterMenu"].tap()
         XCTAssertTrue(app.buttons["輸"].waitForExistence(timeout: 8))
         app.buttons["輸"].tap()
         XCTAssertEqual(mark.label, "su1  運送貨物的完整註釋")

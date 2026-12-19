@@ -11,7 +11,7 @@ struct RimeIndex {
         let initial, caption, head: String
         let characters, notes: [String]
         let guangyun: GyGroup?
-        let features: RimeFeatures
+        fileprivate(set) var features: RimeFeatures
 
         init(_ group: GyGroup) {
             initial = group.initial
@@ -21,6 +21,7 @@ struct RimeIndex {
             notes = group.notes
             guangyun = group
             features = RimeFeatures(group.openness, group.division, group.subclass, group.tone)
+            features.initial = initial
         }
 
         init(from decoder: Decoder) throws {
@@ -33,6 +34,7 @@ struct RimeIndex {
             head = title.isEmpty ? characters.first ?? "" : title
             guangyun = nil
             features = row.isAtEnd ? RimeFeatures() : try row.decode(RimeFeatures.self)
+            features.initial = initial
         }
 
         var preview: String {
@@ -46,7 +48,7 @@ struct RimeIndex {
     struct Section: Decodable {
         let label: String
         let toneLabel: String?
-        let groups: [Group]
+        private(set) var groups: [Group]
         var characters: [String] {
             var seen = Set<Data>()
             return groups.flatMap(\.characters).filter { seen.insert(Data($0.utf8)).inserted }
@@ -65,6 +67,17 @@ struct RimeIndex {
             let groups = try row.decode([Group].self)
             let toneLabel = row.isAtEnd ? nil : try row.decode(String.self)
             self.init(label: label, groups: groups, toneLabel: toneLabel)
+            // These columns have different meanings in the individual sources.
+            switch decoder.userInfo[RimeIndex.bookKey] as? String {
+            case "王力", "李方桂":
+                for k in self.groups.indices {
+                    let final = self.groups[k].caption
+                    self.groups[k].features.final = final
+                }
+            case "鄭張尚芳":
+                for k in self.groups.indices { self.groups[k].features.source = label }
+            default: break
+            }
         }
     }
 
@@ -92,7 +105,10 @@ struct RimeIndex {
                     let entries = byRhyme[rhyme] ?? []
                     let byTitle = Dictionary(grouping: entries, by: \.title)
                     let sections = GyIndex.ordered(entries.map(\.title)).map { title in
-                        Section(label: title, groups: (byTitle[title] ?? []).map(Group.init))
+                        let members = byTitle[title] ?? []
+                        let suffix = title.reversed().prefix { !$0.isNumber }.reversed()
+                        let tone = (members.first?.tone ?? "") + String(suffix)
+                        return Section(label: title, groups: members.map(Group.init), toneLabel: tone)
                     }
                     result.append(Self(name: rhyme, sections: sections))
                 }
@@ -115,6 +131,8 @@ struct RimeIndex {
     // Compatibility ideographs can have distinct entries despite Swift String equality.
     private var reverse: [Data: [RimeLocation]] = [:]
 
+    private static let bookKey = CodingUserInfoKey(rawValue: "rimeBook")!
+
     init(book: String) throws {
         self.book = book
         if book == "廣韻" {
@@ -122,9 +140,13 @@ struct RimeIndex {
         } else {
             guard let url = Bundle.main.url(forResource: "rimes-" + book, withExtension: "json", subdirectory: "BundledTables")
             else { throw CocoaError(.fileNoSuchFile) }
-            headings = try JSONDecoder().decode([Heading].self, from: Data(contentsOf: url))
+            let decoder = JSONDecoder()
+            decoder.userInfo[Self.bookKey] = book
+            headings = try decoder.decode([Heading].self, from: Data(contentsOf: url))
         }
         guard !headings.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        var featureOrder = [RimeFeatures]()
+        var seenFeatures = Set<RimeFeatures>()
         for (i, heading) in headings.enumerated() {
             try Task.checkCancellation()
             guard !heading.sections.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
@@ -141,6 +163,7 @@ struct RimeIndex {
                     guard !group.characters.isEmpty, group.notes.isEmpty || group.notes.count == group.characters.count
                     else { throw CocoaError(.fileReadCorruptFile) }
                     features.insert(group.features)
+                    if seenFeatures.insert(group.features).inserted { featureOrder.append(group.features) }
                     let location = RimeLocation(heading: i, section: j, row: k)
                     for char in group.characters {
                         for key in Self.keys(char) {
@@ -151,10 +174,14 @@ struct RimeIndex {
             }
             traits.append(features)
         }
-        let all = Set(traits.joined())
         for axis in RimeAxis.allCases {
-            let values = Set(all.map { $0[axis] })
-            if values.contains(where: { !$0.isEmpty }) { choices[axis] = axis.sorted(values) }
+            let values = GyIndex.ordered(featureOrder.map { $0[axis] })
+            guard values.contains(where: { !$0.isEmpty }) else { continue }
+            switch axis {
+            case .initial, .final:
+                choices[axis] = values.filter { !$0.isEmpty } + (values.contains("") ? [""] : [])
+            default: choices[axis] = axis.sorted(Set(values))
+            }
         }
     }
 

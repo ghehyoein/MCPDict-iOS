@@ -155,12 +155,15 @@ extension RimeIndexTests {
             }
         }
         let orders = permutations(index.sortableAxes)
-        XCTAssertEqual(orders.count, 15)
+        XCTAssertEqual(orders.count, 64)
         for order in orders {
             options.order = order
             let arranged = index.arranged(all, options: options)
             let byClass = ["A", "B"].flatMap { value in expected.filter { index[$0].features.division == "三" + value } }
-            XCTAssertEqual(arranged, order.contains(.division) ? byClass : expected)
+            if !order.contains(.initial) {
+                XCTAssertEqual(arranged, order.contains(.division) ? byClass : expected)
+            }
+            XCTAssertEqual(Set(arranged), Set(expected))
         }
         options.toggle("平", for: .tone)
         XCTAssertNil(options.filters[.tone])
@@ -185,20 +188,34 @@ extension RimeIndexTests {
             let index = try RimeIndex(book: name)
             XCTAssertEqual(index.choices[.division], ["一", "二", "三", "三A", "三B", "三C", "四"])
             let dong = try XCTUnwrap(index.readings("東").first)
-            XCTAssertEqual(index[dong].features, RimeFeatures("", "一", "", "平"))
+            var expected = RimeFeatures("", "一", "", "平")
+            expected.initial = "端"
+            XCTAssertEqual(index[dong].features, expected)
         }
         for name in ["荆音韻彙", "中原音韻"] {
             let index = try RimeIndex(book: name)
             XCTAssertEqual(index.choices[.openness], ["開", "齊", "合", "撮"])
             XCTAssertNil(index.choices[.division])
         }
-        for name in ["蒙古字韻", "集韻", "蘇州評彈音韻", "分韻撮要"] {
+        for name in ["蒙古字韻", "集韻", "蘇州評彈音韻"] {
             let index = try RimeIndex(book: name)
             XCTAssertEqual(index.sortableAxes, [.tone])
         }
-        for name in RimeCategory.ancient.books + ["西儒耳目資"] {
-            XCTAssertTrue(try RimeIndex(book: name).choices.isEmpty)
+        for book in ["王力", "李方桂"] {
+            let index = try RimeIndex(book: book)
+            XCTAssertEqual(index.sortableAxes, [.initial, .final])
+            let dong = try XCTUnwrap(index.readings("東").first)
+            let final = index[dong].caption
+            let rows = index.page(dong.heading, initial: "", options: RimeOptions(filters: [.final: [final]])).rows
+            XCTAssertFalse(rows.isEmpty)
+            XCTAssertTrue(rows.allSatisfy { index[$0].caption == final })
         }
+        XCTAssertEqual(try RimeIndex(book: "分韻撮要").sortableAxes, [.tone, .initial])
+        XCTAssertEqual(try RimeIndex(book: "西儒耳目資").sortableAxes, [.initial])
+        let zheng = try RimeIndex(book: "鄭張尚芳")
+        XCTAssertEqual(zheng.sortableAxes, [.source])
+        XCTAssertTrue(zheng.page(0, initial: "", options: RimeOptions()).tones.isEmpty)
+        XCTAssertTrue(try RimeIndex(book: "古音匯纂").choices.isEmpty)
     }
 }
 
@@ -328,5 +345,52 @@ extension RimeIndexTests {
                 }
             }
         }
+    }
+}
+
+extension RimeIndexTests {
+    func testToneTabsUseActualRowsAcrossSections() throws {
+        for book in RimeCategory.allCases.flatMap(\.books) {
+            let index = try RimeIndex(book: book)
+            for i in index.headings.indices {
+                let all = index.page(i, initial: "", options: RimeOptions())
+                XCTAssertEqual(all.tones.count, Set(all.tones).count)
+                if index.choices[.tone] == nil {
+                    XCTAssertTrue(all.tones.isEmpty, book)
+                    continue
+                }
+                var seen = Set<RimeLocation>()
+                for tone in all.tones {
+                    let rows = index.page(i, initial: "", options: RimeOptions(), tone: tone).rows
+                    XCTAssertFalse(rows.isEmpty, book)
+                    for row in rows {
+                        XCTAssertTrue(seen.insert(row).inserted, book)
+                        let section = index.headings[i].sections[row.section]
+                        XCTAssertEqual(section.toneLabel ?? index[row].features.tone, tone, book)
+                    }
+                }
+                XCTAssertEqual(seen, Set(all.rows), book)
+            }
+        }
+        let gy = try RimeIndex(book: "廣韻")
+        XCTAssertEqual(gy.page(0, initial: "", options: RimeOptions()).tones, ["平東", "上董", "去送", "入屋"])
+        let zy = try RimeIndex(book: "中原音韻")
+        XCTAssertTrue(Set(zy.choices[.tone] ?? []).isSuperset(of: ["入作上", "入作陽", "入作去", "去作陽"]))
+        XCTAssertEqual(zy.page(0, initial: "", options: RimeOptions()).tones, ["陰", "陽", "上", "去"])
+    }
+
+    func testPerBookSettingsRestoreSourceOrderAndDiscardStaleFields() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let wang = try RimeIndex(book: "王力")
+        let li = try RimeIndex(book: "李方桂")
+        let draft = RimeOptions(order: [.initial, .initial, .tone, .final],
+                                filters: [.initial: ["t", "obsolete"], .tone: ["上"]])
+        defaults.set(try JSONEncoder().encode(draft), forKey: RimeOptions.key(wang.book))
+        XCTAssertEqual(wang.restoredOptions(defaults: defaults), RimeOptions(order: [.initial, .final], filters: [.initial: ["t"]]))
+        XCTAssertEqual(li.restoredOptions(defaults: defaults), RimeOptions(order: [.final, .initial]))
+        defaults.set(try JSONEncoder().encode(RimeOptions()), forKey: RimeOptions.key(wang.book))
+        XCTAssertEqual(wang.restoredOptions(defaults: defaults), RimeOptions())
     }
 }

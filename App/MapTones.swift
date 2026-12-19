@@ -44,6 +44,7 @@ struct MapTone: Identifiable, Equatable {
 // Scoped to one comparison session. Never infer a category from a shared pitch or number.
 struct MapToneIndex {
     let names: [String]
+    private(set) var categories = [String]()
     private var pitches = [String: [String: String]]()
 
     private(set) var patterns = [String: MapTonePattern]()
@@ -57,6 +58,7 @@ struct MapToneIndex {
             let inventory = MapTone.inventory(table)
             if includePatterns { patterns[name] = MapTonePattern(inventory) }
             for tone in inventory where !tone.name.isEmpty {
+                if pitches[tone.name] == nil && byClass[tone.name] == nil { categories.append(tone.name) }
                 byClass[tone.name, default: []].append(tone.pitch.isEmpty ? "—" : tone.pitch)
             }
             for (key, values) in byClass {
@@ -71,6 +73,11 @@ struct MapToneIndex {
 struct MapToneSelection {
     let categories: [String]
     var current: String
+
+    init(categories: [String], current: String) {
+        self.categories = categories
+        self.current = current
+    }
 
     init(inventory: [MapTone], current: String) {
         var seen = Set<String>()

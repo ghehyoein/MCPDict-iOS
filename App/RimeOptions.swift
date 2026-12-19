@@ -1,10 +1,18 @@
 import Foundation
 
-enum RimeAxis: String, CaseIterable {
+enum RimeAxis: String, CaseIterable, Codable {
     case openness = "呼", division = "等", tone = "聲調"
+    case initial = "聲母", final = "韻母", source = "原表分組"
+
+    func title(for book: String) -> String {
+        if self == .openness && (book == "廣韻" || book == "平水韻") { return ui("開合") }
+        if self == .tone && book == "蘇州評彈音韻" { return ui("調號") }
+        return ui(rawValue)
+    }
 
     private var order: [String] {
         switch self {
+        case .initial, .final, .source: return []
         case .openness: return ["開", "齊", "合", "撮"]
         case .division: return ["一", "二", "三", "三A", "三B", "三C", "四"]
         case .tone: return ["平", "陰", "陽", "陰平", "陽平", "上", "陰上", "陽上",
@@ -21,6 +29,9 @@ enum RimeAxis: String, CaseIterable {
 
 struct RimeFeatures: Hashable, Decodable {
     let openness, division, tone: String
+    var initial = ""
+    var final = ""
+    var source = ""
 
     init(_ openness: String = "", _ division: String = "", _ subclass: String = "", _ tone: String = "") {
         self.openness = openness
@@ -38,11 +49,16 @@ struct RimeFeatures: Hashable, Decodable {
         case .openness: return openness
         case .division: return division
         case .tone: return tone
+        case .initial: return initial
+        case .final: return final
+        case .source: return source
         }
     }
 }
 
-struct RimeOptions: Hashable {
+struct RimeOptions: Hashable, Codable {
+    static func key(_ book: String) -> String { "rimeOptions." + book }
+
     var order = [RimeAxis]()
     var filters = [RimeAxis: Set<String>]()
 
@@ -86,24 +102,53 @@ extension RimeIndex {
         Set(headings.indices.filter { options.filters.isEmpty || traits[$0].contains(where: options.accepts) })
     }
 
-    // One scan supplies both the initial picker and the filtered rows.
+    func restoredOptions(defaults: UserDefaults = .standard) -> RimeOptions {
+        guard let data = defaults.data(forKey: RimeOptions.key(book)),
+              let stored = try? JSONDecoder().decode(RimeOptions.self, from: data) else {
+            switch book {
+            case "中原音韻": return RimeOptions(order: [.tone, .openness])
+            case "荆音韻彙": return RimeOptions(order: [.openness, .tone])
+            case "王力", "李方桂": return RimeOptions(order: [.final, .initial])
+            case "分韻撮要": return RimeOptions(order: [.tone, .initial])
+            case "蘇州評彈音韻": return RimeOptions(order: [.tone])
+            default: return RimeOptions()
+            }
+        }
+        // Keep explicit source order and discard obsolete fields after data updates.
+        var saved = RimeOptions()
+        for axis in stored.order where sortableAxes.contains(axis) && !saved.order.contains(axis) {
+            saved.order.append(axis)
+        }
+        for (axis, selection) in stored.filters {
+            let valid = selection.intersection(choices[axis] ?? [])
+            if !valid.isEmpty { saved.filters[axis] = valid }
+        }
+        return saved
+    }
+
+    // A section can contain several tones (Suzhou), and a tone can span
+    // multiple sections (Zhongyuan). Read the tone of each matching row.
+
     func page(_ heading: Int, initial: String, options: RimeOptions, tone: String = "")
         -> (rows: [RimeLocation], initials: [String], tones: [String]) {
         var tones = [String]()
+        var seenTones = Set<String>()
         var initials = [String]()
         var seen = Set<String>()
         var rows = [RimeLocation]()
         for (j, section) in headings[heading].sections.enumerated() {
             for (k, group) in section.groups.enumerated() where options.accepts(group.features) {
-                if let label = section.toneLabel {
-                    if tones.last != label { tones.append(label) }
-                    if !tone.isEmpty && label != tone { break }
-                }
+                let label = section.toneLabel ?? group.features.tone
+                if !label.isEmpty, seenTones.insert(label).inserted { tones.append(label) }
+                if !tone.isEmpty && label != tone { continue }
                 if !group.initial.isEmpty, seen.insert(group.initial).inserted { initials.append(group.initial) }
                 if initial.isEmpty || group.initial == initial {
                     rows.append(RimeLocation(heading: heading, section: j, row: k))
                 }
             }
+        }
+        if headings[heading].sections.first?.toneLabel == nil {
+            tones = RimeAxis.tone.sorted(seenTones)
         }
         return (ordered(rows, by: options.order), initials, tones)
     }

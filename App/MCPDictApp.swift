@@ -189,6 +189,9 @@ final class AppModel: ObservableObject {
             installed = TableInstallation(catalogVersion: "ui-test", tables: fixture.tables, databaseFile: nil)
             languages = fixture.tables.map(\.name)
             if ProcessInfo.processInfo.arguments.contains("--reset-selection") {
+                for book in RimeCategory.allCases.flatMap(\.books) {
+                    UserDefaults.standard.removeObject(forKey: RimeOptions.key(book))
+                }
                 for key in [IPAPlayback.preferenceKey, CharacterSearchRange.preferenceKey, "resultArrangement", "favoriteAction", FavoritePreferences.defaultsKey, ReferencePreferences.key, OnlineDictionaryPreferences.key, ReadingFormatPreferences.key, ComparisonPalette.key, "autoClearCache", "longTextFormat", "longTextLanguage", "gameLanguage", "glyphStandard", "notebookCategory", "notebookCategories", "colorScheme", AppTypography.interfaceKey, AppTypography.mapKey, AppTypography.readingKey] { UserDefaults.standard.removeObject(forKey: key) }
                 for namespace in ["dictionary", "map", "downloads", "games", "longText"] {
                     selectionCache.defaults.removeObject(forKey: "languageSelection." + namespace)
@@ -299,7 +302,7 @@ final class AppModel: ObservableObject {
         let keys = [IPAPlayback.preferenceKey, "appearance", "uiLanguage", "glyphStandard", "gameLanguage", AppTypography.interfaceKey, AppTypography.mapKey,
                     AppTypography.readingKey, "toneStyle", "pitchStyle", "colorScheme", "dictionaryPalette",
                     "mapPalette", "mapCharacterNotes", "wordSpelling", "uniqueSchemeRows", "baseMapStyle", "resultArrangement", CharacterSearchRange.preferenceKey, "preferredMapApp", ReferencePreferences.key, OnlineDictionaryPreferences.key, ReadingFormatPreferences.key, ComparisonPalette.key, "autoClearCache", "longTextFormat", "longTextLanguage"]
-        let prefixes = ["languageSelection.", "selectionMode.", "grouping.", "roles.", "regionNode.", "island.", "history.", "islandMode.", "historyMode.", "transitions."]
+        let prefixes = ["rimeOptions.", "languageSelection.", "selectionMode.", "grouping.", "roles.", "regionNode.", "island.", "history.", "islandMode.", "historyMode.", "transitions."]
         for key in defaults.dictionaryRepresentation().keys where keys.contains(key) || prefixes.contains(where: key.hasPrefix) {
             defaults.removeObject(forKey: key)
         }

@@ -50,6 +50,7 @@ final class MapToneTests: XCTestCase {
         XCTAssertEqual(MapTone.inventory(a).map(\.id), ["7", "8", "9a", "10"])
         XCTAssertEqual(MapTone.keys(in: "tɕi7- a9a? xo10"), ["7", "9a", "10"])
         XCTAssertEqual(MapToneSelection(inventory: MapTone.inventory(a), current: "陰入").categories, ["陰入", "陽入", "變調"])
+        XCTAssertEqual(index.categories, ["陰入", "陽入", "變調", "入"])
         XCTAssertEqual(index.values(for: "變調")["甲"], "55 / 24")
         XCTAssertEqual(index.values(for: "陰入"), ["甲": "213"])
         XCTAssertEqual(index.values(for: "入"), ["乙": "31"])

@@ -80,3 +80,44 @@ final class MapToneUITests: XCTestCase {
         XCTAssertEqual(field.value as? String, "输")
     }
 }
+
+extension MapToneUITests {
+    @MainActor func testFoldedSearchAndDirectToneComparison() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection", "--map-search-fixture", "--map-tone-fixture"]
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["地圖"].waitForExistence(timeout: 20))
+        app.tabBars.buttons["地圖"].tap()
+        let field = app.textFields["請輸入漢字或 Unicode 碼"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("中输")
+        app.buttons["查詢"].tap()
+        let picker = app.buttons["mapCharacterMenu"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 10))
+        app.buttons["collapseMapSearch"].tap()
+        XCTAssertTrue(app.buttons["expandMapSearch"].waitForExistence(timeout: 5))
+        XCTAssertFalse(field.exists)
+        picker.tap()
+        app.buttons["輸"].tap()
+        let reading = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24)).firstMatch
+        func check(_ label: String) {
+            let predicate = NSPredicate(format: "exists == true AND label == %@", label)
+            let wait = XCTNSPredicateExpectation(predicate: predicate, object: reading)
+            XCTAssertEqual(XCTWaiter.wait(for: [wait], timeout: 10), .completed)
+        }
+        check("su1")
+        app.buttons["mapTonePatterns"].tap()
+        let compare = app.buttons["mapCompareClasses"]
+        XCTAssertTrue(compare.waitForExistence(timeout: 8))
+        compare.tap()
+        app.buttons["chooseMapCategory-陽平"].tap()
+        check("31")
+        app.buttons["returnFromToneMap"].tap()
+        app.buttons["closeTonePatterns"].tap()
+        check("su1")
+        app.buttons["expandMapSearch"].tap()
+        XCTAssertEqual(field.value as? String, "中输")
+        XCTAssertTrue(app.buttons["mapOptions"].exists)
+    }
+}

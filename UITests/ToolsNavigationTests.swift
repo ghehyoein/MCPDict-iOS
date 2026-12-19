@@ -275,12 +275,14 @@ extension ToolsNavigationTests {
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         field.tap()
         field.typeText("東")
-        app.buttons["rimeLookup"].tap()
+        XCTAssertFalse(app.buttons["rimeLookup"].exists)
+        XCTAssertTrue(app.buttons["finishLiveLookup"].waitForExistence(timeout: 10))
+        app.buttons["finishLiveLookup"].tap()
         let compare = app.buttons["rimeCompare"]
         XCTAssertTrue(compare.waitForExistence(timeout: 12))
         app.buttons["rimeSidebar-1"].tap()
         XCTAssertTrue(app.buttons["rimeEntry-1-0-0"].waitForExistence(timeout: 5))
-        app.buttons["rimeLookup"].tap()
+        app.buttons["rimeRecenter"].tap()
         XCTAssertTrue(app.buttons["rimeEntry-0-0-0"].waitForExistence(timeout: 5))
         compare.tap()
         XCTAssertTrue(app.switches.firstMatch.waitForExistence(timeout: 5))
@@ -363,7 +365,9 @@ extension ToolsNavigationTests {
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
         field.typeText("法")
-        app.buttons["rimeLookup"].tap()
+        XCTAssertFalse(app.buttons["rimeLookup"].exists)
+        XCTAssertTrue(app.buttons["finishLiveLookup"].waitForExistence(timeout: 10))
+        app.buttons["finishLiveLookup"].tap()
         let sidebar = app.buttons["rimeSidebar-15"]
         let target = app.buttons["rimeEntry-15-4-1"]
         XCTAssertTrue(sidebar.waitForExistence(timeout: 8))
@@ -392,11 +396,12 @@ extension ToolsNavigationTests {
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         field.tap()
         field.typeText("東董")
-        app.buttons["rimeLookup"].tap()
-        let done = app.buttons["closeRimeMatches"]
+        let done = app.buttons["finishLiveLookup"]
         XCTAssertTrue(done.waitForExistence(timeout: 10))
+        field.typeText("\n")
         let dong = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "多動切")).firstMatch
         XCTAssertTrue(dong.waitForExistence(timeout: 4))
+        if !dong.isHittable { app.swipeUp() }
         dong.tap()
         let entry = app.buttons["rimeEntry-0-1-0"]
         XCTAssertTrue(entry.waitForExistence(timeout: 8))
@@ -428,7 +433,7 @@ extension ToolsNavigationTests {
         XCTAssertTrue(app.tabBars.buttons["工具"].waitForExistence(timeout: 20))
         app.tabBars.buttons["工具"].tap()
         app.buttons["韻書總覽"].tap()
-        let options = app.buttons["rimeOptions"]
+        let options = app.buttons["rimeSortMenu"]
         XCTAssertTrue(options.waitForExistence(timeout: 12))
         options.tap()
         let openness = app.buttons["rimeSort-呼"]

@@ -1896,3 +1896,39 @@ Middle · Unsplit
 
 [＋ 其他調類]
 + Other tones
+
+[原表分組]
+Source group
+
+[篩選]
+Filter
+
+[篩選與分組]
+Filter and group
+
+[優先順序]
+Priority
+
+[可添加]
+Available fields
+
+[重新定位]
+Locate again
+
+[按調類比較]
+Compare by tone category
+
+[註釋顯示]
+Show notes
+
+[收起查詢]
+Hide search
+
+[展開]
+Expand
+
+[地圖選項]
+Map options
+
+[選擇漢字]
+Choose a character

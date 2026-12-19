@@ -30,6 +30,15 @@ struct DialectMapView: View {
     @State private var readingContext: MapReadingContext?
     @State private var comparison: MapToneSelection?
     @State private var showingPatterns = false
+    @State private var folded = false
+    @State private var choosingCharacter = false
+    @State private var choosingTone = false
+    private var browsing: Bool { folded && !words && !showingPatterns && comparison == nil }
+    private var title: String {
+        if comparison != nil { return ui("聲調對比") }
+        if showingPatterns { return ui("聲調格局") }
+        return browsing ? "" : ui("語言地圖")
+    }
     @AppStorage("mapTonePatternStyle") private var patternStyle: MapToneStyle = .both
     @State private var toneIndex: MapToneIndex?
     @State private var result: MapSearchResult?
@@ -118,7 +127,7 @@ struct DialectMapView: View {
     var body: some View {
         NavigationStack {
             observedContent.appPageStyle()
-                .navigationTitle(ui("語言地圖")).navigationBarTitleDisplayMode(.inline)
+                .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         if comparison != nil {
@@ -133,6 +142,17 @@ struct DialectMapView: View {
                 }
                 .sheet(item: $readingContext) { context in
                     MapReadingSheet(context: context) { changeComparison($0) }
+                }
+                .sheet(isPresented: $choosingCharacter) {
+                    MapCharacterSheet(choices: result?.choices ?? [], active: activeCharacter) { value in
+                        activeCharacter = value
+                        rebuildPoints()
+                    }
+                }
+                .sheet(isPresented: $choosingTone) {
+                    MapCategorySheet(categories: toneIndex?.categories ?? []) { selection in
+                        changeComparison(selection)
+                    }
                 }
                 .task { await model.start(); if model.catalog == nil { await model.loadCatalog() } }
                 .onChange(of: model.installed?.databaseFile) { _, _ in resetResults() }
@@ -149,14 +169,14 @@ struct DialectMapView: View {
                         ForEach(MapToneStyle.allCases, id: \.self) { Text(ui($0.rawValue)).tag($0) }
                     }.pickerStyle(.segmented).padding(.horizontal)
                     selectionRow
-                } else {
+                } else if !browsing {
                     LookupModes(mode: $mode).padding(.horizontal)
                     searchBar
                     selectionRow
                 }
-            mapContent.overlay {
-                if menuOpen { Color.clear.contentShape(Rectangle()).onTapGesture { menuOpen = false } }
-            }
+                mapContent.overlay {
+                    if menuOpen { Color.clear.contentShape(Rectangle()).onTapGesture { menuOpen = false } }
+                }
             }
         }
         .queryHistoryOverlay("map", presented: Binding(get: { inputFocused }, set: { inputFocused = $0 })) { entry in
@@ -164,7 +184,10 @@ struct DialectMapView: View {
             Task { await query() }
         }
         .onAppear { rebuildMapTables(); receiveHandoff() }
-        .onChange(of: menuOpen) { _, open in if open { inputFocused = false } }
+        .onChange(of: menuOpen) { _, open in
+            if open { inputFocused = false }
+        }
+        .onChange(of: words) { _, _ in menuOpen = false; inputFocused = false }
         .onChange(of: model.mapHandoff?.id) { _, _ in receiveHandoff() }
         .onChange(of: model.tableRevision) { _, _ in rebuildMapTables() }
         .onChange(of: names) { _, _ in if result == nil || showingPatterns { rebuildPoints() } }
@@ -197,14 +220,25 @@ struct DialectMapView: View {
             }.buttonStyle(.borderless)
                 .accessibilityLabel(ui("已選 \(names.count) 個語言點"))
                 .accessibilityIdentifier(menuOpen ? "" : "mapLanguageSelection")
-            if !showingPatterns && (result?.mode ?? mode) == .character {
+            if showingPatterns {
+                Button {
+                    choosingTone = true
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(ui("按調類比較"))
+                        Image(systemName: "chevron.up.chevron.down").font(.caption)
+                    }
+                }
+                .disabled(toneIndex?.categories.isEmpty != false)
+                .accessibilityIdentifier("mapCompareClasses")
+            } else if (result?.mode ?? mode) == .character {
                 Menu {
                     Picker(ui("註釋"), selection: $noteMode) {
                         ForEach(MapNoteMode.allCases, id: \.self) { Text(ui($0.rawValue)).tag($0) }
                     }
                 } label: {
                     HStack(spacing: 3) {
-                        Text(ui("註釋"))
+                        Text(ui("註釋顯示"))
                         Image(systemName: "chevron.up.chevron.down").font(.caption)
                     }
                 }
@@ -222,25 +256,32 @@ struct DialectMapView: View {
     }
 
     private func toneControls(_ selection: MapToneSelection) -> some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 6)], spacing: 5) {
-                ForEach(selection.categories, id: \.self) { name in
-                    let active = name == selection.current
-                    Button {
-                        guard !active else { return }
-                        comparison?.current = name
-                        rebuildPoints()
-                    } label: {
-                        Text(name).font(.subheadline).frame(maxWidth: .infinity, minHeight: 34)
-                            .foregroundStyle(active ? AppAccent.color : Color.primary)
-                            .background(active ? AppAccent.color.opacity(0.16) : Color(uiColor: .tertiarySystemFill),
-                                        in: RoundedRectangle(cornerRadius: 12))
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 5) {
+                    ForEach(selection.categories, id: \.self) { name in
+                        let active = name == selection.current
+                        Button {
+                            guard !active else { return }
+                            comparison?.current = name
+                            rebuildPoints()
+                        } label: {
+                            Text(name).font(.subheadline).padding(.horizontal, 11).frame(minHeight: 34)
+                                .foregroundStyle(active ? AppAccent.color : Color.primary)
+                                .background(active ? AppAccent.color.opacity(0.16) : Color(uiColor: .tertiarySystemFill),
+                                            in: RoundedRectangle(cornerRadius: 12))
+                                .frame(minHeight: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+                        .accessibilityIdentifier("mapCategory-" + name).id(name)
                     }
-                    .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
-                    .accessibilityIdentifier("mapCategory-" + name)
-                }
-            }.padding(.horizontal)
-        }.frame(height: selection.categories.count > 4 ? 82 : 42)
+                }.padding(.horizontal)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .onChange(of: selection.current, initial: true) {
+                proxy.scrollTo(selection.current, anchor: .center)
+            }
+        }
     }
 
     private func setPatterns(_ enabled: Bool) {
@@ -280,9 +321,9 @@ struct DialectMapView: View {
     }
     private var mapContent: some View {
         VStack(spacing: 8) {
-            if !showingPatterns, comparison == nil, result?.mode == .note { NoteVariantPicker(query: result?.query ?? "") { variant in Task { await query(queryOverride: variant, modeOverride: .note) } }.padding(.horizontal) }
+            if !browsing, !showingPatterns, comparison == nil, result?.mode == .note { NoteVariantPicker(query: result?.query ?? "") { variant in Task { await query(queryOverride: variant, modeOverride: .note) } }.padding(.horizontal) }
             if let comparison {
-                Text(ui("聲調對比") + " · " + comparison.current + " · " + ui("\(points.count) 個語言點"))
+                Text(comparison.current + " · " + ui("\(points.count) 個語言點"))
                     .font(.caption).foregroundStyle(.secondary)
             } else if showingPatterns {
                 HStack(spacing: 10) {
@@ -291,13 +332,18 @@ struct DialectMapView: View {
                     Text(ui("居中未分陰陽"))
                     Text(ui("＋ 其他調類"))
                 }.font(.caption).lineLimit(1).minimumScaleFactor(0.75).padding(.horizontal, 8)
-            } else {
-                variantBar
-                statusLabel
             }
             NativeDialectMap(points: points, fit: fit, revision: pointsRevision, fontSize: min(25, max(5, mapSize)), readingSize: readingSize, mapStyle: baseMapStyle, showingPatterns: showingPatterns,
                              centerChanged: { center = $0 }, inspect: inspectReading, choose: choose)
-            if querying { ProgressView() }
+                .overlay(alignment: .top) {
+                    if browsing { compactBar.padding(.top, 8) }
+                }
+                .overlay(alignment: .bottom) {
+                    if !showingPatterns && comparison == nil && !inputFocused {
+                        mapActions.padding(.bottom, 28)
+                    }
+                }
+                .overlay { if querying { ProgressView().padding().background(.regularMaterial, in: Circle()) } }
         }
     }
     private var searchBar: some View {
@@ -309,25 +355,73 @@ struct DialectMapView: View {
                 }.queryHistoryAnchor("map").padding(.horizontal)
         }
     }
-    @ViewBuilder private var variantBar: some View {
-                if let variants = result?.choices {
-                    HStack(spacing: 4) {
-                    ScrollView(.horizontal) {
-                        LazyHStack {
-                            ForEach(variants, id: \.self) { variant in
-                                Button { activeCharacter = variant; rebuildPoints() } label: { GlyphChoiceText(variant) }
-                                    .buttonStyle(.bordered).tint(variant == activeCharacter ? AppAccent.color : .gray)
-                            }
-                        }.padding(.horizontal)
-                    }
-                    CharacterRangeButton().padding(.trailing)
-                    }.fixedSize(horizontal: false, vertical: true)
+    private var compactBar: some View {
+        HStack(spacing: 10) {
+            Button { folded = false } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                    Text(result?.query ?? character).fontWeight(.medium).lineLimit(1)
+                    Text(compactUI((result?.mode ?? mode).rawValue)).foregroundStyle(.secondary)
+                }.foregroundStyle(.primary)
+            }
+            Spacer(minLength: 0)
+            Button(ui("\(names.count) 個語言點")) {
+                folded = false
+                menuOpen = true
+            }.accessibilityIdentifier("foldedLanguages")
+            Button { folded = false } label: {
+                HStack(spacing: 4) {
+                    Text(ui("展開"))
+                    Image(systemName: "chevron.down").font(.caption)
                 }
+            }.accessibilityIdentifier("expandMapSearch")
+        }
+        .font(.subheadline).lineLimit(1).minimumScaleFactor(0.75)
+        .padding(.horizontal, 15).frame(minHeight: 46)
+        .background(.regularMaterial, in: Capsule()).shadow(color: .black.opacity(0.14), radius: 5, y: 2)
+        .padding(.horizontal, 12)
     }
-    private var statusLabel: some View {
-                SystemText(ui("\(points.count) 個語言點") + (result.map { " ·「" + (activeCharacter.isEmpty ? $0.query : activeCharacter) + "」" + ui("僅查已下載字表") } ?? ""), color: .secondaryLabel)
+
+    private var mapActions: some View {
+        HStack(spacing: 9) {
+            if let result {
+                if !result.choices.isEmpty {
+                    Button { choosingCharacter = true } label: {
+                        HStack(spacing: 4) {
+                            GlyphChoiceText(activeCharacter)
+                            Image(systemName: "chevron.up.chevron.down").font(.caption)
+                        }.padding(.horizontal, 10).frame(minHeight: 36)
+                            .background(AppAccent.color.opacity(0.14), in: Capsule())
+                    }.accessibilityIdentifier("mapCharacterMenu")
+                }
+                if !browsing { CharacterRangeButton() }
+            }
+            if !browsing || (result?.mode ?? mode) != .character {
+                SystemText(ui("\(points.count) 個語言點"), color: .secondaryLabel)
                     .font(.caption).accessibilityIdentifier("mapPointStatus")
+            }
+            if !browsing {
+                Button {
+                    inputFocused = false
+                    menuOpen = false
+                    folded = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.up").font(.caption)
+                        Text(ui("收起查詢"))
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }.accessibilityIdentifier("collapseMapSearch")
+            } else if (result?.mode ?? mode) == .character {
+                Button(ui("聲調格局")) { setPatterns(true) }
+                    .accessibilityIdentifier("mapTonePatterns").disabled(querying)
+            }
+        }
+        .font(.subheadline).lineLimit(1).minimumScaleFactor(0.75)
+        .padding(.horizontal, 13).frame(minHeight: 48)
+        .background(.regularMaterial, in: Capsule()).shadow(color: .black.opacity(0.16), radius: 6, y: 2)
+        .padding(.horizontal, 12)
     }
+
     @ToolbarContentBuilder private var mapToolbar: some ToolbarContent {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Menu {
@@ -335,9 +429,14 @@ struct DialectMapView: View {
                             ForEach(BaseMapStyle.allCases) { Text(ui($0.title)).tag($0.rawValue) }
                         }
                         ExternalMapMenu(location: center, name: ui("地圖中心"))
-                    } label: { Image(systemName: "map") }.simultaneousGesture(TapGesture().onEnded { menuOpen = false })
+                        Divider()
+                        Button(ui("更新目錄"), systemImage: "arrow.clockwise") {
+                            Task { await model.loadCatalog() }
+                        }.disabled(model.updating)
+                    } label: { Image(systemName: "square.3.layers.3d") }
+                    .accessibilityLabel(ui("地圖選項")).accessibilityIdentifier("mapOptions")
+                    .simultaneousGesture(TapGesture().onEnded { menuOpen = false })
                     Button(ui("全覽"), systemImage: "arrow.up.left.and.arrow.down.right") { menuOpen = false; fit += 1 }
-                    Button(ui("更新"), systemImage: "arrow.clockwise") { menuOpen = false; Task { await model.loadCatalog() } }.disabled(model.updating)
                 }
     }
     private func choose(_ id: String) { model.tableDetail = tables.first { $0.id == id } }
@@ -345,6 +444,7 @@ struct DialectMapView: View {
         guard let handoff = model.mapHandoff else { return }
         words = false
         showingPatterns = false; comparison = nil; toneIndex = nil; readingContext = nil
+        folded = false; choosingCharacter = false; choosingTone = false
         model.mapHandoff = nil
         searchTask?.cancel(); generation += 1; querying = false; menuOpen = false
         character = handoff.result.query; mode = handoff.result.mode
@@ -353,6 +453,7 @@ struct DialectMapView: View {
     }
     private func resetResults() {
         showingPatterns = false; comparison = nil; toneIndex = nil; readingContext = nil
+        folded = false; choosingCharacter = false; choosingTone = false
         searchTask?.cancel(); generation += 1; querying = false; result = nil; activeCharacter = ""; rebuildPoints()
     }
     @MainActor private func query(queryOverride: String? = nil, modeOverride: SearchMode? = nil, replaceInFlight: Bool = false) async {
