@@ -20,13 +20,20 @@ final class MapToneUITests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
         }
         assertLabel("su1")
+        let speaker = app.buttons["ipaPlay"]
+        XCTAssertFalse(speaker.exists)
         reading.tap()
         let first = app.buttons["mapTone-1"]
         XCTAssertTrue(first.waitForExistence(timeout: 6))
         XCTAssertTrue(first.isSelected)
+        XCTAssertTrue(speaker.isHittable)
+        XCTAssertEqual(speaker.value as? String, "su1")
+        speaker.tap()
+        XCTAssertTrue(first.isSelected)
         XCTAssertTrue(app.textViews["運送貨物的完整註釋"].exists)
         app.buttons["mapTone-7"].tap()
         assertLabel("213")
+        XCTAssertFalse(speaker.exists)
         app.buttons["mapCategory-陽平"].tap()
         assertLabel("31")
         app.buttons["returnFromToneMap"].tap()

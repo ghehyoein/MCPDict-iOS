@@ -170,6 +170,9 @@ struct MapReadingSheet: View {
         return VStack(alignment: .leading, spacing: 3) {
             HStack {
                 SystemText(line.pronunciation, parts: parts)
+                if !line.pronunciation.isEmpty {
+                    IPAPlayButton(request: IPARequest(line.pronunciation, table: context.table))
+                }
                 Spacer(minLength: 6)
                 Button {
                     selected = i
