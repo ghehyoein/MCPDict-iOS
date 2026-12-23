@@ -82,7 +82,7 @@ final class MapToneUITests: XCTestCase {
 }
 
 extension MapToneUITests {
-    @MainActor func testFoldedSearchAndDirectToneComparison() {
+    @MainActor func testSearchStaysVisibleAfterCharacterSelectionAndToneComparison() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-fixture", "--reset-selection", "--map-search-fixture", "--map-tone-fixture"]
         app.launch()
@@ -95,9 +95,9 @@ extension MapToneUITests {
         app.buttons["查詢"].tap()
         let picker = app.buttons["mapCharacterMenu"]
         XCTAssertTrue(picker.waitForExistence(timeout: 10))
-        app.buttons["collapseMapSearch"].tap()
-        XCTAssertTrue(app.buttons["expandMapSearch"].waitForExistence(timeout: 5))
-        XCTAssertFalse(field.exists)
+        XCTAssertFalse(app.buttons["collapseMapSearch"].exists)
+        XCTAssertTrue(field.isHittable)
+        XCTAssertTrue(app.buttons["characterRangeButton"].isHittable)
         picker.tap()
         app.buttons["輸"].tap()
         let reading = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24)).firstMatch
@@ -107,6 +107,8 @@ extension MapToneUITests {
             XCTAssertEqual(XCTWaiter.wait(for: [wait], timeout: 10), .completed)
         }
         check("su1")
+        XCTAssertTrue(field.isHittable)
+        XCTAssertEqual(field.value as? String, "中输")
         app.buttons["mapTonePatterns"].tap()
         let compare = app.buttons["mapCompareClasses"]
         XCTAssertTrue(compare.waitForExistence(timeout: 8))
@@ -116,7 +118,9 @@ extension MapToneUITests {
         app.buttons["returnFromToneMap"].tap()
         app.buttons["closeTonePatterns"].tap()
         check("su1")
-        app.buttons["expandMapSearch"].tap()
+        XCTAssertFalse(app.buttons["expandMapSearch"].exists)
+        XCTAssertTrue(field.isHittable)
+        XCTAssertTrue(app.buttons["mapLanguageSelection"].isHittable)
         XCTAssertEqual(field.value as? String, "中输")
         XCTAssertTrue(app.buttons["mapOptions"].exists)
     }

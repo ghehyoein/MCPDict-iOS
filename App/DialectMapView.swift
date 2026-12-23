@@ -30,14 +30,12 @@ struct DialectMapView: View {
     @State private var readingContext: MapReadingContext?
     @State private var comparison: MapToneSelection?
     @State private var showingPatterns = false
-    @State private var folded = false
     @State private var choosingCharacter = false
     @State private var choosingTone = false
-    private var browsing: Bool { folded && !words && !showingPatterns && comparison == nil }
     private var title: String {
         if comparison != nil { return ui("聲調對比") }
         if showingPatterns { return ui("聲調格局") }
-        return browsing ? "" : ui("語言地圖")
+        return ui("語言地圖")
     }
     @AppStorage("mapTonePatternStyle") private var patternStyle: MapToneStyle = .both
     @State private var toneIndex: MapToneIndex?
@@ -169,7 +167,7 @@ struct DialectMapView: View {
                         ForEach(MapToneStyle.allCases, id: \.self) { Text(ui($0.rawValue)).tag($0) }
                     }.pickerStyle(.segmented).padding(.horizontal)
                     selectionRow
-                } else if !browsing {
+                } else {
                     LookupModes(mode: $mode).padding(.horizontal)
                     searchBar
                     selectionRow
@@ -321,7 +319,7 @@ struct DialectMapView: View {
     }
     private var mapContent: some View {
         VStack(spacing: 8) {
-            if !browsing, !showingPatterns, comparison == nil, result?.mode == .note { NoteVariantPicker(query: result?.query ?? "") { variant in Task { await query(queryOverride: variant, modeOverride: .note) } }.padding(.horizontal) }
+            if !showingPatterns, comparison == nil, result?.mode == .note { NoteVariantPicker(query: result?.query ?? "") { variant in Task { await query(queryOverride: variant, modeOverride: .note) } }.padding(.horizontal) }
             if let comparison {
                 Text(comparison.current + " · " + ui("\(points.count) 個語言點"))
                     .font(.caption).foregroundStyle(.secondary)
@@ -335,9 +333,6 @@ struct DialectMapView: View {
             }
             NativeDialectMap(points: points, fit: fit, revision: pointsRevision, fontSize: min(25, max(5, mapSize)), readingSize: readingSize, mapStyle: baseMapStyle, showingPatterns: showingPatterns,
                              centerChanged: { center = $0 }, inspect: inspectReading, choose: choose)
-                .overlay(alignment: .top) {
-                    if browsing { compactBar.padding(.top, 8) }
-                }
                 .overlay(alignment: .bottom) {
                     if !showingPatterns && comparison == nil && !inputFocused {
                         mapActions.padding(.bottom, 28)
@@ -355,32 +350,6 @@ struct DialectMapView: View {
                 }.queryHistoryAnchor("map").padding(.horizontal)
         }
     }
-    private var compactBar: some View {
-        HStack(spacing: 10) {
-            Button { folded = false } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                    Text(result?.query ?? character).fontWeight(.medium).lineLimit(1).layoutPriority(-1)
-                    Text(compactUI((result?.mode ?? mode).rawValue)).foregroundStyle(.secondary)
-                }.foregroundStyle(.primary)
-            }
-            Spacer(minLength: 0)
-            Button(ui("\(names.count) 個語言點")) {
-                folded = false
-                menuOpen = true
-            }.accessibilityIdentifier("foldedLanguages")
-            Button { folded = false } label: {
-                HStack(spacing: 4) {
-                    Text(ui("展開"))
-                    Image(systemName: "chevron.down").font(.caption)
-                }
-            }.accessibilityIdentifier("expandMapSearch")
-        }
-        .font(.subheadline).lineLimit(1).minimumScaleFactor(0.75)
-        .padding(.horizontal, 15).frame(minHeight: 46)
-        .background(.regularMaterial, in: Capsule()).shadow(color: .black.opacity(0.14), radius: 5, y: 2)
-        .padding(.horizontal, 12)
-    }
 
     private var mapActions: some View {
         HStack(spacing: 9) {
@@ -394,29 +363,12 @@ struct DialectMapView: View {
                             .background(AppAccent.color.opacity(0.14), in: Capsule())
                     }.accessibilityIdentifier("mapCharacterMenu")
                 }
-                if !browsing { CharacterRangeButton() }
+                CharacterRangeButton()
             }
-            if !browsing || (result?.mode ?? mode) != .character {
-                let status = result == nil ? ui("\(points.count) 個語言點") : ui("命中 \(points.count) 個語言點")
-                SystemText(status, color: .secondaryLabel)
-                    .font(.caption).accessibilityIdentifier("mapPointStatus")
-                    .accessibilityHint(result == nil ? "" : ui("僅查已下載字表"))
-            }
-            if !browsing {
-                Button {
-                    inputFocused = false
-                    menuOpen = false
-                    folded = true
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.up").font(.caption)
-                        Text(ui("收起查詢"))
-                    }.frame(minHeight: 44).contentShape(Rectangle())
-                }.accessibilityIdentifier("collapseMapSearch")
-            } else if (result?.mode ?? mode) == .character {
-                Button(ui("聲調格局")) { setPatterns(true) }
-                    .accessibilityIdentifier("mapTonePatterns").disabled(querying)
-            }
+            let status = result == nil ? ui("\(points.count) 個語言點") : ui("命中 \(points.count) 個語言點")
+            SystemText(status, color: .secondaryLabel)
+                .font(.caption).accessibilityIdentifier("mapPointStatus")
+                .accessibilityHint(result == nil ? "" : ui("僅查已下載字表"))
         }
         .font(.subheadline).lineLimit(1).minimumScaleFactor(0.75)
         .padding(.horizontal, 13).frame(minHeight: 48)
@@ -446,7 +398,7 @@ struct DialectMapView: View {
         guard let handoff = model.mapHandoff else { return }
         words = false
         showingPatterns = false; comparison = nil; toneIndex = nil; readingContext = nil
-        folded = false; choosingCharacter = false; choosingTone = false
+        choosingCharacter = false; choosingTone = false
         model.mapHandoff = nil
         searchTask?.cancel(); generation += 1; querying = false; menuOpen = false
         character = handoff.result.query; mode = handoff.result.mode
@@ -455,7 +407,7 @@ struct DialectMapView: View {
     }
     private func resetResults() {
         showingPatterns = false; comparison = nil; toneIndex = nil; readingContext = nil
-        folded = false; choosingCharacter = false; choosingTone = false
+        choosingCharacter = false; choosingTone = false
         searchTask?.cancel(); generation += 1; querying = false; result = nil; activeCharacter = ""; rebuildPoints()
     }
     @MainActor private func query(queryOverride: String? = nil, modeOverride: SearchMode? = nil, replaceInFlight: Bool = false) async {
