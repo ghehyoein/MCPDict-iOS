@@ -310,6 +310,62 @@ extension ToolsNavigationTests {
 }
 
 extension ToolsNavigationTests {
+    @MainActor func testRimeReadingsFollowDictionaryFormats() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection"]
+        app.launch()
+        let tools = app.tabBars.buttons["工具"]
+        XCTAssertTrue(tools.waitForExistence(timeout: 20))
+        tools.tap()
+        app.buttons["韻書總覽"].tap()
+        let input = app.textFields["rimeInput"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        input.tap()
+        input.typeText("東")
+        XCTAssertTrue(app.buttons["finishLiveLookup"].waitForExistence(timeout: 10))
+        input.typeText("\n")
+        func reading(_ text: String) -> XCUIElement {
+            app.textViews.matching(identifier: "rimeReading")
+                .matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        }
+        XCTAssertTrue(reading("toung").waitForExistence(timeout: 12))
+        XCTAssertFalse(reading("tuwng").exists)
+
+        // Keep the live reverse lookup open while changing the shared format.
+        app.tabBars.buttons["設定"].tap()
+        app.buttons["讀音格式"].tap()
+        let formats = app.buttons["readingFormat-mc_display"]
+        XCTAssertTrue(formats.waitForExistence(timeout: 8))
+        formats.tap()
+        let baxter = app.switches.matching(identifier: "readingFormat-mc_display-1").firstMatch
+        XCTAssertTrue(baxter.waitForExistence(timeout: 8))
+        XCTAssertEqual(baxter.value as? String, "0")
+        let width = baxter.frame.width
+        baxter.coordinate(withNormalizedOffset: CGVector(dx: width > 100 ? 1 - 37 / width : 0.5, dy: 0.5)).press(forDuration: 0.2)
+        XCTAssertEqual(baxter.value as? String, "1")
+        app.navigationBars.buttons["完成"].tap()
+        tools.tap()
+        XCTAssertTrue(reading("tuwng").waitForExistence(timeout: 10))
+        XCTAssertTrue(reading("toung").exists)
+        XCTAssertEqual(input.value as? String, "東")
+
+        app.buttons["finishLiveLookup"].tap()
+        let first = app.buttons["rimeEntry-0-0-0"]
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        first.tap()
+        let head = app.staticTexts["rimeHead"]
+        XCTAssertTrue(head.waitForExistence(timeout: 8))
+        XCTAssertEqual(head.label, "東")
+        let transcription = reading("tuwng")
+        XCTAssertTrue(transcription.waitForExistence(timeout: 8))
+        XCTAssertTrue(reading("toung").exists)
+        transcription.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            .withOffset(CGVector(dx: 14, dy: 0)).press(forDuration: 1.2)
+        let copy = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label IN %@", ["Copy", "拷貝", "拷贝", "複製", "复制", "コピー"])).firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 6))
+    }
+
     @MainActor func testRimeColumnsAndAdjacentEntries() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-fixture", "--reset-selection"]

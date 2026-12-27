@@ -396,3 +396,58 @@ extension RimeIndexTests {
         XCTAssertEqual(wang.restoredOptions(defaults: defaults), RimeOptions())
     }
 }
+
+extension RimeIndexTests {
+    func testGuangyunAndPingshuiUseSelectedDictionaryTranscriptions() throws {
+        let gy = try RimeIndex(book: "廣韻")
+        let dong = try XCTUnwrap(gy.readings("東").first)
+        let raw = try XCTUnwrap(gy[dong].commonReading)
+        XCTAssertEqual(raw.components(separatedBy: "/").count, 24)
+        let ps = try RimeIndex(book: "平水韻")
+        let psDong = try XCTUnwrap(ps.readings("東").first)
+        XCTAssertEqual(ps[psDong].commonReading, raw)
+        var settings = ReadingFormatPreferences()
+        func render(_ book: String) -> [ToneDisplay.Part] {
+            RimeReadings.parts(raw, book: book, preferences: settings, style: "hanzi", pitch: "number")
+        }
+        XCTAssertEqual(render("廣韻").first?.base, "toung")
+        settings.values["mc_display"] = ["1", "109", "200", "400"]
+        let parts = render("廣韻")
+        XCTAssertEqual(parts.map(\.base).joined(), "tuwng tuŋ")
+        XCTAssertEqual(parts.last?.tone, "平")
+        XCTAssertEqual(parts.compactMap(\.spokenForm), ["tuŋ"])
+        XCTAssertEqual(Array(render("平水韻").dropFirst()), parts)
+        settings.values["mc_display"] = ["200", "400"]
+        XCTAssertTrue(render("廣韻").isEmpty)
+        XCTAssertTrue(render("平水韻").isEmpty)
+    }
+
+    func testZhongyuanAndRegionalReadingsStayWithTheirCharacters() throws {
+        let zy = try RimeIndex(book: "中原音韻")
+        let dong = try XCTUnwrap(zy.readings("東").first)
+        let raw = try XCTUnwrap(zy[dong].commonReading)
+        var settings = ReadingFormatPreferences()
+        settings.values["zyyy_display"] = ["2", "4"]
+        let forms = RimeReadings.parts(raw, book: zy.book, preferences: settings, style: "hanzi", pitch: "hidden")
+        XCTAssertEqual(forms.compactMap(\.spokenForm), ["twoŋ1", "tuŋ1"])
+        XCTAssertEqual(forms.filter { !$0.tone.isEmpty }.map(\.tone), ["陰平", "陰平"])
+
+        let fy = try RimeIndex(book: "分韻撮要")
+        let su = try XCTUnwrap(fy.readings("蘇").first)
+        let group = fy[su]
+        XCTAssertNil(group.commonReading)
+        for (word, syllable) in [("蘇", "su"), ("騷", "sou")] {
+            let offset = try XCTUnwrap(group.characters.firstIndex(of: word))
+            let form = try XCTUnwrap(group.individualReading(at: offset))
+            let parts = RimeReadings.parts(form, book: fy.book, preferences: settings, style: "hanzi", pitch: "number")
+            XCTAssertEqual(parts.first?.base, syllable)
+            XCTAssertEqual(parts.first?.pitch, "53")
+            XCTAssertEqual(parts.first?.tone, "陰平")
+            XCTAssertEqual(parts.last?.base, "  " + syllable + "1")
+        }
+        for book in ["西儒耳目資", "蒙古字韻", "荆音韻彙", "蘇州評彈音韻"] {
+            let table = try XCTUnwrap(RimeReadings.table(for: book), book)
+            XCTAssertFalse(ToneDisplay.mapping(table).isEmpty, book)
+        }
+    }
+}

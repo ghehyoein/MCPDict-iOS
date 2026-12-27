@@ -109,6 +109,12 @@ def build(checkout, output):
             if -180<=lon<=180 and -90<=lat<=90: entry['location']=dict(longitude=lon,latitude=lat)
         except ValueError: pass
         entries.append(entry)
+    # Only retain the tone metadata needed by the offline rime browser.
+    rime_names = {'廣韻', '中原音韻', '西儒耳目資', '蒙古字韻', '分韻撮要', '1792宜興', '蘇州評彈'}
+    rime_tables = {t['name']: dict(t, metadata={'聲調': t['metadata']['聲調']})
+                   for t in entries if t['name'] in rime_names}
+    assert rime_tables.keys() == rime_names
+    (output/'rime-tables.json').write_text(json.dumps(rime_tables, ensure_ascii=False), encoding='utf-8')
     (output/'installed-ids.json').write_text(json.dumps(included), encoding='utf-8')
     db.commit()
     db.execute("INSERT INTO langs(langs) VALUES('optimize')")

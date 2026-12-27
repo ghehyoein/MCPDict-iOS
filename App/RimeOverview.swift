@@ -659,12 +659,18 @@ private struct RimeSummary: View {
                     if axis != nil { Text(context).font(.caption).foregroundStyle(.secondary) }
                     RimeText(group.caption, size: 15).font(.subheadline.weight(.medium))
                     Text(gy.position).font(.subheadline).foregroundStyle(AppAccent.color)
+                    if let raw = group.commonReading {
+                        RimeReading(raw: raw, book: book, inButton: true)
+                    }
                     Text(ui("字數") + " " + String(group.characters.count)).font(.caption).foregroundStyle(.secondary)
                 } else {
                     let title = description
                     if !title.isEmpty {
                         RimeText(title, size: 16).font(.callout.weight(.medium))
                             .foregroundStyle(ancient ? AppAccent.color : Color.primary)
+                    }
+                    if let raw = group.commonReading {
+                        RimeReading(raw: raw, book: book, inButton: true)
                     }
                     if ancient || group.characters.count > 1 {
                         let words = ancient ? group.characters[...] : group.characters.dropFirst(group.characters.first == group.head ? 1 : 0)

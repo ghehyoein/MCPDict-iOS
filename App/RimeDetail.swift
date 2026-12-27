@@ -76,6 +76,9 @@ struct RimeDetail: View {
                     } else if !group.initial.isEmpty {
                         Text(ui("聲母") + " " + group.initial)
                     }
+                    if let raw = group.commonReading {
+                        RimeReading(raw: raw, book: index.book)
+                    }
                 }.textSelection(.enabled)
             } footer: {
                 if index.book == "王力" || index.book == "李方桂" {
@@ -91,8 +94,13 @@ struct RimeDetail: View {
                     HStack(alignment: .top, spacing: 12) {
                         SystemText(char, color: matched ? AppAccent.uiColor : AppTheme.text, pointSize: 23, weight: .medium)
                             .frame(width: char.count > 1 ? 84 : 36)
-                        if group.notes.indices.contains(i), !group.notes[i].isEmpty {
-                            SystemText(group.notes[i])
+                        VStack(alignment: .leading, spacing: 4) {
+                            if let raw = group.individualReading(at: i) {
+                                RimeReading(raw: raw, book: index.book)
+                            }
+                            if group.notes.indices.contains(i), !group.notes[i].isEmpty {
+                                SystemText(group.notes[i])
+                            }
                         }
                     }
                 }
@@ -141,6 +149,9 @@ struct RimeComparison: View {
                         Button { select(match) } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 RimeText(group.guangyun?.label ?? group.head).font(.headline)
+                                if let raw = group.commonReading {
+                                    RimeReading(raw: raw, book: index.book, inButton: true)
+                                }
                                 RimeText(group.characters.joined(separator: " ")).foregroundStyle(.primary)
                             }
                         }
@@ -166,10 +177,16 @@ struct RimeMatchDetails: View {
             RimeText(parts.joined(separator: " · "), size: 14)
                 .font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
         }
+        if let raw = group.commonReading {
+            RimeReading(raw: raw, book: index.book)
+        }
         ForEach(result.offsets[location] ?? [], id: \.self) { offset in
             let character = group.characters[offset]
             if Data(character.utf8) != result.id {
                 RimeText(character).font(.headline).textSelection(.enabled)
+            }
+            if let raw = group.individualReading(at: offset) {
+                RimeReading(raw: raw, book: index.book)
             }
             if group.notes.indices.contains(offset), !group.notes[offset].isEmpty {
                 SystemText(group.notes[offset])

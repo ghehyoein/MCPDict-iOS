@@ -11,6 +11,16 @@ struct RimeIndex {
         let initial, caption, head: String
         let characters, notes: [String]
         let guangyun: GyGroup?
+        // An empty list means unavailable, one entry applies to the group.
+        // Distinct forms in the same group follow the source character order.
+        let readings: [String]
+        var commonReading: String? { readings.count == 1 ? readings.first : nil }
+
+        func individualReading(at offset: Int) -> String? {
+            guard readings.count > 1, readings.indices.contains(offset), !readings[offset].isEmpty else { return nil }
+            return readings[offset]
+        }
+
         fileprivate(set) var features: RimeFeatures
 
         init(_ group: GyGroup) {
@@ -20,6 +30,7 @@ struct RimeIndex {
             characters = group.characters
             notes = group.notes
             guangyun = group
+            readings = [group.reading]
             features = RimeFeatures(group.openness, group.division, group.subclass, group.tone)
             features.initial = initial
         }
@@ -34,6 +45,10 @@ struct RimeIndex {
             head = title.isEmpty ? characters.first ?? "" : title
             guangyun = nil
             features = row.isAtEnd ? RimeFeatures() : try row.decode(RimeFeatures.self)
+            readings = row.isAtEnd ? [] : try row.decode([String].self)
+            guard readings.count <= 1 || readings.count == characters.count else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
             features.initial = initial
         }
     }

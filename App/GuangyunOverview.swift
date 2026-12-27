@@ -7,6 +7,7 @@ enum GyField: String, CaseIterable {
 struct GyGroup: Decodable, Identifiable {
     let number, title, fanqie, position, she, rhyme, initial, openness, division, subclass, tone: String
     let characters, notes: [String]
+    let reading: String
     var id: [String] { [number, position, title, fanqie, she] }
     var label: String { [characters.first ?? "", fanqie, position].joined(separator: " · ") }
     func matches(_ reading: GyGroup, fields: Set<GyField>) -> Bool {
