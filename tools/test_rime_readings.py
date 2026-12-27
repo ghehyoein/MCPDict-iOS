@@ -1,10 +1,16 @@
 import unittest
 
-from build_rime_books import Book
+from build_rime_books import Book, glossed_headwords, han
 from rime_readings import guangyun, menggu_readings, western_spelling, zhongyuan
 
 
 class RimeReadingTests(unittest.TestCase):
+    def test_ids_reading_is_not_assigned_to_components(self):
+        self.assertEqual(han('⿱𱡘正'), ['⿱𱡘正'])
+        self.assertEqual(han('⿰隺犬'), ['⿰隺犬'])
+        self.assertEqual(list(glossed_headwords('怆(阴平同)⿺辶仓')), [('怆', '(阴平同)'), ('⿺辶仓', '')])
+        self.assertEqual(list(glossed_headwords('茧⿰茧皮(手上老茧)')), [('茧', ''), ('⿰茧皮', '(手上老茧)')])
+
     def test_guangyun_dictionary_field_order(self):
         row = [str(i) for i in range(27)]
         row[7] = '（德紅切）'

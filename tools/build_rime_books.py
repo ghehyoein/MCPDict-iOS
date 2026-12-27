@@ -89,9 +89,18 @@ def refresh_external():
     EXTERNAL.write_text(json.dumps(sources, ensure_ascii=False, separators=(',', ':')), encoding='utf8')
 
 
+# In the two source tables with unencoded headwords, each IDS is one
+# binary operator and two components. It has one reading and one gloss.
+HEADWORD = r'(?:[⿰⿱⿺]..|[㐀-䶿一-鿿豈-﫿𠀀-\U0003347F])'
+
+
 def han(text):
-    # Exclude parenthesized IDS and notes, not the components of a missing glyph.
-    return re.findall(r'[㐀-䶿一-鿿豈-﫿𠀀-\U0003347F]', re.sub(r'\([^()]*\)', '', text))
+    return re.findall(HEADWORD, re.sub(r'\([^()]*\)', '', text))
+
+
+def glossed_headwords(text):
+    for item in re.finditer(rf'({HEADWORD})((?:\([^()]*\))*)', text):
+        yield item.groups()
 
 
 def build_rime_books(checkout, output):
@@ -158,10 +167,10 @@ def build_rime_books(checkout, output):
     for n, row in enumerate(rows('苏州评弹音韵.tsv')):
         if len(row) >= 4:
             # Parentheses qualify the immediately preceding character.
-            for item in re.finditer(r'([^()])((?:\([^()]*\))*)', row[3]):
-                book('蘇州評彈音韻').add(row[1], han(item[1]), caption=row[2],
+            for word, note in glossed_headwords(row[3]):
+                book('蘇州評彈音韻').add(row[1], [word], caption=row[2],
                                      reading=row[0].translate(ipa_symbols),
-                                     note=item[2], source=n,
+                                     note=note, source=n,
                                      features=('', '', '', row[0][-1:] if row[0][-1:].isdigit() else ''))
     for line in (data / 'DrienghTriang.txt').read_text().splitlines()[1:]:
         row = line.split(' ')  # Empty columns must survive.
