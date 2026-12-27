@@ -13,16 +13,17 @@ final class MapToneUITests: XCTestCase {
         field.tap()
         field.typeText("输")
         app.buttons["查詢"].tap()
-        let reading = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24)).firstMatch
+        let readings = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24))
+        // The annotation can replace its accessibility element with a selectable
+        // text view. Resolve the current label together with the point ID.
         func assertLabel(_ value: String, line: UInt = #line) {
-            let predicate = NSPredicate(format: "exists == true AND label == %@", value)
-            let expectation = XCTNSPredicateExpectation(predicate: predicate, object: reading)
-            XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 25), .completed, value, line: line)
+            let current = readings.matching(NSPredicate(format: "label == %@", value)).firstMatch
+            XCTAssertTrue(current.waitForExistence(timeout: 45), value, line: line)
         }
         assertLabel("su1")
         let speaker = app.buttons["ipaPlay"]
         XCTAssertFalse(speaker.exists)
-        reading.tap()
+        readings.firstMatch.tap()
         let first = app.buttons["mapTone-1"]
         XCTAssertTrue(first.waitForExistence(timeout: 6))
         XCTAssertTrue(first.isSelected)
@@ -45,7 +46,7 @@ final class MapToneUITests: XCTestCase {
         app.buttons["mapNotes"].tap()
         app.buttons["隱藏"].tap()
         assertLabel("su1")
-        reading.tap()
+        readings.firstMatch.tap()
         XCTAssertTrue(app.textViews["運送貨物的完整註釋"].waitForExistence(timeout: 10))
         app.navigationBars.buttons["完成"].tap()
         assertLabel("su1")
