@@ -302,7 +302,7 @@ struct DialectMapView: View {
         let comparing = comparison?.current
         if showingPatterns {
             readingContext = MapReadingContext(table: table, character: comparing ?? ui("聲調格局"),
-                                               lines: [], showNotes: false, comparing: comparing)
+                                               lines: [], comparing: comparing)
             return
         }
         guard let result, result.mode == .character else { return }
@@ -310,7 +310,7 @@ struct DialectMapView: View {
         guard comparing != nil || !lines.isEmpty else { return }
         inputFocused = false
         readingContext = MapReadingContext(table: table, character: comparing ?? activeCharacter,
-                                           lines: lines, showNotes: noteMode != .hidden, comparing: comparing)
+                                           lines: lines, comparing: comparing)
     }
 
     private var menu: some View {

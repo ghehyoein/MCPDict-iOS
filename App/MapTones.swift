@@ -92,18 +92,16 @@ struct MapReadingContext: Identifiable {
     let character: String
     let lines: [MapSearchResult.Line]
     let tones: [MapTone]
-    let showNotes: Bool
     let comparing: String?
 
     init(table: TablePackage, character: String, lines: [MapSearchResult.Line],
-         showNotes: Bool, comparing: String?) {
+         comparing: String?) {
         self.table = table
         self.character = character
         self.tones = MapTone.inventory(table)
-        self.showNotes = showNotes
         self.comparing = comparing
-        var seen = Set<String>()
-        self.lines = showNotes ? lines : lines.filter { seen.insert($0.pronunciation).inserted }
+        // Only the map labels collapse readings that have different source notes.
+        self.lines = lines
     }
 }
 
@@ -185,7 +183,7 @@ struct MapReadingSheet: View {
                 .accessibilityLabel(line.pronunciation + " " + categories)
                 .accessibilityIdentifier("mapReadingRow-\(i)")
             }
-            if context.showNotes && !line.note.isEmpty {
+            if !line.note.isEmpty {
                 SystemText(line.note, color: .secondaryLabel).font(.subheadline)
             }
         }

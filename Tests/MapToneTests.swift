@@ -27,14 +27,16 @@ final class MapToneTests: XCTestCase {
         let source = table("甲", tones: #"{"1":["31","1","1a","陰平",""]}"#)
         var projection = MapProjection(group: group, mode: .character, tableByName: ["甲": source],
                                        colorGrouping: .atlas, colors: [:], toneStyle: "hanzi", pitchStyle: "number")
-        for mode in [MapNoteMode.onTap, .hidden, .always] {
+        for mode in MapNoteMode.allCases {
             projection.noteMode = mode
             let point = try XCTUnwrap(projection.project(["甲"]).first)
             XCTAssertEqual(point.copyText, "ha1-")
             let expected = mode == .always ? "ha1-  銀～\nha1-  ～動" : "ha1-"
             XCTAssertEqual(point.reading, expected)
-            let context = MapReadingContext(table: source, character: "行", lines: lines, showNotes: mode != .hidden, comparing: nil)
-            XCTAssertEqual(context.lines.count, mode == .hidden ? 1 : 2)
+            XCTAssertTrue(point.opensReading == true)
+            let context = MapReadingContext(table: source, character: "行", lines: lines, comparing: nil)
+            XCTAssertEqual(context.lines, lines)
+            XCTAssertEqual(context.lines.map(\.note), ["銀～", "～動"])
             XCTAssertEqual(point.noteParts?.count ?? 0, mode == .always ? 2 : 0)
             XCTAssertTrue(point.toneParts?.contains { $0.pitch == "31" && $0.tone == "陰平" } == true)
         }
