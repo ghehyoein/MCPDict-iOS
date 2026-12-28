@@ -51,11 +51,12 @@ struct MapTonePattern: Codable, Equatable {
                         result[name + suffix] = Slot(row: row, column: column, qualifier: suffix)
                     }
                     if row != .single {
-                        for qualifier in ["上", "中", "下", "全", "次"] {
+                        for qualifier in ["上", "中", "下", "全", "次", "舒"] {
                             result[qualifier + name] = Slot(row: row, column: column, qualifier: qualifier)
                         }
                     }
                 }
+                result["隂" + heading] = Slot(row: .yin, column: column, qualifier: "")
             }
             return result
         }()

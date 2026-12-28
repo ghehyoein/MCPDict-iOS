@@ -32,6 +32,10 @@ final class MapTonePatternTests: XCTestCase {
         XCTAssertEqual(foot.map(\.value), ["43", "55", "—"])
         pattern.options.showExtras = false
         XCTAssertEqual(pattern.visibleTones.count, 8)
+        guard case let .count(count) = MapToneGrid(pattern: pattern, scale: .overview).layout else {
+            return XCTFail("Summary count missing")
+        }
+        XCTAssertEqual(count, 8)
         pattern.mode = .category
         pattern.highlight = "變調"
         XCTAssertEqual(pattern.visibleTones.map(\.pitch), ["43", "55"])
@@ -41,6 +45,20 @@ final class MapTonePatternTests: XCTestCase {
         XCTAssertTrue(pattern.visibleTones.isEmpty)
         let json = try JSONEncoder().encode(pattern)
         XCTAssertEqual(try JSONDecoder().decode(MapTonePattern.self, from: json), pattern)
+    }
+
+    func testUnlabelledTonesCannotMatchAnEmptyCategory() {
+        var pattern = MapTonePattern([MapTone(id: "7", name: "", pitch: "5")])
+        XCTAssertEqual(pattern.visibleTones.map(\.label), ["7"])
+        pattern.mode = .category
+        XCTAssertTrue(pattern.visibleTones.isEmpty)
+        pattern.mode = .grid
+        pattern.options.showExtras = false
+        XCTAssertTrue(pattern.visibleTones.isEmpty)
+        let classified = MapTonePattern([MapTone(id: "7", name: "隂入", pitch: "5"),
+                                         MapTone(id: "7a", name: "舒陰入", pitch: "3")])
+        XCTAssertEqual(classified.cells.map(\.name), ["隂入", "舒陰入"])
+        XCTAssertEqual(classified.cells.map(\.row), [.yin, .yin])
     }
 
     func testContourShapesAndSettings() {

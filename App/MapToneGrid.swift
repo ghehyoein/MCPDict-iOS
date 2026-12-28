@@ -15,11 +15,12 @@ enum MapToneScale: Equatable {
 extension MapTonePattern {
     var visibleTones: [Cell] {
         if mode == .category {
-            return (cells + extras).filter { $0.name == highlight }
+            guard !highlight.isEmpty else { return [] }
+            return cells.filter { $0.name == highlight } + extras.filter { $0.name == highlight }
         }
         // A second reading in a primary class must survive the extras toggle.
-        guard !options.showExtras, !cells.isEmpty else { return cells + extras }
-        return cells + extras.filter { $0.column >= 0 || (!highlight.isEmpty && $0.name == highlight) }
+        guard !options.showExtras else { return cells + extras }
+        return cells + extras.filter { $0.column >= 0 || (mode == .chart && !highlight.isEmpty && $0.name == highlight) }
     }
 
     func ink(_ item: Cell) -> UIColor {
@@ -89,7 +90,7 @@ struct MapToneGrid {
         var height: CGFloat
         var width: CGFloat
         if pattern.mode != .category && scale == .overview {
-            let count = pattern.cells.count + pattern.extras.count
+            let count = pattern.options.showExtras ? pattern.cells.count + pattern.extras.count : pattern.visibleTones.count
             layout = .count(count)
             height = 1.35
             width = 2.3

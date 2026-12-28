@@ -142,7 +142,7 @@ struct DialectMapView: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         if comparison != nil {
-                            Button(ui(showingPatterns ? "返回格局" : "返回漢字")) { changeComparison(nil) }
+                            Button(ui("返回漢字")) { changeComparison(nil) }
                                 .accessibilityIdentifier("returnFromToneMap")
                         } else if showingPatterns {
                             Button(ui("返回地圖")) { setPatterns(false) }
@@ -537,7 +537,7 @@ struct MapProjection {
                 if display.mode == .category {
                     point.reading = pitches?[name] ?? "—"
                 } else if pattern.cells.isEmpty {
-                    point.reading = pattern.summary.isEmpty ? "—" : pattern.summary
+                    point.reading = pattern.visibleTones.isEmpty ? "—" : pattern.summary
                 }
                 point.tonePattern = pattern
                 point.opensReading = true
