@@ -261,6 +261,22 @@ actor PhoneticSorter {
     }
 }
 
+// Keep the closures for the lazy blocks independent of SearchView state.
+// Each row is read from the exact immutable snapshot that supplied its offsets.
+struct PhoneticResults: View {
+    let output: PhoneticOutput
+
+    var body: some View {
+        ForEach(output.blocks) { block in
+            VStack(alignment: .leading, spacing: 20) {
+                ForEach(output.items[block.start..<block.end]) { item in
+                    PhoneticRow(item: item)
+                }
+            }
+        }
+    }
+}
+
 struct PhoneticRow: View {
     let item: PhoneticOutput.Item
     @EnvironmentObject private var model: AppModel
@@ -444,6 +460,6 @@ struct PhoneticIndex: UIViewRepresentable {
         table.accessibilityIdentifier = visible ? "phoneticIndex" : nil
         table.sectionIndexColor = AppAccent.uiColor
         context.coordinator.jump = jump
-        context.coordinator.update(groups, table: table)
+        if visible { context.coordinator.update(groups, table: table) }
     }
 }

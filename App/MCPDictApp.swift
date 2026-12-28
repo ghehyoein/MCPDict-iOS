@@ -684,7 +684,10 @@ struct SearchView: View {
                 output = try await sorter.output(groups: model.characterGroups(key.character), tables: model.availableTables, key: key)
             }
             guard !Task.isCancelled, key == phoneticKey else { return }
-            phonetics = output
+            // Menu transitions must not animate thousands of inserted List rows.
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { phonetics = output }
         } catch {
             if !Task.isCancelled && key == phoneticKey { phonetics = PhoneticOutput(key: key, failure: error.localizedDescription) }
         }
@@ -747,7 +750,11 @@ struct SearchView: View {
             .navigationTitle(ui("漢字音典"))
             .toolbar { ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Picker(ui("排列"), selection: $arrangement) {
+                    Picker(ui("排列"), selection: Binding(get: { arrangement }, set: { next in
+                        var transaction = Transaction(animation: nil)
+                        transaction.disablesAnimations = true
+                        withTransaction(transaction) { arrangement = next }
+                    })) {
                         ForEach(ResultArrangementSettings.choices, id: \.0) { value, title in Text(ui(title)).tag(value) }
                     }
                 } label: {
@@ -773,13 +780,7 @@ struct SearchView: View {
                                 else if let failure = phonetics.failure { Text(failure) }
                                 else if phonetics.items.isEmpty { Text(ui("沒有結果")) }
                                 else {
-                                    ForEach(phonetics.blocks) { block in
-                                        VStack(alignment: .leading, spacing: 20) {
-                                            ForEach(phonetics.items[block.start..<block.end]) { item in
-                                                PhoneticRow(item: item)
-                                            }
-                                        }
-                                    }
+                                    PhoneticResults(output: phonetics)
                                 }
                             } else if arrangement != "list" { DictionaryResultTable(languagesAsRows: arrangement == "horizontal", viewportHeight: viewport.height) }
                             else if hasCharacters { CharacterResultsView(current: current).id(model.resultRevision) }

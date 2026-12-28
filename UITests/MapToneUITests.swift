@@ -75,6 +75,7 @@ final class MapToneUITests: XCTestCase {
         XCTAssertTrue(done.waitForExistence(timeout: 10))
         done.tap()
         app.segmentedControls.buttons["調線"].tap()
+        XCTAssertTrue(app.buttons["mapCategoryAll"].waitForExistence(timeout: 15))
         waitForLabel(summary)
         app.segmentedControls.buttons["調類"].tap()
         waitForLabel("33")

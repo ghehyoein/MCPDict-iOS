@@ -88,7 +88,9 @@ struct ToneMapSettings: View {
         }
         // Commit once on dismissal, including an interactive swipe. Rebuilding
         // thousands of labels is unnecessary while adjusting the preview.
-        .onDisappear { storage = options.encoded }
+        .onDisappear {
+            if MapToneOptions.load(storage) != options { storage = options.encoded }
+        }
     }
 
     private func swatch(_ title: String, _ color: UIColor, save: @escaping (String) -> Void) -> some View {
@@ -118,6 +120,10 @@ struct ToneMapStrip: View {
     let select: (String) -> Void
     let open: () -> Void
 
+    private func target(_ name: String) -> String {
+        name.isEmpty ? "mapCategory-all" : "mapCategory-name-" + name
+    }
+
     var body: some View {
         HStack(spacing: 4) {
             if categories.isEmpty {
@@ -137,11 +143,23 @@ struct ToneMapStrip: View {
                                         .frame(minHeight: 42).contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
-                                .accessibilityIdentifier("mapCategory-" + name).id(name)
+                                .accessibilityIdentifier(name.isEmpty ? "mapCategoryAll" : "mapCategory-" + name)
+                                .id(target(name))
                             }
                         }.padding(.leading)
-                    }.fixedSize(horizontal: false, vertical: true)
-                    .onChange(of: current, initial: true) { proxy.scrollTo(current, anchor: .center) }
+                    }.frame(height: 44)
+                    // The default choice is already visible. Avoid asking the scroll
+                    // view to re-layout while it is being inserted by the picker.
+                    .task(id: current) {
+                        guard !current.isEmpty, current != categories.first else { return }
+                        await Task.yield()
+                        if !Task.isCancelled { proxy.scrollTo(target(current), anchor: .center) }
+                    }
+                    .onChange(of: current) { _, value in
+                        if value.isEmpty || value == categories.first {
+                            proxy.scrollTo(target(value), anchor: .leading)
+                        }
+                    }
                 }
                 Button(action: open) {
                     Image(systemName: "list.bullet").frame(width: 42, height: 42).contentShape(Rectangle())
