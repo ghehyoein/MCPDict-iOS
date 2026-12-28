@@ -59,8 +59,8 @@ struct NativeDialectMap: UIViewRepresentable {
         private var pendingKey: LayoutRequest?
         private var requestedFit = 0
         private var savedCamera: MKMapCamera?
-        private var compact = false
-        private var hasGrids = false
+        private var gridScale = MapToneScale.full
+        private var scalesGrids = false
 
         func setPatternSession(_ enabled: Bool, on map: MKMapView) {
             if enabled, savedCamera == nil {
@@ -71,10 +71,10 @@ struct NativeDialectMap: UIViewRepresentable {
             }
         }
 
-        private func useCompactGrid(_ map: MKMapView) -> Bool {
-            guard hasGrids, points.count > 6, map.bounds.width > 0 else { return false }
+        private func scaleForGrids(_ map: MKMapView) -> MapToneScale {
+            guard scalesGrids, map.bounds.width > 0 else { return .full }
             let meters = map.visibleMapRect.width * MKMetersPerMapPointAtLatitude(map.centerCoordinate.latitude)
-            return meters > (compact ? 450_000 : 500_000)
+            return gridScale.adjusted(metersPerPoint: meters / Double(map.bounds.width), points: points.count)
         }
 
         private func configure(_ view: LabelAnnotationView, point: DialectPoint) {
@@ -84,7 +84,8 @@ struct NativeDialectMap: UIViewRepresentable {
             // stay registered and become available as the map is enlarged.
             view.displayPriority = point.tonePattern == nil ? .required : .defaultHigh
             let id = point.id
-            view.configure(point, fontSize: readingSize, labelSize: fontSize, compact: compact) { [weak self] in
+            view.configure(point, fontSize: readingSize, labelSize: fontSize,
+                           compact: gridScale == .compact, overview: gridScale == .overview) { [weak self] in
                 self?.choose(id)
             }
         }
@@ -143,9 +144,9 @@ struct NativeDialectMap: UIViewRepresentable {
         }
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             mapViewDidChangeVisibleRegion(mapView)
-            let next = useCompactGrid(mapView)
-            if next != compact {
-                compact = next
+            let next = scaleForGrids(mapView)
+            if next != gridScale {
+                gridScale = next
                 for case let annotation as PointAnnotation in mapView.annotations where annotation.point.tonePattern != nil {
                     if let view = mapView.view(for: annotation) as? LabelAnnotationView {
                         configure(view, point: annotation.point)
@@ -174,7 +175,7 @@ struct NativeDialectMap: UIViewRepresentable {
             let fontChanged = self.fontSize != fontSize || self.readingSize != readingSize || renderedGlyph != glyph
             let contentChanged = revision.map { $0 != self.revision } ?? (self.points != points)
             if let key, points.count > 1000, map.window != nil, (contentChanged || fontChanged),
-               points.contains(where: { !$0.reading.isEmpty }) {
+               points.contains(where: { $0.tonePattern == nil && !$0.reading.isEmpty }) {
                 let cache = layouts
                 pendingKey = key
                 pending = Task { @MainActor [weak self, weak map] in
@@ -201,10 +202,10 @@ struct NativeDialectMap: UIViewRepresentable {
                 self.fontSize = fontSize; self.readingSize = readingSize
                 let densityChanged = (self.points.count > 1000) != (points.count > 1000)
                 self.points = points; self.revision = revision
-                hasGrids = points.contains { $0.tonePattern != nil }
-                let nextCompact = useCompactGrid(map)
-                let gridSizeChanged = nextCompact != compact
-                compact = nextCompact
+                scalesGrids = points.contains { $0.tonePattern?.options.autoScale == true }
+                let nextScale = scaleForGrids(map)
+                let gridSizeChanged = nextScale != gridScale
+                gridScale = nextScale
                 let wanted = Dictionary(uniqueKeysWithValues: points.map { ($0.id, $0) })
                 var retained = Set<String>()
                 var removed = [PointAnnotation]()
@@ -493,7 +494,7 @@ private final class MapLayoutCache: @unchecked Sendable {
                         guard !Task.isCancelled else { return }
                         let point = points[i]
                         // Stacked tones draw image attachments on the main thread.
-                        guard !point.reading.isEmpty, point.toneParts?.contains(where: { $0.stacked }) != true else { continue }
+                        guard point.tonePattern == nil, !point.reading.isEmpty, point.toneParts?.contains(where: { $0.stacked }) != true else { continue }
                         autoreleasepool { _ = self.layout(point, size: size, glyph: glyph) }
                     }
                 }
@@ -620,7 +621,8 @@ final class LabelAnnotationView: MKAnnotationView {
     private func updateAccessibility() {
         let name: Any = button.map { $0 as Any } ?? nameElement
         let reading: Any = readingView.map { $0 as Any } ?? readingElement
-        accessibilityElements = readingFrame.isEmpty ? [name] : [reading, name]
+        if nameFrame.isEmpty { accessibilityElements = [reading] }
+        else { accessibilityElements = readingFrame.isEmpty ? [name] : [reading, name] }
         var parent = superview
         while let view = parent {
             if let map = view as? CachedAccessibilityMapView { map.invalidateAccessibilitySnapshot(); break }
@@ -683,7 +685,7 @@ final class LabelAnnotationView: MKAnnotationView {
             let text = readingText
             if let hit = text.hitTest(convert(point, to: text), with: event) { return hit }
         }
-        guard nameFrame.contains(point) else { return nil }
+        guard !nameFrame.isEmpty, nameFrame.contains(point) else { return nil }
         let name = nameButton
         return name.hitTest(convert(point, to: name), with: event)
     }
@@ -702,14 +704,17 @@ final class LabelAnnotationView: MKAnnotationView {
         button?.removeFromSuperview(); button = nil; buttonGradient = nil
         nameCanvas.isHidden = !drawingActive; readingCanvas?.isHidden = !drawingActive; updateAccessibility()
     }
-    func configure(_ point: DialectPoint, fontSize: Double, labelSize: Double = 16, compact: Bool = false, choose: @escaping () -> Void) {
+    func configure(_ point: DialectPoint, fontSize: Double, labelSize: Double = 16,
+                   compact: Bool = false, overview: Bool = false, choose: @escaping () -> Void) {
         self.choose = choose
         let glyph = GlyphStandard.current.rawValue
-        let extra = point.tonePattern?.extraCount ?? 0
-        let titleText = extra > 0 ? point.name + "  +\(extra)" : point.name
+        let showName = point.tonePattern?.options.showNames ?? true
+        let titleText = showName ? point.name : ""
         let labelKey = titleText + "|" + String(labelSize) + "|" + glyph
         var changed = grid != nil || point.tonePattern != nil
-        grid = point.tonePattern.map { MapToneGrid(pattern: $0, fontSize: fontSize, compact: compact) }
+        grid = point.tonePattern.map {
+            MapToneGrid(pattern: $0, scale: overview ? .overview : (compact ? .compact : .full))
+        }
         nameElement.accessibilityLabel = point.name
         nameElement.accessibilityIdentifier = "map-name-" + point.id
         if glyphLabelKey != labelKey {
@@ -733,7 +738,7 @@ final class LabelAnnotationView: MKAnnotationView {
         previousNotes = point.noteParts
         previousPitch = point.comparisonPitch
         contour = point.comparisonPitch.map(MapTone.levels) ?? []
-        if point.reading.isEmpty {
+        if grid != nil || point.reading.isEmpty {
             readingTap = nil
             if previousReading != nil { changed = true }
             previousReading = nil; previousParts = nil
@@ -758,11 +763,14 @@ final class LabelAnnotationView: MKAnnotationView {
             previousReading = point.reading; previousParts = point.toneParts; previousFontSize = fontSize; previousGlyph = glyph
             changed = true
         }
-        readingElement.accessibilityLabel = point.tonePattern?.summary ?? point.reading
+        let readingLabel = point.tonePattern?.mode == .category ? point.reading : (point.tonePattern?.summary ?? point.reading)
+        let label = readingLabel.isEmpty ? "—" : readingLabel
+        readingElement.accessibilityLabel = showName ? label : point.name + " · " + label
         readingElement.accessibilityIdentifier = "map-reading-" + point.id
         readingView?.accessibilityLabel = point.reading; readingView?.accessibilityIdentifier = readingElement.accessibilityIdentifier
         let nameSize = nameText.size()
-        let nameWidth = nameSize.width + 12, nameHeight = max(nameSize.height, CGFloat(labelSize) * 1.4)
+        let nameWidth = showName ? nameSize.width + 12 : 0
+        let nameHeight = showName ? max(nameSize.height, CGFloat(labelSize) * 1.4) : 0
         let graphWidth: CGFloat = contour.isEmpty ? 0 : min(42, ceil(cachedReadingRect.height) * 1.65) + 7
         let readingWidth = grid?.size.width ?? (point.reading.isEmpty ? 0 : min(268, ceil(cachedReadingRect.width) + 8 + graphWidth))
         let readingHeight = grid?.size.height ?? (point.reading.isEmpty ? 0 : min(180, ceil(cachedReadingRect.height) + 8))

@@ -218,7 +218,7 @@ struct DictionaryResultTable: View {
         let readings = index.cells[language]?[character] ?? []
         return VStack(alignment: .leading, spacing: 6) {
             if readings.isEmpty { Text("—").foregroundStyle(.secondary) }
-            ForEach(readings) { reading in
+            ForEach(readings, id: \.self) { reading in
                 HStack(alignment: .top) {
                     DictionaryReadingActions(reading: reading)
                     FavoriteButton(reading: reading)

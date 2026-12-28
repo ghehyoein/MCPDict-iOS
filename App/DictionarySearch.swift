@@ -95,7 +95,8 @@ struct PreparedDictionarySearch {
         }
         try Task.checkCancellation()
         let ranks = cachedRanks ?? ResultOrdering.ranks(tables, namespace: "dictionary")
-        let sorted = ResultOrdering.sorted(matches, ranks: ranks)
+        let readings = DictionaryPronunciations.expanded(matches, pronunciationQuery: mode == .pronunciation ? input : nil)
+        let sorted = ResultOrdering.sorted(readings, ranks: ranks)
         let rows = previous.isEmpty ? sorted : previous + sorted
         try Task.checkCancellation()
         return Self(rows: rows, ranks: ranks, characters: choices, groups: mode == .pronunciation ? [:] : CharacterResults.index(rows),

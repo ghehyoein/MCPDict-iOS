@@ -136,12 +136,63 @@ extension MapToneTests {
                                        colorGrouping: .atlas, colors: ["甲": "#007788"],
                                        toneStyle: "hidden", pitchStyle: "hidden")
         for style in MapToneStyle.allCases {
-            let points = try projection.project(names, patterns: index.patterns, style: style)
+            var options = MapToneOptions()
+            options.showValues = style != .curves
+            options.showCurves = style != .numbers
+            let points = try projection.project(names, patterns: index.patterns, options: options)
             XCTAssertEqual(points.map(\.reading), ["", "甲調 51-42", "—"])
             XCTAssertEqual(points[0].tonePattern?.style, style)
             XCTAssertEqual(points[0].color, "#007788")
             XCTAssertTrue(points.allSatisfy { $0.opensReading == true })
         }
+    }
+
+    func testOldSettingsMigrateOnceWithoutResettingCustomColors() throws {
+        let suite = "mcpdict-test-" + UUID().uuidString
+        let storage = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { storage.removePersistentDomain(forName: suite) }
+        storage.set("隱藏", forKey: "mapCharacterNotes")
+        storage.set("調線", forKey: "mapTonePatternStyle")
+        ToneMapDisplay.migrate(storage)
+        XCTAssertEqual(MapNoteMode.allCases, [.onTap, .always])
+        XCTAssertEqual(storage.string(forKey: "mapCharacterNotes"), "按點查看")
+        XCTAssertNil(storage.object(forKey: "mapTonePatternStyle"))
+        var options = MapToneOptions.load(try XCTUnwrap(storage.string(forKey: MapToneOptions.key)))
+        XCTAssertFalse(options.showValues)
+        XCTAssertTrue(options.showCurves)
+        options.yinHex = "#00AABB"
+        storage.set(options.encoded, forKey: MapToneOptions.key)
+        storage.set("始終顯示", forKey: "mapCharacterNotes")
+        ToneMapDisplay.migrate(storage)
+        XCTAssertEqual(storage.string(forKey: "mapCharacterNotes"), "始終顯示")
+        XCTAssertEqual(MapToneOptions.load(storage.string(forKey: MapToneOptions.key) ?? ""), options)
+    }
+
+    func testCategoryRetainsMultipleValuesAndFallbackAfterPointSelectionChanges() throws {
+        let tables = ["甲": table("甲", tones: #"{"1":["55","","","陰平",""],"2":["31","","","陰平",""]}"#),
+                      "乙": table("乙", tones: #"{"1":["51-42","","","甲調",""]}"#),
+                      "丙": table("丙", tones: "missing")]
+        let names = ["乙", "甲", "丙"]
+        let index = try MapToneIndex(names: names, tables: tables, includePatterns: true)
+        XCTAssertTrue(index.includesPatterns)
+        XCTAssertEqual(index.categories, ["陰平", "甲調"])
+        let projection = MapProjection(group: [:], mode: .character, tableByName: tables,
+                                       colorGrouping: .atlas, colors: [:], toneStyle: "hidden", pitchStyle: "hidden")
+        var display = ToneMapDisplay(mode: .category, focus: "舊調")
+        display.focus = display.selection(in: index.categories)
+        XCTAssertEqual(display.focus, "陰平")
+        XCTAssertEqual(display.selection(in: ["甲調"]), "甲調")
+        XCTAssertEqual(display.selection(in: []), "")
+        let points = try projection.project(names, pitches: index.values(for: display.focus),
+                                            patterns: index.patterns, display: display)
+        XCTAssertEqual(points.map(\.reading), ["—", "55 / 31", "—"])
+        XCTAssertTrue(points.allSatisfy { $0.tonePattern?.mode == .category && $0.opensReading == true })
+        display.mode = .chart
+        XCTAssertEqual(display.selection(in: ["甲調"]), "")
+        let charts = try projection.project(names, patterns: index.patterns, display: display)
+        XCTAssertEqual(charts[1].tonePattern?.highlight, "陰平")
+        XCTAssertEqual(charts[1].tonePattern?.mode, .chart)
+        XCTAssertEqual(index.patterns["甲"]?.mode, .grid)
     }
 
     @MainActor func testGridTapAndReuseBetweenReadingAndGrid() throws {

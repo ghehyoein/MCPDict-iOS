@@ -1932,3 +1932,102 @@ Choose a character
 
 [命中 {0} 個語言點]
 {0} matches
+
+[格局]
+Grid
+
+[調類]
+Tone category
+
+[平調]
+Level
+
+[升調]
+Rising
+
+[降調]
+Falling
+
+[降升調]
+Dipping
+
+[升降調]
+Peaking
+
+[其他]
+Other
+
+[對照]
+Compare
+
+[加入對照]
+Add to comparison
+
+[點按地圖上的語言點加入對照]
+Tap a language point on the map to add it to the comparison.
+
+[固定為參照]
+Pin as reference
+
+[取消固定]
+Unpin
+
+[向左移]
+Move left
+
+[向右移]
+Move right
+
+[移出對照]
+Remove from comparison
+
+[匯出 CSV]
+Export CSV
+
+[匯出圖片]
+Export image
+
+[顯示調值]
+Show tone values
+
+[顯示調線]
+Show tone contours
+
+[顯示調類名稱]
+Show tone category names
+
+[顯示語言點名稱]
+Show language point names
+
+[顯示其他調類]
+Show additional tone categories
+
+[自動適應地圖縮放]
+Adjust detail with map zoom
+
+[聲調格局字號]
+Tone pattern text size
+
+[陰陽配色]
+Yin and yang colors
+
+[陰調]
+Yin
+
+[陽調]
+Yang
+
+[調型配色]
+Tone contour colors
+
+[按調型配色]
+Color by contour
+
+[點選調類以突出調線]
+Tap a category to highlight its contour
+
+[調整對照表高度]
+Adjust comparison table height
+
+[聲調格局設定]
+Tone pattern settings

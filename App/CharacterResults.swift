@@ -64,7 +64,7 @@ struct CharacterResultsView: View {
                 HStack(alignment: .top, spacing: 12) {
                     Button { model.tableDetail = model.table(named: group.language) } label: { LanguageBadge(name: group.language, table: model.table(named: group.language), grouping: palette == "atlas" ? .atlas : .dictionary) }.buttonStyle(.plain)
                     LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(group.readings) { reading in
+                        ForEach(group.readings, id: \.self) { reading in
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack { FavoriteButton(reading: reading); PronunciationView(raw: reading.pronunciation, table: model.table(named: reading.language), wrapReadings: true, showsPlayback: true).font(.title3).contentShape(Rectangle()).textSelection(.enabled).accessibilityIdentifier("dictionary-reading-" + reading.language); DictionaryReadingActions(reading: reading) }
                                 if !reading.displayNote.isEmpty { SystemText(reading.displayNote, color: .secondaryLabel).font(.subheadline) }

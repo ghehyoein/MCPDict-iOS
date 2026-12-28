@@ -34,6 +34,59 @@ struct PhoneticOutput {
     var failure: String?
 }
 
+// Front to back in the IPA chart. Strip tie bars, aspiration and other
+// modifiers for ranking only. The original, distinct IPA headings survive.
+enum InitialPlace: Int {
+    case zero, bilabial, labiodental, linguolabial, dental, alveolar, postalveolar,
+         retroflex, alveolopalatal, palatal, velar, uvular, pharyngeal, glottal,
+         other, unidentified
+
+    static func of(_ title: String) -> Self {
+        // UIKit preserves the first and last labels when it compresses the
+        // section index. Put the zero onset at the first addressable stop.
+        if title == "∅" { return .zero }
+        if title == "未識別" || title == "—" { return .unidentified }
+        var base = ""
+        onset: for ch in title.decomposedStringWithCanonicalMapping.unicodeScalars {
+            switch ch {
+            case " ", "·": break onset
+            case "\u{032A}": return .dental
+            case "\u{033C}": return .linguolabial
+            default:
+                switch ch.properties.generalCategory {
+                case .nonspacingMark, .spacingMark, .enclosingMark, .modifierLetter: continue
+                default: base.unicodeScalars.append(ch)
+                }
+            }
+        }
+        switch base.first {
+        case "p", "b":
+            return base.hasPrefix("pf") || base.hasPrefix("bv") ? .labiodental : .bilabial
+        case "m", "ɸ", "β", "ɓ", "ʙ": return .bilabial
+        case "f", "v", "ɱ", "ʋ", "ⱱ": return .labiodental
+        case "θ", "ð", "ǀ": return .dental
+        case "t", "d":
+            switch base.dropFirst().first {
+            case "θ", "ð": return .dental
+            case "ʃ", "ʒ": return .postalveolar
+            case "ʂ", "ʐ", "ɹ", "ɻ": return .retroflex
+            case "ɕ", "ʑ": return .alveolopalatal
+            default: return .alveolar
+            }
+        case "s", "z", "ʦ", "ʣ", "n", "l", "r", "ɾ", "ɹ", "ɬ", "ɮ", "ɗ", "ǃ", "ǁ": return .alveolar
+        case "ʃ", "ʒ", "ʧ", "ʤ": return .postalveolar
+        case "ʈ", "ɖ", "ʂ", "ʐ", "ɳ", "ɭ", "ɻ", "ɽ", "ᶑ": return .retroflex
+        case "ɕ", "ʑ", "ʨ", "ʥ", "ȵ", "ȶ", "ȡ", "ȴ": return .alveolopalatal
+        case "c", "ɟ", "ç", "ʝ", "ɲ", "ʎ", "ʄ", "j", "ɥ", "ǂ": return .palatal
+        case "k", "g", "ɡ", "ŋ", "x", "ɣ", "ɰ", "ɫ", "ɠ", "w", "ʍ": return .velar
+        case "q", "ɢ", "ɴ", "χ", "ʁ", "ʀ", "ʛ": return .uvular
+        case "ħ", "ʕ", "ʡ", "ʜ", "ʢ": return .pharyngeal
+        case "ʔ", "h", "ɦ": return .glottal
+        default: return .other
+        }
+    }
+}
+
 // One bounded cache for the current result. Switching between initial and final
 // reuses the same syllable analysis. No JS or sorting on the main actor.
 actor PhoneticSorter {
@@ -137,16 +190,13 @@ actor PhoneticSorter {
                     }
                     configurationIDs[row.language] = configuration
                 }
-                let multiple = row.pronunciation.contains("\t")
-                for part in multiple ? row.pronunciation.components(separatedBy: "\t") : [row.pronunciation] {
-                    let parse = ParseKey(configuration: configuration, sound: part)
+                for reading in DictionaryPronunciations.alternatives(of: row) ?? [row] {
+                    let parse = ParseKey(configuration: configuration, sound: reading.pronunciation)
                     let index = positions[parse] ?? unique.count
                     if index == unique.count {
                         positions[parse] = index
                         unique.append(parse)
                     }
-                    let reading = multiple ? Reading(id: row.id, characters: row.characters, language: row.language,
-                                                      pronunciation: part, note: row.note) : row
                     expanded.append((reading, index))
                 }
             }
@@ -185,7 +235,15 @@ actor PhoneticSorter {
             let bucket = Bucket(title: key.initial ? match.group : match.final, base: match.base, tone: match.tone)
             groups[bucket, default: []].append(index)
         }
-        let keys = groups.keys.sorted { ($0.title, $0.base, $0.tone) < ($1.title, $1.base, $1.tone) }
+        // Rank only distinct headings. Keep base and tone as the secondary
+        // order, and preserve source order within each bucket.
+        let sections = Dictionary(grouping: groups.keys, by: \.title)
+        let headings = sections.keys.map { title in
+            (key.initial ? InitialPlace.of(title).rawValue : 0, title)
+        }.sorted { $0 < $1 }
+        let keys = headings.flatMap { _, title in
+            (sections[title] ?? []).sorted { ($0.base, $0.tone) < ($1.base, $1.tone) }
+        }
         var result = [PhoneticOutput.Item]()
         result.reserveCapacity(expanded.count)
         var previous: String?

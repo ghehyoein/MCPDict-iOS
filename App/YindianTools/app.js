@@ -904,8 +904,22 @@
       if (SYLLABIC_MARKS.has(ch)) { onsetEnd = previousBase; break; }
       if (!/\p{M}/u.test(ch)) previousBase = i;
     }
+    if (onsetEnd < 0 && options.arrangement) {
+      // Some dialect tables use a glide as the entire nucleus (tsɥ, tɕɥ),
+      // a local vowel symbol (ǝ, μ), or a syllabic nasal without the mark.
+      onsetEnd = codepoints.findIndex(ch => GLIDES.has(ch) || ch === 'ǝ' || ch === 'μ');
+      if (onsetEnd < 0) {
+        const nasal = parseBase.match(/[mŋnɲɳɴ][\p{M}ːˑ\x60]*ʔ?$/u);
+        if (nasal) onsetEnd = codepoints.length - Array.from(nasal[0]).length;
+      }
+    }
     if (onsetEnd < 0) {
       const syllabic = /^[mŋnɲɳɴlrɹɻʋvβzʐʑɣʁ]+[̩̍̃ːˑ]*$/u.test(parseBase);
+      // A bare obstruent or click in the source is a usable initial, but
+      // supplies no vowel. Do not invent one or guess from arbitrary text.
+      if (options.arrangement && !syllabic && /^(?:[td][sʃʂɕzʒʐʑ]|[pbtdʈɖcɟkɡgqɢʔǀǁǂǃɸfθsʃʂɕçxχħhðʒʑɦ])[\p{M}ʰʷʲ]*$/u.test(parseBase)) {
+        return { original, base: cleanBase, initial: cleanBase, final: '∅', tone };
+      }
       return { original, base: cleanBase, initial: syllabic ? '∅' : '未識別', final: cleanBase, tone };
     }
     if (options.glidesAsFinal !== false) {
@@ -1408,7 +1422,7 @@
     return new Promise((resolve) => setTimeout(resolve, 0));
   }
   // Analyze source transcriptions independently of the user's display preferences.
-  function analysisParts(reading, dialect, glides = true) {
+  function analysisParts(reading, dialect, glides = true, {arrangement = false} = {}) {
     let canonical = reading.replace(/\{[^}]*\}|〚[^〛]*〛|\([^)]*\)/gu, '').trim();
     if (dialect.formatKey && typeof readingFormat === 'function') {
       const option = dialect.formatKey === 'mc_display' ? '109' : dialect.formatKey === 'zyyy_display' ? '4' : '0';
@@ -1423,7 +1437,7 @@
         raw = raw.slice(0, -1);
       }
       if (Array.from(raw).some(ch => /\p{L}/u.test(ch) || VOWELS.has(ch))) {
-        parts.push(decomposeModern(raw, dialect, {glidesAsFinal: glides}));
+        parts.push(decomposeModern(raw, dialect, {glidesAsFinal: glides, arrangement}));
       }
     }
     return parts;
@@ -1447,7 +1461,7 @@
       const byName = new Map(dialects.map(d => [d.shortName, d]));
       return input.rows.flatMap((row, index) => {
         const dialect = byName.get(row.language);
-        const parts = analysisParts(row.reading, dialect);
+        const parts = analysisParts(row.reading, dialect, true, {arrangement: true});
         if (!parts.length) return [{index, group: '—', final: '—', base: row.reading, tone: ''}];
         return [{
           index,

@@ -37,7 +37,14 @@ struct DialectMapView: View {
         if showingPatterns { return ui("聲調格局") }
         return ui("語言地圖")
     }
-    @AppStorage("mapTonePatternStyle") private var patternStyle: MapToneStyle = .both
+    @AppStorage(MapToneOptions.key) private var toneSettings = ""
+    @State private var pattern = ToneMapDisplay()
+    @State private var editingTones = false
+    @State private var comparingPoints = false
+    @State private var comparisonNames = [String]()
+    @State private var referenceName: String?
+    private var toneCategories: [String] { toneIndex?.categories ?? [] }
+    private var patternFocus: String { pattern.selection(in: toneCategories) }
     @State private var toneIndex: MapToneIndex?
     @State private var result: MapSearchResult?
     @State private var generation = 0
@@ -81,8 +88,10 @@ struct DialectMapView: View {
         let token = projection
         let group = result?.groups[activeCharacter] ?? [:]
         let key = selector.kind.rawValue + ":" + selector.grouping.rawValue
-        let pattern = showingPatterns ? patternStyle : nil
-        let selected = pattern != nil || result == nil ? names : submittedNames
+        let exploring = showingPatterns
+        let display = pattern
+        let options = exploring ? MapToneOptions.load(toneSettings) : MapToneOptions()
+        let selected = exploring || result == nil ? names : submittedNames
         let ranking = orderingKey == key ? cachedRanks : nil
         let previous = orderedNames
         let tables = self.tables
@@ -100,15 +109,19 @@ struct DialectMapView: View {
                 ordered = selected.sorted { (ranks[$0] ?? Int.max) < (ranks[$1] ?? Int.max) }
             } else { ordered = order.filter { selected.contains($0) } }
             var tones: MapToneIndex?
-            if category != nil || pattern != nil {
-                if let cachedTones, cachedTones.names == ordered {
+            if category != nil || exploring {
+                if let cachedTones, cachedTones.names == ordered, cachedTones.includesPatterns == exploring {
                     tones = cachedTones
                 } else {
-                    tones = try MapToneIndex(names: ordered, tables: input.tableByName, includePatterns: pattern != nil)
+                    tones = try MapToneIndex(names: ordered, tables: input.tableByName, includePatterns: exploring)
                 }
             }
-            let pitches = category.flatMap { tones?.values(for: $0) }
-            let projected = try input.project(ordered, pitches: pitches, patterns: tones?.patterns, style: pattern)
+            var resolved = display
+            resolved.focus = display.selection(in: tones?.categories ?? [])
+            let selectedClass: String? = exploring && resolved.mode == .category ? resolved.focus : category
+            let pitches = selectedClass.flatMap { tones?.values(for: $0) }
+            let projected = try input.project(ordered, pitches: pitches, patterns: exploring ? tones?.patterns : nil,
+                                              display: resolved, options: options)
             return (ranks, order, projected, tones)
         }
         let built = await withTaskCancellationHandler {
@@ -139,7 +152,12 @@ struct DialectMapView: View {
                     if !words { mapToolbar }
                 }
                 .sheet(item: $readingContext) { context in
-                    MapReadingSheet(context: context) { changeComparison($0) }
+                    if showingPatterns {
+                        MapReadingSheet(context: context, compare: { showCategory($0.current) },
+                                        addToComparison: { addPoint(context.table.name) })
+                    } else {
+                        MapReadingSheet(context: context, compare: { changeComparison($0) })
+                    }
                 }
                 .sheet(isPresented: $choosingCharacter) {
                     MapCharacterSheet(choices: result?.choices ?? [], active: activeCharacter) { value in
@@ -148,9 +166,12 @@ struct DialectMapView: View {
                     }
                 }
                 .sheet(isPresented: $choosingTone) {
-                    MapCategorySheet(categories: toneIndex?.categories ?? []) { selection in
-                        changeComparison(selection)
+                    MapCategorySheet(categories: toneCategories) { selection in
+                        pattern.focus = selection.current
                     }
+                }
+                .sheet(isPresented: $editingTones) {
+                    ToneMapSettings(storage: $toneSettings)
                 }
                 .task { await model.start(); if model.catalog == nil { await model.loadCatalog() } }
                 .onChange(of: model.installed?.databaseFile) { _, _ in resetResults() }
@@ -163,9 +184,7 @@ struct DialectMapView: View {
                 if let comparison {
                     toneControls(comparison)
                 } else if showingPatterns {
-                    Picker(ui("聲調格局"), selection: $patternStyle) {
-                        ForEach(MapToneStyle.allCases, id: \.self) { Text(ui($0.rawValue)).tag($0) }
-                    }.pickerStyle(.segmented).padding(.horizontal)
+                    patternControls
                     selectionRow
                 } else {
                     LookupModes(mode: $mode).padding(.horizontal)
@@ -188,9 +207,16 @@ struct DialectMapView: View {
         .onChange(of: words) { _, _ in menuOpen = false; inputFocused = false }
         .onChange(of: model.mapHandoff?.id) { _, _ in receiveHandoff() }
         .onChange(of: model.tableRevision) { _, _ in rebuildMapTables() }
-        .onChange(of: names) { _, _ in if result == nil || showingPatterns { rebuildPoints() } }
+        .onChange(of: names) { _, current in
+            if showingPatterns {
+                comparisonNames.removeAll { !current.contains($0) }
+                if let referenceName, !current.contains(referenceName) { self.referenceName = nil }
+            }
+            if result == nil || showingPatterns { rebuildPoints() }
+        }
         .task(id: projection) { await projectPoints() }
-        .onChange(of: patternStyle) { _, _ in if showingPatterns { rebuildPoints() } }
+        .onChange(of: pattern) { _, _ in if showingPatterns { rebuildPoints() } }
+        .onChange(of: toneSettings) { _, _ in if showingPatterns { rebuildPoints() } }
         .onChange(of: noteMode) { old, new in
             if result?.mode == .character && (old == .always || new == .always) { rebuildPoints() }
         }
@@ -203,6 +229,12 @@ struct DialectMapView: View {
         .onChange(of: colorScheme) { _, _ in recolorPoints() }
         .onChange(of: customPalette.colors) { _, _ in recolorPoints() }
     }
+    private var patternControls: some View {
+        Picker(ui("聲調格局"), selection: $pattern.mode) {
+            ForEach(MapToneMode.allCases, id: \.self) { Text(ui($0.rawValue)).tag($0) }
+        }.pickerStyle(.segmented).padding(.horizontal)
+    }
+
     private var selectionRow: some View {
         HStack(spacing: 10) {
             Button { menuOpen.toggle() } label: {
@@ -220,15 +252,14 @@ struct DialectMapView: View {
                 .accessibilityIdentifier(menuOpen ? "" : "mapLanguageSelection")
             if showingPatterns {
                 Button {
-                    choosingTone = true
+                    comparingPoints.toggle()
                 } label: {
-                    HStack(spacing: 3) {
-                        Text(ui("按調類比較"))
-                        Image(systemName: "chevron.up.chevron.down").font(.caption)
-                    }
+                    Label(ui("對照"), systemImage: "rectangle.split.3x1")
+                        .padding(.vertical, 4).padding(.horizontal, 9)
+                        .background(AppAccent.color.opacity(comparingPoints ? 0.15 : 0), in: Capsule())
                 }
-                .disabled(toneIndex?.categories.isEmpty != false)
-                .accessibilityIdentifier("mapCompareClasses")
+                .accessibilityAddTraits(comparingPoints ? .isSelected : [])
+                .accessibilityIdentifier("mapComparePoints")
             } else if (result?.mode ?? mode) == .character {
                 Menu {
                     Picker(ui("註釋"), selection: $noteMode) {
@@ -282,7 +313,28 @@ struct DialectMapView: View {
         }
     }
 
+    private func showCategory(_ name: String) {
+        guard !name.isEmpty else { return }
+        pattern = ToneMapDisplay(mode: .category, focus: name)
+    }
+
+    private func addPoint(_ name: String) {
+        guard names.contains(name) else { return }
+        if !comparisonNames.contains(name) { comparisonNames.append(name) }
+        comparingPoints = true
+    }
+
+    private func clearPatternSession() {
+        pattern = ToneMapDisplay()
+        comparingPoints = false
+        comparisonNames.removeAll()
+        referenceName = nil
+        choosingTone = false
+        editingTones = false
+    }
+
     private func setPatterns(_ enabled: Bool) {
+        clearPatternSession()
         showingPatterns = enabled
         needsFit = false
         toneIndex = nil
@@ -299,12 +351,14 @@ struct DialectMapView: View {
 
     private func inspectReading(_ name: String) {
         guard let table = tableByName[name], !querying else { return }
-        let comparing = comparison?.current
         if showingPatterns {
-            readingContext = MapReadingContext(table: table, character: comparing ?? ui("聲調格局"),
-                                               lines: [], comparing: comparing)
+            if comparingPoints { addPoint(name); return }
+            let category = patternFocus
+            readingContext = MapReadingContext(table: table, character: category.isEmpty ? ui("聲調格局") : category,
+                                               lines: [], comparing: category.isEmpty ? nil : category)
             return
         }
+        let comparing = comparison?.current
         guard let result, result.mode == .character else { return }
         let lines = comparing == nil ? result.groups[activeCharacter]?[name] ?? [] : []
         guard comparing != nil || !lines.isEmpty else { return }
@@ -324,18 +378,26 @@ struct DialectMapView: View {
                 Text(comparison.current + " · " + ui("\(points.count) 個語言點"))
                     .font(.caption).foregroundStyle(.secondary)
             } else if showingPatterns {
-                HStack(spacing: 10) {
-                    Text(ui("上排陰")).foregroundStyle(Color(uiColor: MapToneGrid.yin))
-                    Text(ui("下排陽")).foregroundStyle(Color(uiColor: MapToneGrid.yang))
-                    Text(ui("居中未分陰陽"))
-                    Text(ui("＋ 其他調類"))
-                }.font(.caption).lineLimit(1).minimumScaleFactor(0.75).padding(.horizontal, 8)
+                if pattern.mode != .grid {
+                    ToneMapStrip(categories: toneCategories, current: patternFocus, allowAll: pattern.mode == .chart,
+                                 select: { pattern.focus = $0 }, open: { choosingTone = true })
+                }
+                ToneMapLegend(mode: pattern.mode, options: MapToneOptions.load(toneSettings))
             }
             NativeDialectMap(points: points, fit: fit, revision: pointsRevision, fontSize: min(25, max(5, mapSize)), readingSize: readingSize, mapStyle: baseMapStyle, showingPatterns: showingPatterns,
                              centerChanged: { center = $0 }, inspect: inspectReading, choose: choose)
                 .overlay(alignment: .bottom) {
                     if !showingPatterns && comparison == nil && !inputFocused {
                         mapActions.padding(.bottom, 28)
+                    }
+                }
+                .overlay {
+                    if showingPatterns && comparingPoints {
+                        ToneComparisonDock {
+                            MapToneComparison(names: $comparisonNames, reference: $referenceName, tables: tableByName,
+                                              selectedCategory: pattern.mode == .category ? patternFocus : nil,
+                                              showCategory: showCategory, close: { comparingPoints = false })
+                        }
                     }
                 }
                 .overlay { if querying { ProgressView().padding().background(.regularMaterial, in: Circle()) } }
@@ -378,6 +440,12 @@ struct DialectMapView: View {
 
     @ToolbarContentBuilder private var mapToolbar: some ToolbarContent {
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    if showingPatterns {
+                        Button(ui("聲調格局設定"), systemImage: "gearshape") {
+                            menuOpen = false
+                            editingTones = true
+                        }.accessibilityIdentifier("mapToneSettings")
+                    }
                     Menu {
                         Picker(ui("底圖"), selection: $baseMapStyle) {
                             ForEach(BaseMapStyle.allCases) { Text(ui($0.title)).tag($0.rawValue) }
@@ -393,12 +461,16 @@ struct DialectMapView: View {
                     Button(ui("全覽"), systemImage: "arrow.up.left.and.arrow.down.right") { menuOpen = false; fit += 1 }
                 }
     }
-    private func choose(_ id: String) { model.tableDetail = tables.first { $0.id == id } }
+    private func choose(_ id: String) {
+        guard let table = tables.first(where: { $0.id == id }) else { return }
+        if showingPatterns && comparingPoints { addPoint(table.name) }
+        else { model.tableDetail = table }
+    }
     private func receiveHandoff() {
         guard let handoff = model.mapHandoff else { return }
         words = false
         showingPatterns = false; comparison = nil; toneIndex = nil; readingContext = nil
-        choosingCharacter = false; choosingTone = false
+        choosingCharacter = false; clearPatternSession()
         model.mapHandoff = nil
         searchTask?.cancel(); generation += 1; querying = false; menuOpen = false
         character = handoff.result.query; mode = handoff.result.mode
@@ -407,7 +479,7 @@ struct DialectMapView: View {
     }
     private func resetResults() {
         showingPatterns = false; comparison = nil; toneIndex = nil; readingContext = nil
-        choosingCharacter = false; choosingTone = false
+        choosingCharacter = false; clearPatternSession()
         searchTask?.cancel(); generation += 1; querying = false; result = nil; activeCharacter = ""; rebuildPoints()
     }
     @MainActor private func query(queryOverride: String? = nil, modeOverride: SearchMode? = nil, replaceInFlight: Bool = false) async {
@@ -448,29 +520,33 @@ struct MapProjection {
     var noteMode: MapNoteMode = .onTap
 
     func project(_ ordered: [String], pitches: [String: String]? = nil,
-                 patterns: [String: MapTonePattern]? = nil, style: MapToneStyle? = nil) throws -> [DialectPoint] {
+                 patterns: [String: MapTonePattern]? = nil, display: ToneMapDisplay = ToneMapDisplay(),
+                 options: MapToneOptions = MapToneOptions()) throws -> [DialectPoint] {
         var output = [DialectPoint]()
         output.reserveCapacity(ordered.count)
         for name in ordered {
             try Task.checkCancellation()
             let lines = group[name] ?? []
-            guard let table = tableByName[name], style != nil || pitches != nil || mode == nil || !lines.isEmpty,
+            guard let table = tableByName[name], patterns != nil || pitches != nil || mode == nil || !lines.isEmpty,
                   var point = DialectPoint.make(table, grouping: colorGrouping) else { continue }
             if let customColor = colors[table.name] { point.color = customColor }
-            if let pitches {
-                point.reading = pitches[name] ?? "—"
-                point.comparisonPitch = point.reading
+            if var pattern = patterns?[name] {
+                pattern.mode = display.mode
+                pattern.highlight = display.focus
+                pattern.options = options
+                if display.mode == .category {
+                    point.reading = pitches?[name] ?? "—"
+                } else if pattern.cells.isEmpty {
+                    point.reading = pattern.summary.isEmpty ? "—" : pattern.summary
+                }
+                point.tonePattern = pattern
                 point.opensReading = true
                 output.append(point)
                 continue
             }
-            if let style, var pattern = patterns?[name] {
-                pattern.style = style
-                if pattern.cells.isEmpty {
-                    point.reading = pattern.summary.isEmpty ? "—" : pattern.summary
-                } else {
-                    point.tonePattern = pattern
-                }
+            if let pitches {
+                point.reading = pitches[name] ?? "—"
+                point.comparisonPitch = point.reading
                 point.opensReading = true
                 output.append(point)
                 continue

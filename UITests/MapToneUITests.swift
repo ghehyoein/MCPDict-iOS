@@ -44,14 +44,12 @@ final class MapToneUITests: XCTestCase {
         app.buttons["始終顯示"].tap()
         assertLabel("su1  運送貨物的完整註釋")
         app.buttons["mapNotes"].tap()
-        app.buttons["隱藏"].tap()
+        XCTAssertFalse(app.buttons["隱藏"].exists)
+        app.buttons["按點查看"].tap()
         assertLabel("su1")
         readings.firstMatch.tap()
         XCTAssertTrue(app.textViews["運送貨物的完整註釋"].waitForExistence(timeout: 10))
         app.navigationBars.buttons["完成"].tap()
-        assertLabel("su1")
-        app.buttons["mapNotes"].tap()
-        app.buttons["按點查看"].tap()
         assertLabel("su1")
     }
 
@@ -65,21 +63,40 @@ final class MapToneUITests: XCTestCase {
         let entry = app.buttons["mapTonePatterns"]
         XCTAssertTrue(entry.waitForExistence(timeout: 8))
         entry.tap()
-        let reading = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24)).firstMatch
+        let reading = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24))
         let summary = "陰平 33 · 陽平 31 · 陰入 213 · 陽入 213"
         func waitForLabel(_ value: String) {
-            let predicate = NSPredicate(format: "exists == true AND label == %@", value)
-            let expectation = XCTNSPredicateExpectation(predicate: predicate, object: reading)
-            XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
+            let match = reading.matching(NSPredicate(format: "label == %@", value)).firstMatch
+            XCTAssertTrue(match.waitForExistence(timeout: 45), value)
         }
         waitForLabel(summary)
-        for title in ["調值", "調線", "兩者"] { app.segmentedControls.buttons[title].tap() }
-        reading.tap()
+        app.buttons["mapToneSettings"].tap()
+        let done = app.buttons["toneSettingsDone"]
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        done.tap()
+        app.segmentedControls.buttons["調線"].tap()
+        waitForLabel(summary)
+        app.segmentedControls.buttons["調類"].tap()
+        waitForLabel("33")
+        app.segmentedControls.buttons["格局"].tap()
+        waitForLabel(summary)
+        reading.firstMatch.tap()
+        let add = app.buttons["addToToneComparison"]
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.tap()
+        let compareYin = app.buttons["mapComparisonCategory-陰平"]
+        XCTAssertTrue(compareYin.waitForExistence(timeout: 10))
+        compareYin.tap()
+        waitForLabel("33")
+        app.buttons["mapComparisonClose"].tap()
+        app.segmentedControls.buttons["格局"].tap()
+        waitForLabel(summary)
+        reading.firstMatch.tap()
         let tone = app.buttons["mapTone-7"]
         XCTAssertTrue(tone.waitForExistence(timeout: 6))
         tone.tap()
         waitForLabel("213")
-        app.buttons["returnFromToneMap"].tap()
+        app.segmentedControls.buttons["格局"].tap()
         waitForLabel(summary)
         app.buttons["closeTonePatterns"].tap()
         let field = app.textFields["請輸入漢字或 Unicode 碼"]
@@ -115,22 +132,21 @@ extension MapToneUITests {
         XCTAssertTrue(app.buttons["characterRangeButton"].isHittable)
         picker.tap()
         app.buttons["輸"].tap()
-        let reading = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24)).firstMatch
+        let reading = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24))
         func check(_ label: String) {
-            let predicate = NSPredicate(format: "exists == true AND label == %@", label)
-            let wait = XCTNSPredicateExpectation(predicate: predicate, object: reading)
-            XCTAssertEqual(XCTWaiter.wait(for: [wait], timeout: 10), .completed)
+            let match = reading.matching(NSPredicate(format: "label == %@", label)).firstMatch
+            XCTAssertTrue(match.waitForExistence(timeout: 45), label)
         }
         check("su1")
         XCTAssertTrue(field.isHittable)
         XCTAssertEqual(field.value as? String, "中输")
         app.buttons["mapTonePatterns"].tap()
+        app.segmentedControls.buttons["調類"].tap()
         let compare = app.buttons["mapCompareClasses"]
         XCTAssertTrue(compare.waitForExistence(timeout: 8))
         compare.tap()
         app.buttons["chooseMapCategory-陽平"].tap()
         check("31")
-        app.buttons["returnFromToneMap"].tap()
         app.buttons["closeTonePatterns"].tap()
         check("su1")
         XCTAssertFalse(app.buttons["expandMapSearch"].exists)

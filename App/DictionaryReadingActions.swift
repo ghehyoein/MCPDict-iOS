@@ -62,7 +62,7 @@ enum ReadingCopy {
                        table: (String) -> TablePackage?) -> String {
         var lines = [String](), sources = [String](), seen = Set<String>()
         var previous = ""
-        for row in rows {
+        for row in DictionaryPronunciations.expanded(rows) {
             let info = table(row.language)
             let reading = ToneDisplay.text(row.pronunciation, table: info, style: style, pitch: pitch)
             if plain { return reading }

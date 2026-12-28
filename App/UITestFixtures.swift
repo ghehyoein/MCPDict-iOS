@@ -22,7 +22,7 @@ enum UITestFixtures {
             try db.transaction {
                 try db.batch("INSERT INTO langs VALUES ('中', ?, ?, ?)") { insert in
                     for i in 0..<3306 {
-                        try insert(["點\(i)", i == 3305 ? "zu1" : "ka1", i == 3305 ? "末組定位" : ""])
+                        try insert(["點\(i)", i == 3305 ? "zu1" : "a1", i == 3305 ? "末組定位" : ""])
                     }
                 }
             }
