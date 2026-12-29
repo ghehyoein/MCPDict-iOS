@@ -97,7 +97,8 @@ struct DialectMapView: View {
                                            search: search, display: exploring ? pattern : nil,
                                            options: exploring ? MapToneOptions.load(toneSettings) : MapToneOptions(),
                                            comparing: comparison?.current)
-        guard let value, !Task.isCancelled, projection == token else { return }
+        guard var value, !Task.isCancelled, projection == token else { return }
+        value.sourceProjection = token
         layer = value
         if needsFit { fitMatches = true; fit += 1; needsFit = false }
     }
@@ -212,7 +213,7 @@ struct DialectMapView: View {
             .onChange(of: toneStyle) { _, _ in rebuildPoints() }
             .onChange(of: pitchStyle) { _, _ in rebuildPoints() }
             .onChange(of: characterRange) { _, _ in
-                if let previous = result { Task { await query(queryOverride: previous.query, modeOverride: previous.mode, replaceInFlight: true) } }
+                if let previous = result { Task { await query(queryOverride: previous.query, modeOverride: previous.mode) } }
             }
             .onChange(of: colorScheme) { _, _ in rebuildPoints() }
             .onChange(of: customPalette.colors) { _, _ in rebuildPoints() }
@@ -338,7 +339,8 @@ struct DialectMapView: View {
     }
 
     private func inspectReading(_ name: String) {
-        guard let table = tableByName[name], !querying, showingPatterns == layer.showsPatterns else { return }
+        guard layer.sourceProjection == projection, !querying, showingPatterns == layer.showsPatterns,
+              let table = tableByName[name] else { return }
         if showingPatterns {
             if comparingPoints { addPoint(name); return }
             let category = patternFocus
@@ -393,7 +395,7 @@ struct DialectMapView: View {
                 HStack {
                     TextField(mode.prompt, text: $character).queryInputBox().focused($inputFocused).onSubmit { Task { await query() } }
                     ReadingMarkerHelpButton()
-                    QueryButton { Task { await query(replaceInFlight: true) } }
+                    QueryButton { Task { await query() } }
                 }.queryHistoryAnchor("map").padding(.horizontal)
         }
     }
@@ -476,11 +478,11 @@ struct DialectMapView: View {
         clearPatternSession()
         searchTask?.cancel(); generation += 1; querying = false; result = nil; activeCharacter = ""; rebuildPoints()
     }
-    @MainActor private func query(queryOverride: String? = nil, modeOverride: SearchMode? = nil, replaceInFlight: Bool = false) async {
+    @MainActor private func query(queryOverride: String? = nil, modeOverride: SearchMode? = nil) async {
         if queryOverride == nil { QueryHistory.record(character, mode: mode, namespace: "map") }
         inputFocused = false
         let text = (queryOverride ?? character).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, (!querying || replaceInFlight) else { return }
+        guard !text.isEmpty else { return }
         let requestedNames = names, requestedMode = modeOverride ?? mode
         generation += 1
         let token = generation

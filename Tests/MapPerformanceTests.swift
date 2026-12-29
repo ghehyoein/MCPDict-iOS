@@ -57,6 +57,30 @@ final class MapPerformanceTests: XCTestCase {
         XCTAssertFalse(coordinator.refreshingLabels)
     }
 
+    @MainActor func testSameLocationKeepsMatchedReadingAboveNameAndRejectsStaleTap() throws {
+        let map = MKMapView()
+        let coordinator = NativeDialectMap.Coordinator { _ in }
+        var taps = [String]()
+        coordinator.inspect = { taps.append($0) }
+        let hit = DialectPoint(id: "1", name: "甲", longitude: 113, latitude: 28, color: "#008080",
+                               reading: "a1", opensReading: true)
+        let miss = DialectPoint(id: "2", name: "乙", longitude: 113, latitude: 28, color: "#008080", reading: "")
+        coordinator.update(map, points: [miss, hit], fit: 0)
+        let items = map.annotations.compactMap { $0 as? NativeDialectMap.PointAnnotation }
+        let first = try XCTUnwrap(items.first { $0.point.id == hit.id })
+        let second = try XCTUnwrap(items.first { $0.point.id == miss.id })
+        let label = try XCTUnwrap(coordinator.mapView(map, viewFor: first) as? LabelAnnotationView)
+        let other = try XCTUnwrap(coordinator.mapView(map, viewFor: second) as? LabelAnnotationView)
+        XCTAssertEqual(label.zPriority, .max)
+        XCTAssertEqual(other.zPriority, .defaultUnselected)
+        first.needsRefresh = true
+        label.inspect?(hit.name)
+        XCTAssertTrue(taps.isEmpty)
+        first.needsRefresh = false
+        label.inspect?(hit.name)
+        XCTAssertEqual(taps, [hit.name])
+    }
+
     @MainActor func testReassignedLabelIgnoresOldAnnotationAndCoordinateChange() throws {
         let map = MKMapView()
         let coordinator = NativeDialectMap.Coordinator { _ in }

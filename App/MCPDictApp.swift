@@ -203,6 +203,8 @@ final class AppModel: ObservableObject {
             installed = TableInstallation(catalogVersion: "ui-test", tables: fixture.tables, databaseFile: nil)
             languages = fixture.tables.map(\.name)
             if ProcessInfo.processInfo.arguments.contains("--reset-selection") {
+                QueryHistory.clear("dictionary")
+                QueryHistory.clear("map")
                 for book in RimeCategory.allCases.flatMap(\.books) {
                     UserDefaults.standard.removeObject(forKey: RimeOptions.key(book))
                 }

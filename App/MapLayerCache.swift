@@ -4,6 +4,7 @@ import Foundation
 /// cameras while the new layer is still being prepared.
 struct MapLayer {
     let revision = UUID()
+    var sourceProjection: UUID?
     var points = [DialectPoint]()
     var categories = [String]()
     var showsPatterns = false

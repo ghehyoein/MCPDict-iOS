@@ -6,12 +6,23 @@ struct QueryHistoryEntry: Codable, Identifiable, Equatable {
     var id: String { mode + "\u{0}" + query }
 }
 enum QueryHistory {
+    private static func key(_ namespace: String) -> String { "queryHistory." + namespace }
+
     static func entries(_ namespace: String) -> [QueryHistoryEntry] {
-        guard let data = UserDefaults.standard.data(forKey: "queryHistory." + namespace) else { return [] }
+        guard let data = UserDefaults.standard.data(forKey: key(namespace)) else { return [] }
         return (try? JSONDecoder().decode([QueryHistoryEntry].self, from: data)) ?? []
     }
-    static func save(_ values: [QueryHistoryEntry], namespace: String) {
-        if let data = try? JSONEncoder().encode(Array(values.prefix(10))) { UserDefaults.standard.set(data, forKey: "queryHistory." + namespace) }
+    static func clear(_ namespace: String) {
+        UserDefaults.standard.removeObject(forKey: key(namespace))
+    }
+    static func remove(_ entry: QueryHistoryEntry, namespace: String) {
+        // The order may have changed since the swipe began. Match the query AND its mode.
+        let remaining = entries(namespace).filter { $0.id != entry.id }
+        save(remaining, namespace: namespace)
+    }
+    private static func save(_ values: [QueryHistoryEntry], namespace: String) {
+        guard !values.isEmpty else { clear(namespace); return }
+        if let data = try? JSONEncoder().encode(Array(values.prefix(10))) { UserDefaults.standard.set(data, forKey: key(namespace)) }
     }
     static func record(_ query: String, mode: SearchMode, namespace: String) {
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -19,35 +30,40 @@ enum QueryHistory {
         save([entry] + entries(namespace).filter { $0.id != entry.id }, namespace: namespace)
     }
 }
-struct QueryHistoryDropdown: View {
+private struct QueryHistoryDropdown: View {
     let namespace: String
-    var maximumHeight: CGFloat = 240
+    let maximumHeight: CGFloat
+    @Binding var entries: [QueryHistoryEntry]
+    let requestClear: () -> Void
     let select: (QueryHistoryEntry) -> Void
-    @State private var entries: [QueryHistoryEntry] = []
-    @State private var confirm = false
+
     var body: some View {
         VStack(spacing: 0) {
-            if !entries.isEmpty {
-                List {
-                    ForEach(entries) { entry in
-                        Button { select(entry) } label: {
-                            HStack { Text(entry.query).lineLimit(1); Spacer(); Text(ui(entry.mode)).foregroundStyle(.secondary) }
-                                .contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityIdentifier("history-" + namespace + "-" + entry.query)
-                    }.onDelete { indices in entries.remove(atOffsets: indices); QueryHistory.save(entries, namespace: namespace) }
-                }.appPageStyle(background: AppTheme.surface).listStyle(.plain)
-                Divider()
-            }
-            Button(role: .destructive) { confirm = true } label: {
+            List {
+                ForEach(entries) { entry in
+                    Button { select(entry) } label: {
+                        HStack {
+                            Text(entry.query).lineLimit(1)
+                            Spacer()
+                            Text(ui(entry.mode)).foregroundStyle(.secondary)
+                        }.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("history-" + namespace + "-" + entry.query)
+                    .swipeActions {
+                        Button(ui("刪除"), role: .destructive) {
+                            QueryHistory.remove(entry, namespace: namespace)
+                            entries = QueryHistory.entries(namespace)
+                        }
+                    }
+                }
+            }.appPageStyle(background: AppTheme.surface).listStyle(.plain)
+            Divider()
+            Button(role: .destructive, action: requestClear) {
                 Text(ui("刪除")).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16).frame(height: min(44, maximumHeight)).contentShape(Rectangle())
             }.accessibilityIdentifier("clearHistory-" + namespace)
         }.frame(height: min(maximumHeight, CGFloat(entries.count + 1) * 44))
-            .onAppear { entries = QueryHistory.entries(namespace) }
-            .alert(ui("是否確定刪除所有歷史記錄"), isPresented: $confirm) {
-                Button(ui("取消"), role: .cancel) {}
-                Button(ui("刪除"), role: .destructive) { entries = []; QueryHistory.save([], namespace: namespace) }
-            }
     }
 }
 
@@ -64,9 +80,21 @@ extension View {
         anchorPreference(key: QueryHistoryAnchorKey.self, value: .bounds) { [namespace: $0] }
     }
     func queryHistoryOverlay(_ namespace: String, presented: Binding<Bool>, select: @escaping (QueryHistoryEntry) -> Void) -> some View {
-        overlayPreferenceValue(QueryHistoryAnchorKey.self) { anchors in
+        modifier(QueryHistoryOverlay(namespace: namespace, presented: presented, select: select))
+    }
+}
+
+private struct QueryHistoryOverlay: ViewModifier {
+    let namespace: String
+    @Binding var presented: Bool
+    let select: (QueryHistoryEntry) -> Void
+    @State private var entries: [QueryHistoryEntry] = []
+    @State private var confirmClear = false
+
+    func body(content: Content) -> some View {
+        content.overlayPreferenceValue(QueryHistoryAnchorKey.self) { anchors in
             GeometryReader { geometry in
-                if presented.wrappedValue, let anchor = anchors[namespace] {
+                if presented, !entries.isEmpty, let anchor = anchors[namespace] {
                     let frame = geometry[anchor]
                     let room = max(0, geometry.size.height - frame.maxY - 8)
                     if frame.maxY > 0, frame.minY < geometry.size.height {
@@ -75,15 +103,19 @@ extension View {
                             // still receive their first tap while history is open.
                             Color.clear.contentShape(Rectangle())
                                 .frame(height: max(0, frame.minY))
-                                .onTapGesture { presented.wrappedValue = false }
+                                .onTapGesture { presented = false }
                             Color.clear.contentShape(Rectangle())
                                 .frame(height: max(0, geometry.size.height - frame.maxY))
                                 .offset(y: max(0, frame.maxY))
-                                .onTapGesture { presented.wrappedValue = false }
+                                .onTapGesture { presented = false }
                                 .accessibilityIdentifier("historyDismiss-" + namespace)
                             if room >= 44 {
-                                QueryHistoryDropdown(namespace: namespace, maximumHeight: min(240, room)) { entry in
-                                    presented.wrappedValue = false
+                                QueryHistoryDropdown(namespace: namespace, maximumHeight: min(240, room),
+                                                     entries: $entries, requestClear: {
+                                    presented = false
+                                    confirmClear = true
+                                }) { entry in
+                                    presented = false
                                     select(entry)
                                 }
                                 .frame(width: frame.width)
@@ -96,6 +128,18 @@ extension View {
                         }
                     }
                 }
+            }
+        }
+        .onChange(of: presented, initial: true) { _, open in
+            entries = open ? QueryHistory.entries(namespace) : []
+        }
+        // Presenting an alert resigns keyboard focus and removes the dropdown.
+        // Keep its state and destructive action alive on the containing page.
+        .alert(ui("是否確定刪除所有歷史記錄"), isPresented: $confirmClear) {
+            Button(ui("取消"), role: .cancel) {}
+            Button(ui("刪除"), role: .destructive) {
+                QueryHistory.clear(namespace)
+                entries = []
             }
         }
     }

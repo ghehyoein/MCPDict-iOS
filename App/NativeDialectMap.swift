@@ -97,6 +97,9 @@ struct NativeDialectMap: UIViewRepresentable {
             // stay registered and become available as the map is enlarged.
             let priority: MKFeatureDisplayPriority = point.tonePattern == nil ? .required : .defaultHigh
             if view.displayPriority != priority { view.displayPriority = priority }
+            // Keep all labels, but prevent a name-only point covering a match.
+            let z: MKAnnotationViewZPriority = point.tonePattern == nil && !point.reading.isEmpty ? .max : .defaultUnselected
+            if view.zPriority != z { view.zPriority = z }
             let id = point.id
             view.configure(point, fontSize: readingSize, labelSize: fontSize, standard: renderedGlyph,
                            compact: gridScale == .compact, overview: gridScale == .overview) { [weak self] in
@@ -331,7 +334,12 @@ struct NativeDialectMap: UIViewRepresentable {
             view.canShowCallout = false
             deferred.remove(view)
             view.setDrawingActive(true)
-            view.inspect = { [weak self] name in self?.inspect?(name) }
+            view.inspect = { [weak self, weak point, weak view] name in
+                // A previous character may still be visible during batch relayout.
+                guard let self, self.pending == nil, let point, !point.needsRefresh,
+                      let view, point.boundLabel === view else { return }
+                self.inspect?(name)
+            }
             view.beganEditing = { [weak self] editor in self?.editors.add(editor) }
             configure(view, point: point.point)
             return view

@@ -30,6 +30,29 @@ final class Version0107ExpansionTests: XCTestCase {
         XCTAssertEqual(QueryHistory.entries(name).prefix(2).map(\.mode), [SearchMode.note.rawValue, SearchMode.character.rawValue])
         XCTAssertTrue(QueryHistory.entries(name + "other").isEmpty)
     }
+    func testHistoryDeletionPersistsByModeAndNamespace() throws {
+        let first = UUID().uuidString
+        let other = UUID().uuidString
+        defer { QueryHistory.clear(first); QueryHistory.clear(other) }
+        QueryHistory.record("曲", mode: .character, namespace: first)
+        let swiped = try XCTUnwrap(QueryHistory.entries(first).first)
+        QueryHistory.record("曲", mode: .note, namespace: first)
+        QueryHistory.record("路", mode: .character, namespace: first)
+        QueryHistory.record("曲", mode: .character, namespace: other)
+        QueryHistory.remove(swiped, namespace: first)
+        XCTAssertEqual(QueryHistory.entries(first), [
+            QueryHistoryEntry(query: "路", mode: SearchMode.character.rawValue),
+            QueryHistoryEntry(query: "曲", mode: SearchMode.note.rawValue)
+        ])
+        QueryHistory.clear(first)
+        XCTAssertNil(UserDefaults.standard.object(forKey: "queryHistory." + first))
+        XCTAssertTrue(QueryHistory.entries(first).isEmpty)
+        XCTAssertEqual(QueryHistory.entries(other), [swiped])
+        QueryHistory.remove(swiped, namespace: other)
+        XCTAssertTrue(QueryHistory.entries(other).isEmpty)
+        QueryHistory.record("新", mode: .character, namespace: first)
+        XCTAssertEqual(QueryHistory.entries(first).map(\.query), ["新"])
+    }
     @MainActor func testMapLabelShrinksAndReadingsAreBelowName() {
         let point = DialectPoint(id: "x", name: "測試", longitude: 0, latitude: 0, color: "#112233", reading: "pa1")
         let view = LabelAnnotationView(annotation: nil, reuseIdentifier: "test")
