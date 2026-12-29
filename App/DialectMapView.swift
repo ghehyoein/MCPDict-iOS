@@ -137,71 +137,87 @@ struct DialectMapView: View {
                 .onChange(of: model.installed?.databaseFile) { _, _ in resetResults() }
         }
     }
-    private var observedContent: some View {
+    @ViewBuilder private var mapHeader: some View {
+        if let comparison {
+            toneControls(comparison)
+        } else if showingPatterns {
+            patternControls
+            selectionRow
+        } else {
+            LookupModes(mode: $mode).padding(.horizontal)
+            searchBar
+            selectionRow
+            if let result {
+                let count = result.groups[activeCharacter]?.count ?? 0
+                Text(ui("查詢到 \(count) 個語言點的結果"))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
+                    .accessibilityIdentifier("mapResultCount")
+            }
+        }
+    }
+
+    private var mapPage: some View {
         VStack(spacing: 8) {
             if words { WordSearchScreen(map: true) }
             else {
-                if let comparison {
-                    toneControls(comparison)
-                } else if showingPatterns {
-                    patternControls
-                    selectionRow
-                } else {
-                    LookupModes(mode: $mode).padding(.horizontal)
-                    searchBar
-                    selectionRow
-                    if let result {
-                        let count = result.groups[activeCharacter]?.count ?? 0
-                        Text(ui("查詢到 \(count) 個語言點的結果"))
-                            .font(.caption).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
-                            .accessibilityIdentifier("mapResultCount")
-                    }
-                }
+                mapHeader
                 mapContent.overlay {
                     if menuOpen { Color.clear.contentShape(Rectangle()).onTapGesture { menuOpen = false } }
                 }
             }
         }
         .queryHistoryOverlay("map", presented: Binding(get: { inputFocused }, set: { inputFocused = $0 })) { entry in
-            character = entry.query; mode = SearchMode(rawValue: entry.mode) ?? .character
+            character = entry.query
+            mode = SearchMode(rawValue: entry.mode) ?? .character
             Task { await query() }
         }
-        .onAppear { rebuildMapTables(); receiveHandoff() }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-            Task { await cache.clear() }
-        }
-        .onChange(of: menuOpen) { _, open in
-            if open { inputFocused = false }
-        }
+        .onChange(of: menuOpen) { _, open in if open { inputFocused = false } }
         .onChange(of: words) { _, _ in menuOpen = false; inputFocused = false }
-        .onChange(of: model.mapHandoff?.id) { _, _ in receiveHandoff() }
-        .onChange(of: model.tableRevision) { _, _ in rebuildMapTables() }
-        .onChange(of: names) { _, current in
-            if showingPatterns {
-                comparisonNames.removeAll { !current.contains($0) }
-                if let referenceName, !current.contains(referenceName) { self.referenceName = nil }
-            }
-            if result == nil || showingPatterns { rebuildPoints() }
-        }
-        .task(id: projection) { await projectPoints() }
-        .onChange(of: pattern) { _, _ in if showingPatterns { rebuildPoints() } }
-        .onChange(of: toneSettings) { _, _ in if showingPatterns { rebuildPoints() } }
-        .onChange(of: showUnmatched) { _, _ in
-            if result != nil && !showingPatterns && comparison == nil { rebuildPoints() }
-        }
-        .onChange(of: noteMode) { old, new in
-            if result?.mode == .character && (old == .always || new == .always) { rebuildPoints() }
-        }
-        .onChange(of: readingFormats) { _, _ in rebuildPoints() }
-        .onChange(of: toneStyle) { _, _ in rebuildPoints() }
-        .onChange(of: pitchStyle) { _, _ in rebuildPoints() }
-        .onChange(of: characterRange) { _, _ in
-            if let previous = result { Task { await query(queryOverride: previous.query, modeOverride: previous.mode, replaceInFlight: true) } }
-        }
-        .onChange(of: colorScheme) { _, _ in rebuildPoints() }
-        .onChange(of: customPalette.colors) { _, _ in rebuildPoints() }
     }
+
+    private var mapWithSelection: some View {
+        mapPage
+            .onAppear { rebuildMapTables(); receiveHandoff() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                Task { await cache.clear() }
+            }
+            .onChange(of: model.mapHandoff?.id) { _, _ in receiveHandoff() }
+            .onChange(of: model.tableRevision) { _, _ in rebuildMapTables() }
+            .onChange(of: names) { _, current in
+                if showingPatterns {
+                    comparisonNames.removeAll { !current.contains($0) }
+                    if let referenceName, !current.contains(referenceName) { self.referenceName = nil }
+                }
+                if result == nil || showingPatterns { rebuildPoints() }
+            }
+            .task(id: projection) { await projectPoints() }
+    }
+
+    private var mapWithPatterns: some View {
+        mapWithSelection
+            .onChange(of: pattern) { _, _ in if showingPatterns { rebuildPoints() } }
+            .onChange(of: toneSettings) { _, _ in if showingPatterns { rebuildPoints() } }
+            .onChange(of: showUnmatched) { _, _ in
+                if result != nil && !showingPatterns && comparison == nil { rebuildPoints() }
+            }
+            .onChange(of: noteMode) { old, new in
+                if result?.mode == .character && (old == .always || new == .always) { rebuildPoints() }
+            }
+    }
+
+    private var observedContent: some View {
+        mapWithPatterns
+            .onChange(of: readingFormats) { _, _ in rebuildPoints() }
+            .onChange(of: toneStyle) { _, _ in rebuildPoints() }
+            .onChange(of: pitchStyle) { _, _ in rebuildPoints() }
+            .onChange(of: characterRange) { _, _ in
+                if let previous = result { Task { await query(queryOverride: previous.query, modeOverride: previous.mode, replaceInFlight: true) } }
+            }
+            .onChange(of: colorScheme) { _, _ in rebuildPoints() }
+            .onChange(of: customPalette.colors) { _, _ in rebuildPoints() }
+    }
+
     private var patternControls: some View {
         Picker(ui("聲調格局"), selection: $pattern.mode) {
             ForEach(MapToneMode.allCases, id: \.self) { Text(ui($0.rawValue)).tag($0) }

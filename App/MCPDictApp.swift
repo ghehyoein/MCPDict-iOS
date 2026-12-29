@@ -723,30 +723,51 @@ struct SearchView: View {
             if !Task.isCancelled && key == phoneticKey { phonetics = PhoneticOutput(key: key, failure: error.localizedDescription) }
         }
     }
+    private var dictionaryControls: some View {
+        // Use the map's spacing once, without List insets between controls.
+        VStack(spacing: 8) {
+            LookupModes(mode: $model.mode)
+            HStack {
+                TextField(model.mode.prompt, text: $model.query).queryInputBox()
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .focused($searchFocused).onSubmit { submitQuery() }
+                ReadingMarkerHelpButton()
+                QueryButton { submitQuery() }
+            }.queryHistoryAnchor("dictionary")
+            LanguageSelectionPanel(tables: model.installed?.tables ?? [], names: Binding(get: { model.selectedLanguageNames }, set: { model.selectLanguages($0) }), state: selector, entryID: "dictionaryLanguageSelection", finished: { if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { submitQuery() } })
+            if let matches = displayedMatches {
+                Text(ui("查詢到 \(matches.count) 個語言點的結果"))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("dictionaryResultCount")
+            }
+        }
+    }
+
+    @ViewBuilder private func resultIndex(_ proxy: ScrollViewProxy, height: CGFloat) -> some View {
+        if let key = phoneticKey, phonetics.key == key, !searchFocused,
+           hasMissingPoints || (!phonetics.groups.isEmpty && !model.resultCharacters.isEmpty) {
+            let missingTitle = hasMissingPoints ? ui("未查到") : nil
+            let indexCount = phonetics.groups.count + (missingTitle == nil ? 0 : 1)
+            PhoneticIndex(groups: phonetics.groups, pinned: resultHeaderPinned, tracking: $trackingIndex,
+                          missingTitle: missingTitle) { title in
+                // Keep the first group close to the sticky picker so that
+                // jumping back up never reveals the query controls.
+                proxy.scrollTo(PhoneticAnchor(title: title), anchor: UnitPoint(x: 0.5, y: 0.08))
+            }
+            .frame(width: missingTitle == nil ? 30 : 54, height: min(max(0, height - 140), CGFloat(indexCount) * 16 + 20))
+            .onDisappear { trackingIndex = false }
+            .id(key.initial)
+        }
+    }
+
     private var dictionaryBody: some View {
             GeometryReader { viewport in
             ScrollViewReader { proxy in
             List {
                 Group {
                 Section {
-                    // Use the map's spacing once, without List insets between controls.
-                    VStack(spacing: 8) {
-                        LookupModes(mode: $model.mode)
-                        HStack {
-                            TextField(model.mode.prompt, text: $model.query).queryInputBox()
-                                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                                .focused($searchFocused).onSubmit { submitQuery() }
-                            ReadingMarkerHelpButton()
-                            QueryButton { submitQuery() }
-                        }.queryHistoryAnchor("dictionary")
-                        LanguageSelectionPanel(tables: model.installed?.tables ?? [], names: Binding(get: { model.selectedLanguageNames }, set: { model.selectLanguages($0) }), state: selector, entryID: "dictionaryLanguageSelection", finished: { if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { submitQuery() } })
-                        if let matches = displayedMatches {
-                            Text(ui("查詢到 \(matches.count) 個語言點的結果"))
-                                .font(.caption).foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .accessibilityIdentifier("dictionaryResultCount")
-                        }
-                    }
+                    dictionaryControls
                 }
                 if model.searching { ProgressView(ui("查詢中…")) }
                 if model.updating { ProgressView(ui(model.status)) }
@@ -760,20 +781,7 @@ struct SearchView: View {
             }.appPageStyle()
             .listStyle(.plain)
             .overlay(alignment: .trailing) {
-                if let key = phoneticKey, phonetics.key == key, !searchFocused,
-                   hasMissingPoints || (!phonetics.groups.isEmpty && !model.resultCharacters.isEmpty) {
-                    let missingTitle = hasMissingPoints ? ui("未查到") : nil
-                    let indexCount = phonetics.groups.count + (missingTitle == nil ? 0 : 1)
-                    PhoneticIndex(groups: phonetics.groups, pinned: resultHeaderPinned, tracking: $trackingIndex,
-                                  missingTitle: missingTitle) { title in
-                        // Keep the first group close to the sticky picker so that
-                        // jumping back up never reveals the query controls.
-                        proxy.scrollTo(PhoneticAnchor(title: title), anchor: UnitPoint(x: 0.5, y: 0.08))
-                    }
-                    .frame(width: missingTitle == nil ? 30 : 54, height: min(max(0, viewport.size.height - 140), CGFloat(indexCount) * 16 + 20))
-                    .onDisappear { trackingIndex = false }
-                    .id(key.initial)
-                }
+                resultIndex(proxy, height: viewport.size.height)
             }
             }
             .task(id: phoneticKey) { [key = phoneticKey] in await arrange(key) }
