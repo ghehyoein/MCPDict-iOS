@@ -69,6 +69,9 @@ struct RimeDetail: View {
                         RimeText(group.head, size: 34).font(.largeTitle.weight(.semibold)).foregroundStyle(AppAccent.color)
                             .accessibilityIdentifier("rimeHead")
                         if !group.caption.isEmpty { RimeText(group.caption).font(.headline) }
+                        if let request = RimeReadings.captionRequest(group.caption, book: index.book) {
+                            IPAPlayButton(request: request)
+                        }
                     }
                     if let gy = group.guangyun {
                         Text(gy.position).font(.headline)
@@ -146,14 +149,18 @@ struct RimeComparison: View {
                 Section(ui("結果") + " · " + String(matches.count)) {
                     ForEach(matches) { match in
                         let group = index[match]
-                        Button { select(match) } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                RimeText(group.guangyun?.label ?? group.head).font(.headline)
-                                if let raw = group.commonReading {
-                                    RimeReading(raw: raw, book: index.book, inButton: true)
-                                }
-                                RimeText(group.characters.joined(separator: " ")).foregroundStyle(.primary)
+                        let title = group.guangyun?.label ?? group.head
+                        VStack(alignment: .leading, spacing: 4) {
+                            RimeText(title).font(.headline).foregroundStyle(AppAccent.color).allowsHitTesting(false)
+                            if let raw = group.commonReading {
+                                RimeReading(raw: raw, book: index.book, inButton: true)
                             }
+                            RimeText(group.characters.joined(separator: " ")).foregroundStyle(.primary)
+                                .allowsHitTesting(false)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .rimeEntry(label: title, identifier: "rimeComparison-\(match.heading)-\(match.section)-\(match.row)") {
+                            select(match)
                         }
                     }
                 }

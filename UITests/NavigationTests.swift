@@ -283,8 +283,9 @@ final class NavigationTests: XCTestCase {
         let reading = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24)).firstMatch
         XCTAssertTrue(reading.waitForExistence(timeout: 10))
         XCTAssertTrue(reading.isHittable)
-        let restored = app.textViews.matching(identifier: "mapPointStatus").matching(NSPredicate(format: "label CONTAINS %@", "1 個語言點")).firstMatch
-        XCTAssertTrue(restored.waitForExistence(timeout: 10), app.textViews["mapPointStatus"].debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["mapPointStatus"].exists)
+        XCTAssertTrue(app.buttons["mapCharacterMenu"].isHittable)
+        XCTAssertTrue(app.buttons["characterRangeButton"].isHittable)
 
         let labelFrame = reading.frame
         app.buttons["mapLanguageSelection"].tap()
@@ -626,7 +627,7 @@ final class NavigationTests: XCTestCase {
         // made by firstMatch when the map contains many accessible labels.
         func control(_ id: String) -> XCUIElement { app.buttons[id] }
         tab(app, "地圖").tap()
-        let count = app.descendants(matching: .any).matching(identifier: "mapPointStatus").firstMatch
+        let count = control("mapLanguageSelection")
         let loaded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "3306"), object: count)
         XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 30), .completed)
         control("mapLanguageSelection").tap()

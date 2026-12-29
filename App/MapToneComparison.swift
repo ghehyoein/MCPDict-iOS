@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Rows are keyed by the labels in the original tables. An unlabelled code is
-/// local to its table: matching code numbers at two points do not imply a match.
+/// Align named categories using the same register rules as the map.
+/// Empty labels stay local to their point, even if two source IDs match.
 struct MapToneComparisonTable {
     enum Key: Hashable {
         case named(String)
@@ -42,8 +42,6 @@ struct MapToneComparisonTable {
 
     init(names: [String], reference: String?, tables: [String: TablePackage]) {
         var seen = Set<String>()
-        // Reuse the grid's explicit name mapping. Never infer a tone
-        // category from a pitch value or split an unsuffixed heading.
         let other = MapTonePattern.headings.count * 3
         var buckets = Array(repeating: [Key](), count: other + 1)
         var registers = [Key: MapTonePattern.Cell.Row]()
@@ -53,16 +51,19 @@ struct MapToneComparisonTable {
             guard let table = tables[point] else { continue }
             var inventory = [Key: [String]]()
             for tone in MapTone.inventory(table) {
-                let key: Key = tone.name.isEmpty ? .local(point: point, code: tone.id) : .named(tone.name)
+                let slot = MapTonePattern.Cell.slot(for: tone)
+                let key: Key = slot.category.isEmpty ? .local(point: point, code: tone.id) : .named(slot.category)
                 if counts[key] == nil {
-                    let cell = MapTonePattern.Cell(tone)
-                    registers[key] = cell.row
-                    let bucket = cell.column < 0 ? other : cell.column * 3 + cell.row.rawValue
-                    if bucket != other && cell.qualifier.isEmpty {
+                    registers[key] = slot.row
+                    let bucket = slot.column < 0 ? other : slot.column * 3 + slot.row.rawValue
+                    if bucket != other && slot.qualifier.isEmpty {
                         buckets[bucket].insert(key, at: 0)
                     } else {
                         buckets[bucket].append(key)
                     }
+                } else if registers[key] != slot.row {
+                    // A local label can span registers across tables.
+                    registers[key] = .single
                 }
                 inventory[key, default: []].append(tone.pitch)
                 counts[key] = max(counts[key] ?? 0, inventory[key]?.count ?? 0)

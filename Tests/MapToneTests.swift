@@ -52,14 +52,14 @@ final class MapToneTests: XCTestCase {
         XCTAssertEqual(MapTone.inventory(a).map(\.id), ["7", "8", "9a", "10"])
         XCTAssertEqual(MapTone.keys(in: "tɕi7- a9a? xo10"), ["7", "9a", "10"])
         XCTAssertEqual(MapToneSelection(inventory: MapTone.inventory(a), current: "陰入").categories, ["陰入", "陽入", "變調"])
-        XCTAssertEqual(index.categories, ["陰入", "陽入", "變調", "入"])
+        XCTAssertEqual(index.categories, ["陰入", "陽入", "變調"])
         XCTAssertEqual(index.values(for: "變調")["甲"], "55 / 24")
-        XCTAssertEqual(index.values(for: "陰入"), ["甲": "213"])
-        XCTAssertEqual(index.values(for: "入"), ["乙": "31"])
+        XCTAssertEqual(index.values(for: "陰入"), ["甲": "213", "乙": "31"])
+        XCTAssertTrue(index.values(for: "入").isEmpty)
         let projection = MapProjection(group: [:], mode: .character, tableByName: tables, colorGrouping: .atlas,
                                        colors: ["乙": "#008899"], toneStyle: "hidden", pitchStyle: "hidden")
         let points = try projection.project(names, pitches: index.values(for: "陰入"))
-        XCTAssertEqual(points.map(\.reading), ["213", "—", "—"])
+        XCTAssertEqual(points.map(\.reading), ["213", "31", "—"])
         XCTAssertEqual(points[1].color, "#008899")
         XCTAssertEqual(MapTone.levels("213"), [2, 1, 3])
         XCTAssertEqual(MapTone.levels("5"), [5, 5])
@@ -118,7 +118,7 @@ extension MapToneTests {
 }
 
 extension MapToneTests {
-    func testPatternRetainsUnsplitDuplicateAndNonstandardCategories() throws {
+    func testPatternUsesToneNumberAndRetainsDuplicateAndNonstandardCategories() throws {
         let a = table("甲", tones: #"{"1":["33","1","","陰平",""],"2":["31","2","","陽平",""],"3":["42","3","","上",""],"7":["213","7","","陰入",""],"8":["213","8","","陽入",""],"9":["","","","輕聲",""],"10":["55","","","陰平",""]}"#)
         let b = table("乙", tones: #"{"1":["51-42","","","甲調",""]}"#)
         let c = table("丙", tones: "missing")
@@ -127,7 +127,7 @@ extension MapToneTests {
         let index = try MapToneIndex(names: names, tables: tables, includePatterns: true)
         let pattern = try XCTUnwrap(index.patterns["甲"])
         XCTAssertEqual(pattern.cells.map(\.pitch), ["33", "31", "42", "213", "213"])
-        XCTAssertEqual(pattern.cells.map(\.row), [.yin, .yang, .single, .yin, .yang])
+        XCTAssertEqual(pattern.cells.map(\.row), [.yin, .yang, .yin, .yin, .yang])
         XCTAssertEqual(pattern.cells.map(\.column), [0, 0, 1, 3, 3])
         XCTAssertEqual(pattern.extraCount, 2)
         XCTAssertTrue(pattern.summary.contains("輕聲 —"))
@@ -187,11 +187,9 @@ extension MapToneTests {
                                             patterns: index.patterns, display: display)
         XCTAssertEqual(points.map(\.reading), ["—", "55 / 31", "—"])
         XCTAssertTrue(points.allSatisfy { $0.tonePattern?.mode == .category && $0.opensReading == true })
-        display.mode = .chart
+        XCTAssertEqual(MapToneMode.allCases, [.grid, .category])
+        display.mode = .grid
         XCTAssertEqual(display.selection(in: ["甲調"]), "")
-        let charts = try projection.project(names, patterns: index.patterns, display: display)
-        XCTAssertEqual(charts[1].tonePattern?.highlight, "陰平")
-        XCTAssertEqual(charts[1].tonePattern?.mode, .chart)
         XCTAssertEqual(index.patterns["甲"]?.mode, .grid)
     }
 

@@ -73,6 +73,102 @@ enum GuessDistanceSettings {
     }
 }
 
+// Keep the table used for this clue after the round ends. The answer and
+// active language are mutable, but playback must retain the original tone map.
+struct GuessReadingHint {
+    let characters: String?
+    let raw: String
+    let table: TablePackage?
+
+    static func make(_ rows: [Reading], kind: GuessKind, table: TablePackage?) -> [Self] {
+        DictionaryPronunciations.expanded(rows).compactMap { row in
+            guard !row.pronunciation.isEmpty else { return nil }
+            return Self(characters: kind == .language ? row.characters : nil,
+                        raw: row.pronunciation, table: table)
+        }
+    }
+
+    var voice: IPARequest { IPARequest(raw, table: table) }
+
+    var reconstructionKey: String? {
+        guard let table, let key = ReadingFormatEngine.key(for: table.name) else { return nil }
+        switch key {
+        case "mc_display", "zt_display", "zyyy_display": return key
+        default: return nil
+        }
+    }
+
+    func lines(preferences: ReadingFormatPreferences, style: String, pitch: String,
+               playback: Bool) -> [RimeReadings.Line] {
+        var parts = ReadingFormatEngine.shared.parts(raw, table: table, style: style, pitch: pitch,
+                                                      preferences: preferences)
+            ?? ToneDisplay.rawParts(raw, table: table, style: style, pitchStyle: pitch)
+        if parts.last?.base == " " { parts.removeLast() }
+        guard !parts.isEmpty else { return [] }
+        if playback, let table, let key = reconstructionKey {
+            return RimeReadings.lines(raw, table: table, formatted: parts, key: key)
+        }
+        return [.init(parts: parts, request: playback ? voice : nil)]
+    }
+}
+
+private struct GuessReadingView: View {
+    let hint: GuessReadingHint
+    @Environment(\.ipaPlaybackEnabled) private var playback
+    @AppStorage(ReadingFormatPreferences.key) private var formats = ""
+    @AppStorage("toneStyle") private var style = "baSheng"
+    @AppStorage("pitchStyle") private var pitch = "curve"
+
+    var body: some View {
+        let lines = hint.lines(preferences: .load(formats), style: style, pitch: pitch, playback: playback)
+        HStack(spacing: 6) {
+            if let characters = hint.characters { SystemText(characters) }
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(lines) { line in
+                    let label = line.parts.map { $0.base + $0.pitch + $0.tone }.joined()
+                    let text = SystemText(label, parts: line.parts, smallerPitch: pitch == "number")
+                        .fixedSize(horizontal: true, vertical: true)
+                    HStack(spacing: 3) {
+                        // Keep the button in view even for a very long transcription.
+                        ViewThatFits(in: .horizontal) {
+                            text
+                            ScrollView(.horizontal, showsIndicators: false) { text }
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let request = line.request {
+                            IPAPlayButton(request: request).fixedSize().layoutPriority(1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct GuessLogEntry: View {
+    let text: String
+    let readings: [GuessReadingHint]
+
+    var body: some View {
+        if readings.isEmpty {
+            SystemText(text)
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(readings.enumerated()), id: \.offset) { i, clue in
+                    if clue.reconstructionKey != nil {
+                        // A source record may encode over a dozen reconstructions.
+                        // Only play the one next to the button, including in past hints.
+                        if i == 0 { SystemText(text) }
+                        GuessReadingView(hint: clue)
+                    } else {
+                        SpokenText((i == 0 ? text : "") + clue.raw, voice: clue.voice)
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct GuessGameView: View {
     let kind: GuessKind
     @EnvironmentObject private var model: AppModel
@@ -91,8 +187,8 @@ struct GuessGameView: View {
     @AppStorage("gameLanguage") private var language = ""
     @FocusState private var inputFocused: Bool
     @State private var hint = ""
-    @State private var log = [(text: String, voice: IPARequest?)]()
-    @State private var readings = [Reading]()
+    @State private var log = [(text: String, readings: [GuessReadingHint])]()
+    @State private var readings = [GuessReadingHint]()
     @State private var busy = false
     @State private var error: String?
     @State private var generation = 0
@@ -146,11 +242,15 @@ struct GuessGameView: View {
             }
             if !readings.isEmpty {
                 Section(ui("讀音提示")) {
-                    ForEach(readings) { row in HStack { if kind == .language { SystemText(row.characters) }; PronunciationView(raw: row.pronunciation, table: kind == .language ? answerTable : model.table(named: row.language), showsPlayback: true) } }
+                    ForEach(Array(readings.enumerated()), id: \.offset) { _, clue in
+                        GuessReadingView(hint: clue)
+                    }
                 }
             }
             Section {
-                ForEach(Array(log.enumerated()), id: \.offset) { _, line in SpokenText(line.text, voice: line.voice) }
+                ForEach(Array(log.enumerated()), id: \.offset) { _, line in
+                    GuessLogEntry(text: line.text, readings: line.readings)
+                }
             }
         }.appPageStyle().navigationTitle(ui(kind == .character ? "猜字" : "猜方言"))
             .toolbar {
@@ -194,7 +294,9 @@ struct GuessGameView: View {
             Toggle(ui("距離提示"), isOn: $hintDistance)
         }
     }
-    private func append(_ text: String, voice: IPARequest? = nil) { log.insert((text, voice), at: 0) }
+    private func append(_ text: String, readings: [GuessReadingHint] = []) {
+        log.insert((text, readings), at: 0)
+    }
     @MainActor private func newGame() async {
         guard !busy else { return }
         busy = true; error = nil; log = []; readings = []; generation += 1
@@ -211,8 +313,9 @@ struct GuessGameView: View {
                 answerCharacter = character
                 let rows = try await model.repository.searchAllCharacters(character, language: "")
                 guard let row = rows.randomElement() else { throw DictionaryFailure(message: ui("此字在已下載字表中沒有讀音")) }
-                readings = [row]
-                append("\(ui("讀音提示"))：\(model.table(named: row.language)?.fullName ?? row.language) \(row.pronunciation)", voice: IPARequest(row.pronunciation, table: model.table(named: row.language)))
+                let table = model.table(named: row.language)
+                readings = GuessReadingHint.make([row], kind: kind, table: table)
+                append("\(ui("讀音提示"))：\(table?.fullName ?? row.language) ", readings: readings)
                 if !language.isEmpty { await readingHint() }
             }
         } catch { self.error = error.localizedDescription; answerCharacter = ""; answerTable = nil }
@@ -247,12 +350,12 @@ struct GuessGameView: View {
             var rows = try await model.repository.searchAllCharacters(query, language: lang)
             if rows.isEmpty { rows = try await model.repository.searchAllCharacters(CharacterVariants.expand(query).joined(), language: lang) }
             guard !Task.isCancelled, revision == generation, query == (kind == .character ? answerCharacter : input), lang == (kind == .character ? language : answerTable?.name ?? "") else { return }
-            readings = rows
-            if kind == .character && !rows.isEmpty {
-                let raw = rows.map(\.pronunciation).joined(separator: " / ")
-                append((model.table(named: lang)?.fullName ?? lang) + "：" + raw, voice: IPARequest(raw, table: model.table(named: lang)))
+            let table = kind == .language ? answerTable : model.table(named: lang)
+            readings = GuessReadingHint.make(rows, kind: kind, table: table)
+            if kind == .character && !readings.isEmpty {
+                append((table?.fullName ?? lang) + "：", readings: readings)
             }
-            if rows.isEmpty { append(ui("此字在已下載字表中沒有讀音")) }
+            if readings.isEmpty { append(ui("此字在已下載字表中沒有讀音")) }
         } catch { self.error = error.localizedDescription }
     }
     @MainActor private func characterHint(_ key: String) async {

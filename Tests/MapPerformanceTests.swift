@@ -1,0 +1,82 @@
+import XCTest
+import MapKit
+@testable import MCPDictIOS
+
+final class MapPerformanceTests: XCTestCase {
+    @MainActor func testDenseSearchToPatternAndQuickReturnWithoutZoom() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        window.rootViewController = controller
+        let map = CachedAccessibilityMapView(frame: window.bounds)
+        controller.view.addSubview(map)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let coordinator = NativeDialectMap.Coordinator { _ in }
+        let search = (0..<128).map { i in
+            DialectPoint(id: String(i), name: "點\(i)", longitude: 115, latitude: 29,
+                         color: "#008080", reading: "tsɥ5  原註", opensReading: true)
+        }
+        coordinator.update(map, points: search, fit: 0, revision: UUID())
+        // Keep the actual views alive independently of MapKit's collision decisions.
+        let annotations = map.annotations.compactMap { $0 as? NativeDialectMap.PointAnnotation }
+        let views = try annotations.map { item in
+            try XCTUnwrap(coordinator.mapView(map, viewFor: item) as? LabelAnnotationView)
+        }
+        XCTAssertEqual(views.count, search.count)
+        let editor = try XCTUnwrap(views.first)
+        XCTAssertEqual(editor.readingText.text, "tsɥ5  原註")
+        let pattern = MapTonePattern([MapTone(id: "1", name: "陰平", pitch: "55")])
+        let grids = search.map { item in
+            var point = item
+            point.reading = ""
+            point.tonePattern = pattern
+            return point
+        }
+        coordinator.update(map, points: grids, fit: 0, revision: UUID())
+        XCTAssertNil(editor.readingView)
+        XCTAssertTrue(coordinator.refreshingLabels)
+        coordinator.update(map, points: search, fit: 0, revision: UUID())
+        coordinator.update(map, points: grids, fit: 0, revision: UUID())
+        try await waitForRefresh(coordinator)
+        XCTAssertEqual(map.annotations.count, search.count)
+        XCTAssertTrue(views.allSatisfy { $0.displayPriority == .defaultHigh && $0.readingView == nil })
+        XCTAssertTrue(views.allSatisfy { ($0.accessibilityElements?.first as? UIAccessibilityElement)?.accessibilityLabel == "陰平 55" })
+        coordinator.update(map, points: search, fit: 0, revision: UUID())
+        try await waitForRefresh(coordinator)
+        XCTAssertTrue(views.allSatisfy { $0.displayPriority == .required })
+        XCTAssertEqual(editor.readingText.text, "tsɥ5  原註")
+        XCTAssertTrue(annotations.allSatisfy { $0.point.tonePattern == nil && $0.point.reading == "tsɥ5  原註" })
+    }
+
+    @MainActor private func waitForRefresh(_ coordinator: NativeDialectMap.Coordinator) async throws {
+        let end = Date().addingTimeInterval(12)
+        while coordinator.refreshingLabels && Date() < end {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertFalse(coordinator.refreshingLabels)
+    }
+
+    @MainActor func testReassignedLabelIgnoresOldAnnotationAndCoordinateChange() throws {
+        let map = MKMapView()
+        let coordinator = NativeDialectMap.Coordinator { _ in }
+        let original = DialectPoint(id: "1", name: "甲", longitude: 113, latitude: 28, color: "#008080", reading: "a1")
+        coordinator.update(map, points: [original], fit: 0)
+        let item = try XCTUnwrap(map.annotations.first as? NativeDialectMap.PointAnnotation)
+        let view = try XCTUnwrap(coordinator.mapView(map, viewFor: item) as? LabelAnnotationView)
+        let replacement = DialectPoint(id: "2", name: "乙", longitude: 114, latitude: 29, color: "#AABBCC", reading: "b2")
+        let other = NativeDialectMap.PointAnnotation(replacement)
+        view.prepareForReuse()
+        view.annotation = other
+        view.configure(replacement, fontSize: 16) {}
+        var updated = original
+        updated.reading = "a3"
+        coordinator.update(map, points: [updated], fit: 0)
+        XCTAssertEqual(item.point.reading, "a3")
+        XCTAssertEqual(view.readingText.text, "b2")
+        let moved = DialectPoint(id: "1", name: "甲", longitude: 115, latitude: 29, color: "#008080", reading: "a4")
+        coordinator.update(map, points: [moved], fit: 0)
+        XCTAssertEqual(map.annotations.count, 1)
+        XCTAssertEqual((map.annotations.first as? NativeDialectMap.PointAnnotation)?.point, moved)
+    }
+}

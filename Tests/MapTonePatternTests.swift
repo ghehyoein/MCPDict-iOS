@@ -61,6 +61,44 @@ final class MapTonePatternTests: XCTestCase {
         XCTAssertEqual(classified.cells.map(\.row), [.yin, .yin])
     }
 
+    func testOnlyGridAndCategoryAndMatchDerivedRegister() {
+        XCTAssertEqual(MapToneMode.allCases, [.grid, .category])
+        var pattern = MapTonePattern([
+            MapTone(id: "a", name: "上", pitch: "35", number: "3"),
+            MapTone(id: "b", name: "上", pitch: "13", number: "4")
+        ])
+        let grid = MapToneGrid(pattern: pattern, scale: .full)
+        guard case let .table(columns, _) = grid.layout else { return XCTFail("Missing grid") }
+        XCTAssertEqual(columns.yin[1].map(\.pitch), ["35"])
+        XCTAssertEqual(columns.yang[1].map(\.pitch), ["13"])
+        pattern.mode = .category
+        pattern.highlight = "陰上"
+        XCTAssertEqual(pattern.visibleTones.map(\.name), ["上"])
+        XCTAssertEqual(pattern.visibleTones.map(\.pitch), ["35"])
+        pattern.highlight = "陽上"
+        XCTAssertEqual(pattern.visibleTones.map(\.pitch), ["13"])
+    }
+
+    @MainActor func testReusedNumberGlyphsFollowCurrentColor() throws {
+        var pattern = MapTonePattern([MapTone(id: "1", name: "陰平", pitch: "55")])
+        pattern.mode = .category
+        pattern.highlight = "陰平"
+        pattern.options.showLabels = false
+        pattern.options.showCurves = false
+        pattern.options.colorByContour = false
+        func image(_ hex: String) throws -> Data {
+            pattern.options.yinHex = hex
+            let grid = MapToneGrid(pattern: pattern, scale: .full)
+            let image = UIGraphicsImageRenderer(size: grid.size).image {
+                grid.draw(in: $0.cgContext, bounds: CGRect(origin: .zero, size: grid.size))
+            }
+            return try XCTUnwrap(image.pngData())
+        }
+        let red = try image("#FF0000")
+        let blue = try image("#0000FF")
+        XCTAssertNotEqual(red, blue)
+    }
+
     func testContourShapesAndSettings() {
         let cases: [(String, MapContour)] = [
             ("5", .level), ("555", .level), ("224", .rising), ("511", .falling),
@@ -99,7 +137,7 @@ final class MapTonePatternTests: XCTestCase {
         pattern = MapTonePattern([MapTone(id: "1", name: "陰入", pitch: "213"),
                                   MapTone(id: "2", name: "陽入", pitch: "213"),
                                   MapTone(id: "3", name: "陰入", pitch: "51-42")])
-        pattern.mode = .chart
+        pattern.mode = .grid
         pattern.options.showExtras = false
         XCTAssertEqual(pattern.visibleTones.map(\.pitch), ["213", "213", "51-42"])
         XCTAssertTrue(pattern.visibleTones[2].levels.isEmpty)

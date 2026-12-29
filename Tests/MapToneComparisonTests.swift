@@ -22,7 +22,7 @@ final class MapToneComparisonTests: XCTestCase {
 
     func testComparisonPreservesSourceCategoriesAndSpecialValues() {
         let matrix = Matrix(names: ["甲", "乙"], reference: nil, tables: ["甲": a, "乙": b])
-        XCTAssertEqual(matrix.rows.map(\.id.label), ["陰平", "陽平", "陰上", "陽上", "上", "陰入", "上陰入", "下陰入", "輕聲", "變調"])
+        XCTAssertEqual(matrix.rows.map(\.id.label), ["陰平", "陽平", "陰上", "陽上", "陰入", "上陰入", "下陰入", "輕聲", "變調"])
         let first = matrix.columns[0].values
         XCTAssertNil(first[.named("上")])
         XCTAssertNil(first[.named("陰入")])
@@ -32,7 +32,8 @@ final class MapToneComparisonTests: XCTestCase {
         XCTAssertEqual(first[.named("下陰入")], ["3"])
         XCTAssertEqual(first[.named("輕聲")], [""])
         let second = matrix.columns[1].values
-        XCTAssertEqual(second[.named("上")], ["51"])
+        XCTAssertEqual(second[.named("陰上")], ["51"])
+        XCTAssertNil(second[.named("上")])
         XCTAssertEqual(second[.named("變調")], ["35", "51-42"])
         XCTAssertEqual(matrix.rows.last?.count, 2)
         XCTAssertNil(second[.named("輕聲")])

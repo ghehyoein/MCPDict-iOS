@@ -74,9 +74,7 @@ final class MapToneUITests: XCTestCase {
         let done = app.buttons["toneSettingsDone"]
         XCTAssertTrue(done.waitForExistence(timeout: 10))
         done.tap()
-        app.segmentedControls.buttons["調線"].tap()
-        XCTAssertTrue(app.buttons["mapCategoryAll"].waitForExistence(timeout: 15))
-        waitForLabel(summary)
+        XCTAssertFalse(app.segmentedControls.buttons["調線"].exists)
         app.segmentedControls.buttons["調類"].tap()
         waitForLabel("33")
         app.segmentedControls.buttons["格局"].tap()
@@ -106,10 +104,12 @@ final class MapToneUITests: XCTestCase {
         field.typeText("输")
         app.buttons["查詢"].tap()
         waitForLabel("su1")
-        entry.tap()
-        waitForLabel(summary)
-        app.buttons["closeTonePatterns"].tap()
-        waitForLabel("su1")
+        for _ in 0..<2 {
+            entry.tap()
+            waitForLabel(summary)
+            app.buttons["closeTonePatterns"].tap()
+            waitForLabel("su1")
+        }
         XCTAssertEqual(field.value as? String, "输")
     }
 }
@@ -130,6 +130,7 @@ extension MapToneUITests {
         XCTAssertTrue(picker.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["collapseMapSearch"].exists)
         XCTAssertTrue(field.isHittable)
+        XCTAssertFalse(app.descendants(matching: .any)["mapPointStatus"].exists)
         XCTAssertTrue(app.buttons["characterRangeButton"].isHittable)
         picker.tap()
         app.buttons["輸"].tap()

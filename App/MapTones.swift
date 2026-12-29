@@ -8,11 +8,13 @@ struct MapTone: Identifiable, Equatable {
     let id: String
     let name: String
     let pitch: String
+    // Eight-tone number in the source archive. The key used in a reading may differ.
+    var number: String? = nil
 
     static func inventory(_ table: TablePackage) -> [Self] {
         ToneDisplay.mapping(table).compactMap { key, fields -> MapTone? in
             guard fields.count >= 4 else { return nil }
-            return MapTone(id: key, name: fields[3], pitch: fields[0])
+            return MapTone(id: key, name: fields[3], pitch: fields[0], number: fields[1])
         }.sorted { $0.id.compare($1.id, options: .numeric) == .orderedAscending }
     }
 
@@ -41,7 +43,7 @@ struct MapTone: Identifiable, Equatable {
     }
 }
 
-// Scoped to one comparison session. Never infer a category from a shared pitch or number.
+// Compare by archive category, never by a shared pitch or table-local ID.
 struct MapToneIndex {
     let names: [String]
     let includesPatterns: Bool
@@ -59,9 +61,11 @@ struct MapToneIndex {
             var byClass = [String: [String]]()
             let inventory = MapTone.inventory(table)
             if includePatterns { patterns[name] = MapTonePattern(inventory) }
-            for tone in inventory where !tone.name.isEmpty {
-                if pitches[tone.name] == nil && byClass[tone.name] == nil { categories.append(tone.name) }
-                byClass[tone.name, default: []].append(tone.pitch.isEmpty ? "—" : tone.pitch)
+            for tone in inventory {
+                let category = tone.category
+                guard !category.isEmpty else { continue }
+                if pitches[category] == nil && byClass[category] == nil { categories.append(category) }
+                byClass[category, default: []].append(tone.pitch.isEmpty ? "—" : tone.pitch)
             }
             for (key, values) in byClass {
                 pitches[key, default: [:]][name] = values.joined(separator: " / ")
@@ -89,7 +93,7 @@ struct MapToneSelection {
 
     init(inventory: [MapTone], current: String) {
         var seen = Set<String>()
-        categories = inventory.map(\.name).filter { !$0.isEmpty && seen.insert($0).inserted }
+        categories = inventory.map(\.category).filter { !$0.isEmpty && seen.insert($0).inserted }
         self.current = current
     }
 }
@@ -117,37 +121,20 @@ struct MapReadingSheet: View {
     let context: MapReadingContext
     let compare: (MapToneSelection) -> Void
     var addToComparison: (() -> Void)? = nil
-    @State private var chartFocus: String?
-    @AppStorage(MapToneOptions.key) private var optionsRaw = ""
     @Environment(\.dismiss) private var dismiss
     @State private var selected = 0
     @AppStorage("toneStyle") private var toneStyle = "baSheng"
     @AppStorage("pitchStyle") private var pitchStyle = "curve"
 
     private var highlighted: [MapTone] {
-        if let focus = chartFocus {
-            return context.tones.filter { !$0.name.isEmpty && $0.name == focus }
-        }
-        if let comparing = context.comparing { return context.tones.filter { $0.name == comparing } }
+        if let comparing = context.comparing { return context.tones.filter { $0.category == comparing } }
         guard context.lines.indices.contains(selected) else { return [] }
         let keys = Set(MapTone.keys(in: context.lines[selected].pronunciation))
         return context.tones.filter { keys.contains($0.id) }
     }
 
-    private var chart: MapTonePattern {
-        var value = MapTonePattern(context.tones)
-        value.mode = .chart
-        var options = MapToneOptions.load(optionsRaw)
-        options.showCurves = true
-        options.showExtras = true
-        value.options = options
-        value.highlight = chartFocus ?? context.comparing ?? ""
-        return value
-    }
-
     var body: some View {
         let active = highlighted
-        let focus = chartFocus ?? context.comparing ?? ""
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 5) {
@@ -158,33 +145,12 @@ struct MapReadingSheet: View {
                     HStack {
                         Text(ui("聲調")).font(.headline)
                         Spacer()
-                        if let first = active.first, !first.name.isEmpty {
+                        if let first = active.first, !first.category.isEmpty {
                             Button(ui("聲調對比")) { start(first) }
                                 .accessibilityIdentifier("compareReadingTone")
                         }
                     }.padding(.bottom, 5)
                     if let addToComparison {
-                        if context.tones.contains(where: { !MapTone.levels($0.pitch).isEmpty }) {
-                            MapToneChartView(pattern: chart)
-                                .frame(height: 160)
-                                .accessibilityLabel(chart.summary)
-                            let categories = MapToneSelection(inventory: context.tones, current: "").categories
-                            if !categories.isEmpty {
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack {
-                                        ForEach([""] + categories, id: \.self) { category in
-                                            let active = category == focus
-                                            Button(category.isEmpty ? ui("全部") : category) {
-                                                chartFocus = category
-                                            }
-                                            .font(.subheadline).buttonStyle(.bordered)
-                                            .tint(active ? AppAccent.color : Color.secondary)
-                                            .accessibilityAddTraits(active ? .isSelected : [])
-                                        }
-                                    }
-                                }
-                            }
-                        }
                         Button(ui("加入對照"), systemImage: "plus.circle") {
                             addToComparison()
                             dismiss()
@@ -248,7 +214,7 @@ struct MapReadingSheet: View {
     }
 
     private func start(_ tone: MapTone) {
-        compare(MapToneSelection(inventory: context.tones, current: tone.name))
+        compare(MapToneSelection(inventory: context.tones, current: tone.category))
         dismiss()
     }
 
@@ -272,7 +238,7 @@ struct MapReadingSheet: View {
             .background(active ? AppAccent.color.opacity(0.16) : Color(uiColor: .tertiarySystemFill),
                         in: RoundedRectangle(cornerRadius: 10))
         }
-        .buttonStyle(.plain).disabled(tone.name.isEmpty)
+        .buttonStyle(.plain).disabled(tone.category.isEmpty)
         .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityIdentifier("mapTone-" + tone.id)
     }

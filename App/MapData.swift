@@ -26,11 +26,16 @@ struct DialectPoint: Codable, Identifiable, Equatable {
     var tonePattern: MapTonePattern? = nil
     var comparisonPitch: String? = nil
     var opensReading: Bool? = nil
-    static func make(_ table: TablePackage, grouping: TableGrouping, reading: String = "") -> DialectPoint? {
+    static func make(_ table: TablePackage, grouping: TableGrouping, reading: String = "", overrideColor: String? = nil) -> DialectPoint? {
         guard let location = table.location, location.valid else { return nil }
-        let rawColor = grouping == .dictionary ? table.dictionaryColor : table.atlasColor
-        let values = TableColors.hexes(rawColor)
-        let color = values.isEmpty ? "#008080" : values.joined(separator: ",")
+        let color: String
+        if let overrideColor {
+            color = overrideColor
+        } else {
+            let rawColor = grouping == .dictionary ? table.dictionaryColor : table.atlasColor
+            let values = TableColors.hexes(rawColor)
+            color = values.isEmpty ? "#008080" : values.joined(separator: ",")
+        }
         return DialectPoint(id: table.id, name: table.name, longitude: location.longitude, latitude: location.latitude, color: color, reading: reading)
     }
 }

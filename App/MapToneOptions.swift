@@ -1,7 +1,7 @@
 import UIKit
 
 enum MapToneMode: String, Codable, CaseIterable {
-    case grid = "格局", chart = "調線", category = "調類"
+    case grid = "格局", category = "調類"
 }
 
 enum MapContour: String, CaseIterable, Codable {

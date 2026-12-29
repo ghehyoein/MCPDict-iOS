@@ -7,7 +7,6 @@ struct ToneMapDisplay: Equatable {
     func selection(in categories: [String]) -> String {
         guard mode != .grid else { return "" }
         if !focus.isEmpty, categories.contains(focus) { return focus }
-        guard mode == .category else { return "" }
         return categories.contains("陰平") ? "陰平" : categories.first ?? ""
     }
 
@@ -116,12 +115,11 @@ struct ToneMapSettings: View {
 struct ToneMapStrip: View {
     let categories: [String]
     let current: String
-    let allowAll: Bool
     let select: (String) -> Void
     let open: () -> Void
 
     private func target(_ name: String) -> String {
-        name.isEmpty ? "mapCategory-all" : "mapCategory-name-" + name
+        "mapCategory-name-" + name
     }
 
     var body: some View {
@@ -132,10 +130,10 @@ struct ToneMapStrip: View {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(spacing: 5) {
-                            ForEach(allowAll ? [""] + categories : categories, id: \.self) { name in
+                            ForEach(categories, id: \.self) { name in
                                 let active = current == name
                                 Button { select(name) } label: {
-                                    Text(name.isEmpty ? ui("全部") : name).font(.subheadline)
+                                    Text(name).font(.subheadline)
                                         .padding(.horizontal, 11).frame(minHeight: 32)
                                         .foregroundStyle(active ? AppAccent.color : Color.primary)
                                         .background(active ? AppAccent.color.opacity(0.16) : Color(uiColor: .tertiarySystemFill),
@@ -143,7 +141,7 @@ struct ToneMapStrip: View {
                                         .frame(minHeight: 42).contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
-                                .accessibilityIdentifier(name.isEmpty ? "mapCategoryAll" : "mapCategory-" + name)
+                                .accessibilityIdentifier("mapCategory-" + name)
                                 .id(target(name))
                             }
                         }.padding(.leading)
@@ -184,12 +182,11 @@ struct ToneMapLegend: View {
                     }
                 }.font(.caption).padding(.horizontal)
             }.fixedSize(horizontal: false, vertical: true)
-        } else if mode != .category {
+        } else if mode == .grid {
             HStack(spacing: 10) {
-                Text(ui(mode == .grid ? "上排陰" : "陰調")).foregroundStyle(Color(uiColor: options.yin))
-                Text(ui(mode == .grid ? "下排陽" : "陽調")).foregroundStyle(Color(uiColor: options.yang))
-                if mode == .grid { Text(ui("居中未分陰陽")) }
-                if mode == .chart { Text(ui("點選調類以突出調線")) }
+                Text(ui("上排陰")).foregroundStyle(Color(uiColor: options.yin))
+                Text(ui("下排陽")).foregroundStyle(Color(uiColor: options.yang))
+                Text(ui("居中未分陰陽"))
             }.font(.caption).lineLimit(1).minimumScaleFactor(0.72).padding(.horizontal, 8)
         }
     }

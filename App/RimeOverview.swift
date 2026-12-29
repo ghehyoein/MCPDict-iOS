@@ -357,17 +357,22 @@ private struct RimeColumns: View {
                     if matches.isEmpty { Text(emptyMessage(result)).foregroundStyle(.secondary) }
                     ForEach(matches) { location in
                         VStack(alignment: .leading, spacing: 6) {
-                            Button {
-                                activeWord = result.word
-                                locate(location)
-                                finishLookup()
-                            } label: {
-                                HStack {
-                                    RimeText(readingTitle(location)).multilineTextAlignment(.leading)
-                                    Spacer(minLength: 0)
-                                    Image(systemName: "chevron.right").font(.caption)
-                                }.contentShape(Rectangle())
-                            }.buttonStyle(.borderless)
+                            HStack(spacing: 3) {
+                                Button {
+                                    activeWord = result.word
+                                    locate(location)
+                                    finishLookup()
+                                } label: {
+                                    HStack {
+                                        RimeText(readingTitle(location)).multilineTextAlignment(.leading)
+                                        Spacer(minLength: 0)
+                                        Image(systemName: "chevron.right").font(.caption)
+                                    }.contentShape(Rectangle())
+                                }.buttonStyle(.borderless)
+                                if let request = RimeReadings.captionRequest(index[location].caption, book: index.book) {
+                                    IPAPlayButton(request: request)
+                                }
+                            }
                             RimeMatchDetails(index: index, location: location, result: result)
                         }
                     }
@@ -559,12 +564,13 @@ private struct RimeResults: View {
                     ForEach(groups) { group in
                         Section {
                             ForEach(group.rows) { location in
-                                Button { open(location) } label: {
-                                    RimeSummary(book: index.book, group: index[location], axis: axis,
-                                                context: index.headings[heading].sections[location.section].label)
+                                let entry = index[location]
+                                RimeSummary(book: index.book, group: entry, axis: axis,
+                                            context: index.headings[heading].sections[location.section].label)
+                                .rimeEntry(label: entry.guangyun?.label ?? entry.head + " " + entry.caption,
+                                           identifier: "rimeEntry-\(heading)-\(location.section)-\(location.row)") {
+                                    open(location)
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("rimeEntry-\(heading)-\(location.section)-\(location.row)")
                                 .listRowInsets(EdgeInsets(top: 9, leading: 10, bottom: 9, trailing: 10))
                                 .listRowBackground(location == target || location == selected
                                     ? AppAccent.color.opacity(0.13) : Color(uiColor: AppTheme.surface))
@@ -652,22 +658,27 @@ private struct RimeSummary: View {
         HStack(spacing: 8) {
             if !ancient {
                 RimeText(group.head, size: 22).font(.title2.weight(.medium))
-                    .frame(minWidth: 30, maxWidth: 52)
+                    .frame(minWidth: 30, maxWidth: 52).allowsHitTesting(false)
             }
             VStack(alignment: .leading, spacing: 3) {
                 if let gy = group.guangyun {
-                    if axis != nil { Text(context).font(.caption).foregroundStyle(.secondary) }
-                    RimeText(group.caption, size: 15).font(.subheadline.weight(.medium))
-                    Text(gy.position).font(.subheadline).foregroundStyle(AppAccent.color)
+                    if axis != nil { Text(context).font(.caption).foregroundStyle(.secondary).allowsHitTesting(false) }
+                    RimeText(group.caption, size: 15).font(.subheadline.weight(.medium)).allowsHitTesting(false)
+                    Text(gy.position).font(.subheadline).foregroundStyle(AppAccent.color).allowsHitTesting(false)
                     if let raw = group.commonReading {
                         RimeReading(raw: raw, book: book, inButton: true)
                     }
-                    Text(ui("字數") + " " + String(group.characters.count)).font(.caption).foregroundStyle(.secondary)
+                    Text(ui("字數") + " " + String(group.characters.count)).font(.caption).foregroundStyle(.secondary).allowsHitTesting(false)
                 } else {
                     let title = description
                     if !title.isEmpty {
-                        RimeText(title, size: 16).font(.callout.weight(.medium))
-                            .foregroundStyle(ancient ? AppAccent.color : Color.primary)
+                        HStack(spacing: 3) {
+                            RimeText(title, size: 16).font(.callout.weight(.medium))
+                                .foregroundStyle(ancient ? AppAccent.color : Color.primary).allowsHitTesting(false)
+                            if let request = RimeReadings.captionRequest(group.caption, book: book) {
+                                IPAPlayButton(request: request, compact: true)
+                            }
+                        }
                     }
                     if let raw = group.commonReading {
                         RimeReading(raw: raw, book: book, inButton: true)
@@ -675,21 +686,20 @@ private struct RimeSummary: View {
                     if ancient || group.characters.count > 1 {
                         let words = ancient ? group.characters[...] : group.characters.dropFirst(group.characters.first == group.head ? 1 : 0)
                         RimeText(words.prefix(8).joined(separator: " ") + (words.count > 8 ? " …" : ""), size: 15)
-                            .font(.subheadline).foregroundStyle(ancient ? Color.primary : Color.secondary).lineLimit(2)
+                            .font(.subheadline).foregroundStyle(ancient ? Color.primary : Color.secondary).lineLimit(2).allowsHitTesting(false)
                     } else if let note = group.notes.first, !note.isEmpty {
-                        RimeText(note, size: 15).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                        RimeText(note, size: 15).font(.subheadline).foregroundStyle(.secondary).lineLimit(2).allowsHitTesting(false)
                     }
                 }
             }
             Spacer(minLength: 0)
             if group.guangyun == nil && book != "古音匯纂" {
                 Text(ui("\(group.characters.count) 字")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: true, vertical: false)
+                    .fixedSize(horizontal: true, vertical: false).allowsHitTesting(false)
             }
-            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).allowsHitTesting(false)
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .contentShape(Rectangle())
     }
 }
 

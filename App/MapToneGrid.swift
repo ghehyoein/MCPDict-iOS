@@ -1,3 +1,4 @@
+import CoreText
 import UIKit
 
 enum MapToneScale: Equatable {
@@ -16,11 +17,22 @@ extension MapTonePattern {
     var visibleTones: [Cell] {
         if mode == .category {
             guard !highlight.isEmpty else { return [] }
-            return cells.filter { $0.name == highlight } + extras.filter { $0.name == highlight }
+            var matches = cells.filter { $0.category == highlight }
+            for item in extras where item.category == highlight { matches.append(item) }
+            return matches
         }
         // A second reading in a primary class must survive the extras toggle.
-        guard !options.showExtras else { return cells + extras }
-        return cells + extras.filter { $0.column >= 0 || (mode == .chart && !highlight.isEmpty && $0.name == highlight) }
+        guard !extras.isEmpty else { return cells }
+        if options.showExtras { return cells + extras }
+        var visible = cells
+        for item in extras where item.column >= 0 { visible.append(item) }
+        return visible
+    }
+
+    // At regional zoom the map needs only the count, not an array of cells.
+    var gridCount: Int {
+        if options.showExtras { return cells.count + extras.count }
+        return extras.reduce(cells.count) { $0 + ($1.column >= 0 ? 1 : 0) }
     }
 
     func ink(_ item: Cell) -> UIColor {
@@ -49,7 +61,6 @@ struct MapToneGrid {
     enum Layout {
         case count(Int)
         case table(Columns, [Cell])
-        case chart([Cell], [Cell])
         case category([Cell])
         case list([Cell])
     }
@@ -63,16 +74,23 @@ struct MapToneGrid {
 
         init(_ main: [Cell]) {
             for item in main where item.column >= 0 {
+                let i = item.column
                 switch item.row {
-                case .yin: yin[item.column].append(item)
-                case .yang: yang[item.column].append(item)
-                case .single: single[item.column].append(item)
+                case .yin:
+                    yin[i].append(item)
+                    upper = max(upper, yin[i].count)
+                case .yang:
+                    yang[i].append(item)
+                    lower = max(lower, yang[i].count)
+                case .single:
+                    single[i].append(item)
                 }
             }
-            upper = max(1, yin.map(\.count).max() ?? 0)
-            lower = max(1, yang.map(\.count).max() ?? 0)
-            let unsplit = single.map(\.count).max() ?? 0
-            if upper + lower < unsplit { lower = unsplit - upper }
+            // Plain entries that coexist with split classes go in the footer
+            // and should not add blank rows to the primary grid.
+            for i in single.indices where yin[i].isEmpty && yang[i].isEmpty {
+                lower = max(lower, single[i].count - upper)
+            }
         }
     }
 
@@ -90,8 +108,7 @@ struct MapToneGrid {
         var height: CGFloat
         var width: CGFloat
         if pattern.mode != .category && scale == .overview {
-            let count = pattern.options.showExtras ? pattern.cells.count + pattern.extras.count : pattern.visibleTones.count
-            layout = .count(count)
+            layout = .count(pattern.gridCount)
             height = 1.35
             width = 2.3
         } else {
@@ -109,21 +126,13 @@ struct MapToneGrid {
                 height = header + row * CGFloat(columns.upper + columns.lower)
                 if !foot.isEmpty { height += Self.listUnits(foot.count) }
                 width = scale == .full ? 12.5 : 10
-            case .chart where items.contains(where: { !$0.levels.isEmpty }):
-                let legend = items.filter { item in
-                    if !pattern.highlight.isEmpty { return pattern.highlight == item.name }
-                    return scale == .full && (labels || pattern.options.showValues || item.levels.isEmpty)
-                }
-                layout = .chart(items, legend)
-                width = scale == .full ? 12.5 : 9
-                height = (scale == .full ? 5.25 : 3.8) + Self.listUnits(legend.count)
             case .category:
                 layout = .category(items)
                 let title = labels && scale == .full
                 width = title ? max(3.8, min(8, CGFloat(pattern.highlight.count))) : 3.25
                 if items.contains(where: { $0.value.count > 4 }) { width = max(width, 5.5) }
                 height = (title ? header : 0) + row * CGFloat(max(1, items.count))
-            default:
+            case .grid:
                 layout = .list(items)
                 width = items.isEmpty ? 2.3 : (items.count > 1 ? 12.5 : 6.25)
                 height = max(1.35, Self.listUnits(items.count))
@@ -141,8 +150,17 @@ struct MapToneGrid {
     }
 
     func draw(in context: CGContext, bounds: CGRect) {
+        let oldTextMatrix = context.textMatrix
+        context.saveGState()
+        defer {
+            context.textMatrix = oldTextMatrix
+            context.restoreGState()
+        }
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.setLineWidth(1.5)
         let area = bounds.insetBy(dx: 3, dy: 2)
-        let pen = MapTonePen(context, pattern: pattern, size: unit)
+        let pen = MapTonePen(context, size: unit)
         switch layout {
         case .count(let count):
             pen.text(count == 0 ? "—" : String(count), in: area)
@@ -151,11 +169,6 @@ struct MapToneGrid {
             let (grid, footer) = area.divided(atDistance: tableHeight, from: .minYEdge)
             drawTable(columns, in: grid, pen: pen)
             drawList(foot, in: footer, pen: pen)
-        case let .chart(items, legend):
-            let chartHeight = area.height - Self.listUnits(legend.count) * unit
-            let (chart, footer) = area.divided(atDistance: chartHeight, from: .minYEdge)
-            pen.chart(items, in: chart, numbered: scale == .full)
-            drawList(legend, in: footer, pen: pen)
         case .category(let items):
             let headerHeight = pattern.options.showLabels && scale == .full ? unit * 1.25 : 0
             let (header, rows) = area.divided(atDistance: headerHeight, from: .minYEdge)
@@ -230,5 +243,106 @@ struct MapToneGrid {
                 pen.line(cell, in: box.insetBy(dx: box.width * 0.18, dy: box.height * 0.2), color: color)
             }
         }
+    }
+}
+
+// Hundreds of neighbouring labels share the same few digits, category names
+// and font sizes. Cache shaped text, never colours or a bitmap of the map.
+private final class ToneGridText {
+    private static let cache: NSCache<NSNumber, ToneGridText> = {
+        let result = NSCache<NSNumber, ToneGridText>()
+        result.countLimit = 4
+        return result
+    }()
+    private final class Label {
+        let line: CTLine
+        let width, height: CGFloat
+        let baseline: CGPoint
+
+        init(_ text: String, font: UIFont) {
+            let value = NSAttributedString(string: text, attributes: [
+                .font: font,
+                NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true
+            ])
+            let shaped = CTLineCreateWithAttributedString(value as CFAttributedString)
+            var ascent: CGFloat = 0, descent: CGFloat = 0
+            let extent = CGFloat(CTLineGetTypographicBounds(shaped, &ascent, &descent, nil))
+            line = shaped
+            width = max(1, extent)
+            height = max(1, ascent + descent)
+            baseline = CGPoint(x: -extent / 2, y: (descent - ascent) / 2)
+        }
+    }
+
+    private let captionFont, numberFont: UIFont
+    private let captions = NSCache<NSString, Label>()
+    private let numbers = NSCache<NSString, Label>()
+
+    private init(size: CGFloat) {
+        captionFont = .systemFont(ofSize: size * 0.85, weight: .medium)
+        numberFont = .monospacedDigitSystemFont(ofSize: size, weight: .semibold)
+        captions.countLimit = 128
+        numbers.countLimit = 192
+    }
+
+    static func forSize(_ size: CGFloat) -> ToneGridText {
+        let key = NSNumber(value: Double(size))
+        if let existing = cache.object(forKey: key) { return existing }
+        let created = ToneGridText(size: size)
+        cache.setObject(created, forKey: key)
+        return created
+    }
+
+    func draw(_ text: String, in box: CGRect, context: CGContext, color: UIColor, caption: Bool) {
+        guard !text.isEmpty, box.width > 1, box.height > 1 else { return }
+        let cache = caption ? captions : numbers
+        let key = text as NSString
+        let label: Label
+        if let cached = cache.object(forKey: key) {
+            label = cached
+        } else {
+            label = Label(text, font: caption ? captionFont : numberFont)
+            if key.length <= 64 { cache.setObject(label, forKey: key) }
+        }
+        let scale = min(1, (box.width - 1) / label.width, box.height / label.height)
+        context.saveGState()
+        context.translateBy(x: box.midX, y: box.midY)
+        context.scaleBy(x: scale, y: -scale)
+        context.textMatrix = .identity
+        context.textPosition = label.baseline
+        context.setFillColor(color.cgColor)
+        CTLineDraw(label.line, context)
+        context.restoreGState()
+    }
+}
+
+private struct MapTonePen {
+    private let context: CGContext
+    private let labels: ToneGridText
+
+    init(_ context: CGContext, size: CGFloat) {
+        self.context = context
+        labels = ToneGridText.forSize(size)
+    }
+
+    func text(_ value: String, in box: CGRect, color: UIColor? = nil, caption: Bool = false) {
+        labels.draw(value, in: box, context: context, color: color ?? (caption ? .secondaryLabel : .label), caption: caption)
+    }
+
+    func shade(_ box: CGRect) {
+        UIColor.tertiarySystemFill.setFill()
+        UIBezierPath(roundedRect: box.insetBy(dx: 1, dy: 1), cornerRadius: 4).fill()
+    }
+
+    func line(_ item: MapTonePattern.Cell, in rect: CGRect, color: UIColor) {
+        guard item.levels.count >= 2 else { return }
+        context.setStrokeColor(color.cgColor)
+        let step = rect.width / CGFloat(item.levels.count - 1)
+        let height = rect.height / 4
+        for (i, level) in item.levels.enumerated() {
+            let p = CGPoint(x: rect.minX + CGFloat(i) * step, y: rect.maxY - CGFloat(level - 1) * height)
+            if i == 0 { context.move(to: p) } else { context.addLine(to: p) }
+        }
+        context.strokePath()
     }
 }

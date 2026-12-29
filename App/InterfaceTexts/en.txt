@@ -1879,9 +1879,6 @@ Back to map
 [調值]
 Pitch values
 
-[調線]
-Contours
-
 [兩者]
 Both
 
@@ -1929,9 +1926,6 @@ Choose a character
 
 [{0} 字]
 {0} chars
-
-[命中 {0} 個語言點]
-{0} matches
 
 [格局]
 Grid
@@ -2022,9 +2016,6 @@ Tone contour colors
 
 [按調型配色]
 Color by contour
-
-[點選調類以突出調線]
-Tap a category to highlight its contour
 
 [調整對照表高度]
 Adjust comparison table height

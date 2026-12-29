@@ -120,5 +120,34 @@ final class MapStressTests: XCTestCase {
                   let view = map.view(for: point) as? LabelAnnotationView else { continue }
             XCTAssertTrue(view.subviews.contains { !$0.isHidden }, "Visible labels must recover after memory pressure")
         }
+        // Cover a real MapKit transition, not just the data projection. Switch
+        // at the full extent after the low-memory notification above.
+        map.setRegion(MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: 32, longitude: 112),
+                                         span: MKCoordinateSpan(latitudeDelta: 40, longitudeDelta: 40)), animated: false)
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let tables = Dictionary(catalog.tables.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let grids = points.compactMap { point -> DialectPoint? in
+            guard let table = tables[point.id] else { return nil }
+            var grid = point
+            grid.reading = ""
+            grid.toneParts = nil
+            grid.tonePattern = MapTonePattern(MapTone.inventory(table))
+            return grid
+        }
+        XCTAssertEqual(grids.count, points.count)
+        for enabled in [true, false] {
+            let began = CACurrentMediaTime()
+            coordinator.setPatternSession(enabled, on: map)
+            coordinator.update(map, points: enabled ? grids : points, fit: 1, revision: enabled ? UUID() : revision)
+            let submit = CACurrentMediaTime() - began
+            while (coordinator.refreshingLabels || coordinator.preparingLayouts) && CACurrentMediaTime() - began < 45 {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            XCTAssertFalse(coordinator.refreshingLabels || coordinator.preparingLayouts)
+            let items = map.annotations.compactMap { $0 as? NativeDialectMap.PointAnnotation }
+            XCTAssertEqual(items.count, points.count)
+            XCTAssertTrue(items.allSatisfy { ($0.point.tonePattern != nil) == enabled })
+            print("TONE_MAP grid=\(enabled) count=\(items.count) submit_seconds=\(submit) total_seconds=\(CACurrentMediaTime() - began)")
+        }
     }
 }

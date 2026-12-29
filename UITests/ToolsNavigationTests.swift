@@ -330,6 +330,9 @@ extension ToolsNavigationTests {
         }
         XCTAssertTrue(reading("toung").waitForExistence(timeout: 12))
         XCTAssertFalse(reading("tuwng").exists)
+        let speaker = app.buttons.matching(identifier: "ipaPlay")
+            .matching(NSPredicate(format: "value == %@", "tuŋ")).firstMatch
+        XCTAssertTrue(speaker.waitForExistence(timeout: 8))
 
         // Keep the live reverse lookup open while changing the shared format.
         app.tabBars.buttons["設定"].tap()
@@ -352,10 +355,14 @@ extension ToolsNavigationTests {
         app.buttons["finishLiveLookup"].tap()
         let first = app.buttons["rimeEntry-0-0-0"]
         XCTAssertTrue(first.waitForExistence(timeout: 8))
-        first.tap()
+        XCTAssertTrue(speaker.waitForExistence(timeout: 8))
+        speaker.tap()
         let head = app.staticTexts["rimeHead"]
+        XCTAssertFalse(head.exists)
+        first.tap()
         XCTAssertTrue(head.waitForExistence(timeout: 8))
         XCTAssertEqual(head.label, "東")
+        XCTAssertTrue(speaker.waitForExistence(timeout: 8))
         let transcription = reading("tuwng")
         XCTAssertTrue(transcription.waitForExistence(timeout: 8))
         XCTAssertTrue(reading("toung").exists)
