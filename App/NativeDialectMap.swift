@@ -72,6 +72,7 @@ struct NativeDialectMap: UIViewRepresentable {
         private var gridScale = MapToneScale.full
         private var scalesGrids = false
         private var annotations = [String: PointAnnotation]()
+        private var insertionTask: Task<Void, Never>?
         private var refreshTask: Task<Void, Never>?
         var refreshingLabels: Bool { refreshTask != nil }
 
@@ -154,7 +155,7 @@ struct NativeDialectMap: UIViewRepresentable {
             let size, labelSize: Double
             let glyph: GlyphStandard
         }
-        var preparingLayouts: Bool { pending != nil }
+        var preparingLayouts: Bool { pending != nil || insertionTask != nil }
         #if DEBUG
         private(set) var lastApplySeconds = 0.0
         #endif
@@ -167,7 +168,12 @@ struct NativeDialectMap: UIViewRepresentable {
             NotificationCenter.default.addObserver(self, selector: #selector(releaseOffscreenBuffers(_:)),
                 name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
         }
-        deinit { pending?.cancel(); refreshTask?.cancel(); NotificationCenter.default.removeObserver(self) }
+        deinit {
+            pending?.cancel()
+            insertionTask?.cancel()
+            refreshTask?.cancel()
+            NotificationCenter.default.removeObserver(self)
+        }
         @objc private func releaseOffscreenBuffers(_ notification: Notification) {
             guard let map = attachedMap else { return }
             layouts.clear()
@@ -247,6 +253,39 @@ struct NativeDialectMap: UIViewRepresentable {
             apply(map, points: points, revision: revision, fontSize: fontSize, readingSize: readingSize,
                   glyph: glyph, changed: contentChanged || fontChanged || interrupted, fontChanged: fontChanged)
         }
+        // MapKit binds and draws the new views on the main run loop, often
+        // after addAnnotations has returned. Leave time for a display cycle
+        // between batches. Only registered items enter the live index so an
+        // interrupted insertion cannot strand points on the following update.
+        private func insert(_ added: [PointAnnotation], on map: MKMapView) {
+            guard !added.isEmpty else { return }
+            guard added.count > 512, map.window != nil else {
+                for item in added { annotations[item.point.id] = item }
+                map.addAnnotations(added)
+                return
+            }
+            let rect = map.visibleMapRect
+            var visible = [PointAnnotation](), other = [PointAnnotation]()
+            for item in added {
+                if rect.contains(MKMapPoint(item.coordinate)) { visible.append(item) }
+                else { other.append(item) }
+            }
+            let ordered = visible + other
+            insertionTask = Task { @MainActor [weak self, weak map] in
+                let batchSize = 96
+                for start in stride(from: 0, to: ordered.count, by: batchSize) {
+                    if start != 0 { try? await Task.sleep(nanoseconds: 18_000_000) }
+                    guard !Task.isCancelled, let self else { return }
+                    guard let map else { self.insertionTask = nil; return }
+                    let batch = Array(ordered[start...].prefix(batchSize))
+                    for item in batch { self.annotations[item.point.id] = item }
+                    map.addAnnotations(batch)
+                    (map as? CachedAccessibilityMapView)?.invalidateAccessibilitySnapshot()
+                }
+                if !Task.isCancelled { self?.insertionTask = nil }
+            }
+        }
+
         private func apply(_ map: MKMapView, points: [DialectPoint], revision: UUID?, fontSize: Double,
                            readingSize: Double, glyph: GlyphStandard, changed: Bool, fontChanged: Bool) {
             #if DEBUG
@@ -254,12 +293,14 @@ struct NativeDialectMap: UIViewRepresentable {
             defer { lastApplySeconds = CACurrentMediaTime() - start }
             #endif
             if changed {
+                insertionTask?.cancel()
+                insertionTask = nil
                 renderedGlyph = glyph
                 if points.count <= 1000 { layouts.clear() }
                 self.fontSize = fontSize; self.readingSize = readingSize
                 // Changing thousands of on-map collision priorities individually
                 // makes MapKit recompute the collision set for each change.
-                // For a large layer switch, register all new annotations together.
+                // For a large layer switch, bind new annotations in batches.
                 // The reuse pool still provides the labels, now configured before
                 // attachment. Zoom, text selection and palette edits stay incremental.
                 let switchLayer = self.points.count > 512 &&
@@ -288,15 +329,13 @@ struct NativeDialectMap: UIViewRepresentable {
                         if differs || fontChanged || densityChanged || gridSizeChanged { item.needsRefresh = true }
                         nextIndex[point.id] = item
                     } else {
-                        let item = PointAnnotation(point)
-                        added.append(item)
-                        nextIndex[point.id] = item
+                        added.append(PointAnnotation(point))
                     }
                 }
                 let removed = annotations.values.filter { nextIndex[$0.point.id] !== $0 }
                 annotations = nextIndex
                 if !removed.isEmpty { map.removeAnnotations(removed) }
-                if !added.isEmpty { map.addAnnotations(added) }
+                insert(added, on: map)
                 refresh(map)
                 (map as? CachedAccessibilityMapView)?.invalidateAccessibilitySnapshot()
             }

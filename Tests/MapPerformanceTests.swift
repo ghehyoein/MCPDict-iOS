@@ -57,6 +57,35 @@ final class MapPerformanceTests: XCTestCase {
         XCTAssertFalse(coordinator.refreshingLabels)
     }
 
+    @MainActor func testPartialInsertionSurvivesReplacementAndDoesNotReviveOldPoints() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        window.rootViewController = controller
+        let map = CachedAccessibilityMapView(frame: window.bounds)
+        controller.view.addSubview(map)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let coordinator = NativeDialectMap.Coordinator { _ in }
+        let initial = (0..<768).map { i in
+            DialectPoint(id: String(i), name: "點\(i)", longitude: 113, latitude: 23, color: "#008080", reading: "")
+        }
+        coordinator.update(map, points: initial, fit: 0, revision: UUID())
+        let end = Date().addingTimeInterval(10)
+        while map.annotations.isEmpty && Date() < end { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertGreaterThan(map.annotations.count, 0)
+        XCTAssertLessThan(map.annotations.count, initial.count)
+        let next = Array(initial.dropFirst(32))
+        let key = UUID()
+        coordinator.update(map, points: next, fit: 0, revision: key)
+        coordinator.update(map, points: next, fit: 0, revision: key)
+        while coordinator.preparingLayouts && Date() < end { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertFalse(coordinator.preparingLayouts)
+        let items = map.annotations.compactMap { $0 as? NativeDialectMap.PointAnnotation }
+        XCTAssertEqual(items.count, next.count)
+        XCTAssertEqual(Set(items.map { $0.point.id }), Set(next.map(\.id)))
+    }
+
     @MainActor func testSameLocationKeepsMatchedReadingAboveNameAndRejectsStaleTap() throws {
         let map = MKMapView()
         let coordinator = NativeDialectMap.Coordinator { _ in }
