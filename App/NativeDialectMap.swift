@@ -257,6 +257,19 @@ struct NativeDialectMap: UIViewRepresentable {
                 renderedGlyph = glyph
                 if points.count <= 1000 { layouts.clear() }
                 self.fontSize = fontSize; self.readingSize = readingSize
+                // Changing thousands of on-map collision priorities individually
+                // makes MapKit recompute the collision set for each change.
+                // For a large layer switch, register all new annotations together.
+                // The reuse pool still provides the labels, now configured before
+                // attachment. Zoom, text selection and palette edits stay incremental.
+                let switchLayer = self.points.count > 512 &&
+                    (self.points.first?.tonePattern != nil) != (points.first?.tonePattern != nil)
+                if switchLayer {
+                    refreshTask?.cancel()
+                    refreshTask = nil
+                    deferred.removeAllObjects()
+                    editors.removeAllObjects()
+                }
                 let densityChanged = (self.points.count > 1000) != (points.count > 1000)
                 self.points = points; self.revision = revision
                 scalesGrids = points.contains { $0.tonePattern?.options.autoScale == true }
@@ -268,7 +281,7 @@ struct NativeDialectMap: UIViewRepresentable {
                 nextIndex.reserveCapacity(points.count)
                 var added = [PointAnnotation]()
                 for point in points {
-                    if let item = annotations[point.id], item.point.latitude == point.latitude,
+                    if !switchLayer, let item = annotations[point.id], item.point.latitude == point.latitude,
                        item.point.longitude == point.longitude {
                         let differs = item.point != point
                         if differs { item.point = point }
@@ -337,6 +350,7 @@ struct NativeDialectMap: UIViewRepresentable {
             view.inspect = { [weak self, weak point, weak view] name in
                 // A previous character may still be visible during batch relayout.
                 guard let self, self.pending == nil, let point, !point.needsRefresh,
+                      self.annotations[point.point.id] === point,
                       let view, point.boundLabel === view else { return }
                 self.inspect?(name)
             }

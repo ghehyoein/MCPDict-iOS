@@ -136,6 +136,11 @@ final class MapStressTests: XCTestCase {
         }
         XCTAssertEqual(grids.count, points.count)
         for enabled in [true, false] {
+            let frames = FrameProbe()
+            let tick = CADisplayLink(target: frames, selector: #selector(FrameProbe.frame(_:)))
+            tick.add(to: .main, forMode: .common)
+            defer { tick.invalidate() }
+            frames.frame(tick)
             let began = CACurrentMediaTime()
             coordinator.setPatternSession(enabled, on: map)
             coordinator.update(map, points: enabled ? grids : points, fit: 1, revision: enabled ? UUID() : revision)
@@ -144,9 +149,21 @@ final class MapStressTests: XCTestCase {
                 try await Task.sleep(nanoseconds: 10_000_000)
             }
             XCTAssertFalse(coordinator.refreshingLabels || coordinator.preparingLayouts)
+            // Check the rendered annotations too. MapKit may defer binding
+            // views until the following display cycle after a batch change.
+            map.layoutIfNeeded()
+            try await Task.sleep(nanoseconds: 500_000_000)
+            frames.frame(tick)
+            tick.invalidate()
             let items = map.annotations.compactMap { $0 as? NativeDialectMap.PointAnnotation }
             XCTAssertEqual(items.count, points.count)
             XCTAssertTrue(items.allSatisfy { ($0.point.tonePattern != nil) == enabled })
+            let labels = items.compactMap { $0.boundLabel }.filter { $0.window != nil }
+            XCTAssertFalse(labels.isEmpty)
+            let expected: MKFeatureDisplayPriority = enabled ? .defaultHigh : .required
+            XCTAssertTrue(labels.allSatisfy { $0.displayPriority == expected })
+            XCTAssertLessThan(CACurrentMediaTime() - began, 45)
+            print("TONE_RENDER grid=\(enabled) labels=\(labels.count) footprint=\(footprint()) longest_frame=\(frames.intervals.max() ?? 0)")
             print("TONE_MAP grid=\(enabled) count=\(items.count) submit_seconds=\(submit) total_seconds=\(CACurrentMediaTime() - began)")
         }
     }
