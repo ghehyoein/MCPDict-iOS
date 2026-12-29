@@ -126,23 +126,32 @@ extension MapToneUITests {
         field.tap()
         field.typeText("中输")
         app.buttons["查詢"].tap()
-        let picker = app.buttons["mapCharacterMenu"]
+        let picker = app.scrollViews["mapCharacterVariants"]
         XCTAssertTrue(picker.waitForExistence(timeout: 10))
+        XCTAssertLessThan(picker.frame.height, 80)
+        XCTAssertFalse(app.buttons["mapCharacterMenu"].exists)
         XCTAssertFalse(app.buttons["collapseMapSearch"].exists)
         XCTAssertTrue(field.isHittable)
         XCTAssertFalse(app.descendants(matching: .any)["mapPointStatus"].exists)
         XCTAssertTrue(app.buttons["characterRangeButton"].isHittable)
-        picker.tap()
-        app.buttons["輸"].tap()
+        let variant = app.buttons["mapCharacter-輸"]
+        XCTAssertTrue(variant.waitForExistence(timeout: 8))
+        XCTAssertTrue(variant.isHittable)
+        variant.tap()
         let reading = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24))
         func check(_ label: String) {
             let match = reading.matching(NSPredicate(format: "label == %@", label)).firstMatch
             XCTAssertTrue(match.waitForExistence(timeout: 45), label)
         }
         check("su1")
+        let count = app.descendants(matching: .any).matching(identifier: "mapResultCount").firstMatch
+        XCTAssertTrue(count.waitForExistence(timeout: 8))
+        XCTAssertEqual(count.label, "查詢到 1 個語言點的結果")
         XCTAssertTrue(field.isHittable)
         XCTAssertEqual(field.value as? String, "中输")
         app.buttons["mapTonePatterns"].tap()
+        XCTAssertFalse(picker.exists)
+        XCTAssertFalse(count.exists)
         app.segmentedControls.buttons["調類"].tap()
         let compare = app.buttons["mapCompareClasses"]
         XCTAssertTrue(compare.waitForExistence(timeout: 8))
@@ -151,6 +160,8 @@ extension MapToneUITests {
         check("31")
         app.buttons["closeTonePatterns"].tap()
         check("su1")
+        XCTAssertTrue(picker.waitForExistence(timeout: 8))
+        XCTAssertEqual(count.label, "查詢到 1 個語言點的結果")
         XCTAssertFalse(app.buttons["expandMapSearch"].exists)
         XCTAssertTrue(field.isHittable)
         XCTAssertTrue(app.buttons["mapLanguageSelection"].isHittable)

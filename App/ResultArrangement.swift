@@ -92,6 +92,7 @@ struct DictionaryResultTable: View {
     @AppStorage("uniqueSchemeRows") private var unique = false
     let languagesAsRows: Bool
     var viewportHeight: CGFloat = 500
+    var onFilter: (Int, [String]?) -> Void = { _, _ in }
     @State private var excluded = Set<String>()
     @State private var includeNotes = false
     @State private var exporting = false
@@ -204,6 +205,9 @@ struct DictionaryResultTable: View {
                 }
         }
         .id(languagesAsRows)
+        .onChange(of: excluded, initial: true) { _, _ in
+            onFilter(revision, excluded.isEmpty ? nil : languages)
+        }
         .frame(height: max(240, viewportHeight * 0.65)).accessibilityIdentifier("dictionary-result-table")
     }
 

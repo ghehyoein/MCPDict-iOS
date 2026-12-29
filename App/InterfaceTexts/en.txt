@@ -2022,3 +2022,15 @@ Adjust comparison table height
 
 [聲調格局設定]
 Tone pattern settings
+
+[查詢到 {0} 個語言點的結果]
+Results from {0} language points
+
+[查詢到 1 個語言點的結果]
+Results from 1 language point
+
+[未查到]
+No results
+
+[在地圖上顯示未查到結果的語言點]
+Show language points without results on the map

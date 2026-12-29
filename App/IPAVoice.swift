@@ -24,6 +24,9 @@ struct IPARequest: Hashable, Codable {
     var table = ""
     var tones = ""
     var preferred = ""
+    // One button targets one selected reconstruction, even if several
+    // authors give the same form. Unselected composite records stay intact.
+    var oncePerReading: Bool { !preferred.isEmpty }
 
     // Analytical tools have already converted source spellings into IPA,
     // but may still use the original point's tone numbers.
@@ -181,7 +184,8 @@ final class IPAVoice: NSObject, WKScriptMessageHandler, WKNavigationDelegate, AV
         serial += 1
         timeout(25)
         let request: [String: Any] = ["id": serial, "ipa": pending.ipa, "table": pending.table,
-                                      "tones": pending.tones, "preferred": pending.preferred, "sandhi": false]
+                                      "tones": pending.tones, "preferred": pending.preferred,
+                                      "oncePerReading": pending.oncePerReading, "sandhi": false]
         web.callAsyncJavaScript("window.speakIPA(request); return true", arguments: ["request": request], in: nil, in: .page) { [weak self, weak web] result in
             if case .failure = result, self?.web === web { self?.reset() }
         }

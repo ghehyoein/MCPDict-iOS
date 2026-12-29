@@ -10,6 +10,7 @@ struct PhoneticKey: Equatable {
 struct PhoneticAnchor: Hashable {
     let title: String
     var offset = 0
+    static let missing = PhoneticAnchor(title: "\u{0}missing")
 }
 
 struct PhoneticOutput {
@@ -306,7 +307,7 @@ struct PhoneticRow: View {
                 Spacer()
                 DictionaryReadingActions(reading: reading)
             }
-        }.padding(.trailing, 26)
+        }.padding(.trailing, model.characterMatches?.missing.isEmpty == false ? 42 : 26)
     }
 }
 
@@ -317,6 +318,7 @@ struct PhoneticIndex: UIViewRepresentable {
     let groups: [PhoneticOutput.Group]
     let pinned: Bool
     @Binding var tracking: Bool
+    var missingTitle: String? = nil
     let jump: (String) -> Void
 
     final class IndexTable: UITableView {
@@ -411,12 +413,14 @@ struct PhoneticIndex: UIViewRepresentable {
             feedback.prepare()
             jump(targets[index])
         }
-        func update(_ groups: [PhoneticOutput.Group], table: UITableView) {
-            let values = groups.map { $0.id.title }
-            guard targets != values else { return }
+        func update(_ groups: [PhoneticOutput.Group], table: UITableView, missingTitle: String? = nil) {
+            var values = groups.map { $0.id.title }
+            if missingTitle != nil { values.append(PhoneticAnchor.missing.title) }
+            guard targets != values || (missingTitle != nil && titles.last != missingTitle) else { return }
             generation += 1
             targets = values
-            titles = values.map { $0.isEmpty ? "∅" : $0 }
+            titles = groups.map { $0.id.title.isEmpty ? "∅" : $0.id.title }
+            if let missingTitle { titles.append(missingTitle) }
             last = nil
             table.reloadData()
         }
@@ -460,6 +464,6 @@ struct PhoneticIndex: UIViewRepresentable {
         table.accessibilityIdentifier = visible ? "phoneticIndex" : nil
         table.sectionIndexColor = AppAccent.uiColor
         context.coordinator.jump = jump
-        if visible { context.coordinator.update(groups, table: table) }
+        if visible { context.coordinator.update(groups, table: table, missingTitle: missingTitle) }
     }
 }

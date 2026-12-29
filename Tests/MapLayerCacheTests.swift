@@ -2,6 +2,48 @@ import XCTest
 @testable import MCPDictIOS
 
 final class MapLayerCacheTests: XCTestCase {
+    func testUnmatchedPointsAreNameOnlyAndFollowToggleAcrossLayerSwitches() async throws {
+        func point(_ name: String, _ longitude: Double) -> TablePackage {
+            TablePackage(id: name, name: name, fullName: name, atlas: [], dictionary: [], administrative: [],
+                         source: "", sourceCommit: "", recordCount: 0, size: 0, sha256: "",
+                         url: URL(string: "https://github.com/osfans/MCPDict")!, metadata: [:],
+                         location: TableLocation(longitude: longitude, latitude: 29))
+        }
+        let a = point("甲", 100), b = point("乙", 120)
+        let cache = MapLayerCache()
+        let order = MapLayerCache.Order(revision: 1, kind: .language, grouping: .atlas)
+        let names: Set<String> = ["甲", "乙"]
+        for mode in SearchMode.allCases {
+            let line = MapSearchResult.Line(text: "中", pronunciation: "a1", note: "原註")
+            let input = MapProjection(group: ["甲": [line]], mode: mode, tableByName: ["甲": a, "乙": b],
+                                      colorGrouping: .atlas, colors: ["乙": "#AA7733"], toneStyle: "hidden",
+                                      pitchStyle: "hidden", noteMode: .always)
+            var search = MapLayerCache.Search(submission: UUID(), character: "中", formats: "", tone: "hidden",
+                                              pitch: "hidden", notes: .always)
+            func layer(_ display: ToneMapDisplay? = nil) async throws -> MapLayer {
+                try await cache.layer(input: input, tables: [a,b], orderKey: order, names: names,
+                                      search: search, display: display, options: MapToneOptions(), comparing: nil)
+            }
+            let both = try await layer()
+            XCTAssertEqual(both.points.count, 2)
+            let miss = try XCTUnwrap(both.points.first { $0.name == "乙" })
+            XCTAssertTrue(miss.reading.isEmpty)
+            XCTAssertNil(miss.toneParts)
+            XCTAssertNil(miss.opensReading)
+            XCTAssertEqual(miss.color, "#AA7733")
+            search.showUnmatched = false
+            let hits = try await layer()
+            XCTAssertEqual(hits.points.map(\.name), ["甲"])
+            let grid = try await layer(ToneMapDisplay())
+            XCTAssertEqual(grid.points.count, 2)
+            let restored = try await layer()
+            XCTAssertEqual(restored.revision, hits.revision)
+            search.showUnmatched = true
+            let reset = try await layer()
+            XCTAssertEqual(reset.points, both.points)
+        }
+    }
+
     func testFullCatalogSearchPatternAndRestore() async throws {
         let url = try XCTUnwrap(Bundle.main.url(forResource: "catalog", withExtension: "json", subdirectory: "BundledTables"))
         let tables = try JSONDecoder().decode(TableCatalog.self, from: Data(contentsOf: url)).tables.filter { $0.location?.valid == true }

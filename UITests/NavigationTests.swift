@@ -284,7 +284,7 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(reading.waitForExistence(timeout: 10))
         XCTAssertTrue(reading.isHittable)
         XCTAssertFalse(app.descendants(matching: .any)["mapPointStatus"].exists)
-        XCTAssertTrue(app.buttons["mapCharacterMenu"].isHittable)
+        XCTAssertTrue(app.buttons["mapCharacter-中"].isHittable)
         XCTAssertTrue(app.buttons["characterRangeButton"].isHittable)
 
         let labelFrame = reading.frame
@@ -337,30 +337,103 @@ final class NavigationTests: XCTestCase {
         app.buttons["selectAllLanguages"].tap(); app.buttons["finishLanguages"].tap()
         func query(_ hint: String, _ value: String) {
             let field = app.textFields[hint]
-            field.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-            if hint != "請輸入漢字或 Unicode 碼" { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2)) }
+            XCTAssertTrue(field.waitForExistence(timeout: 8))
+            field.tap()
+            if hint != "請輸入漢字或 Unicode 碼" {
+                let clear = app.buttons["clearInput"]
+                XCTAssertTrue(clear.waitForExistence(timeout: 5))
+                clear.tap()
+            }
             field.typeText(value); app.buttons["查詢"].tap()
         }
-        let mark = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24)).firstMatch
+        let marks = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24))
+        let variants = app.scrollViews["mapCharacterVariants"]
+        func selectTraditional() {
+            XCTAssertTrue(variants.waitForExistence(timeout: 8))
+            XCTAssertLessThan(variants.frame.height, 80)
+            let traditional = app.buttons["mapCharacter-輸"]
+            XCTAssertTrue(traditional.waitForExistence(timeout: 8))
+            traditional.tap()
+        }
         query("請輸入漢字或 Unicode 碼", "中输")
-        XCTAssertTrue(app.buttons["mapCharacterMenu"].waitForExistence(timeout: 8))
-        app.buttons["mapCharacterMenu"].tap()
-        XCTAssertTrue(app.buttons["輸"].waitForExistence(timeout: 8))
-        app.buttons["輸"].tap()
-        XCTAssertEqual(mark.label, "su1")
+        selectTraditional()
+        let selected = marks.matching(NSPredicate(format: "label == %@", "su1")).firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 8))
         app.segmentedControls.buttons["發音"].tap()
         XCTAssertEqual(app.textFields.firstMatch.value as? String, "中输")
-        XCTAssertEqual(mark.label, "su1")
+        XCTAssertTrue(selected.exists)
         query("請輸入讀音", "u1")
-        XCTAssertTrue(mark.waitForExistence(timeout: 8))
-        XCTAssertTrue(mark.label.contains("输") && mark.label.contains("輸"))
+        let both = marks.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "输", "輸")).firstMatch
+        XCTAssertTrue(both.waitForExistence(timeout: 8))
+        XCTAssertFalse(variants.exists)
         app.segmentedControls.buttons["註釋"].tap()
         query("請輸入註釋", "運送貨物的完整註釋")
-        XCTAssertTrue(app.buttons["mapCharacterMenu"].waitForExistence(timeout: 8))
-        app.buttons["mapCharacterMenu"].tap()
-        XCTAssertTrue(app.buttons["輸"].waitForExistence(timeout: 8))
-        app.buttons["輸"].tap()
-        XCTAssertEqual(mark.label, "su1  運送貨物的完整註釋")
+        let noteVariants = app.scrollViews["noteInputVariants"]
+        XCTAssertTrue(noteVariants.waitForExistence(timeout: 8))
+        selectTraditional()
+        XCTAssertLessThan(noteVariants.frame.height, 80)
+        let note = marks.matching(NSPredicate(format: "label == %@", "su1  運送貨物的完整註釋")).firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 8))
+    }
+
+    @MainActor func testMapUnmatchedTogglePreservesQueryAndMatchCount() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection"]
+        app.launch()
+        let map = tab(app, "地圖")
+        XCTAssertTrue(map.waitForExistence(timeout: 15))
+        map.tap()
+        let field = app.textFields["請輸入漢字或 Unicode 碼"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("中关")
+        app.buttons["查詢"].tap()
+
+        // Only 中 occurs in the fixture. Start with a match to center the map,
+        // then switch to an unrecorded form without changing the query text.
+        let id = String(repeating: "a", count: 24)
+        let name = app.descendants(matching: .any).matching(identifier: "map-name-" + id).firstMatch
+        let reading = app.descendants(matching: .any).matching(identifier: "map-reading-" + id).firstMatch
+        let counts = app.descendants(matching: .any).matching(identifier: "mapResultCount")
+        func checkCount(_ number: Int) {
+            let text = "查詢到 \(number) 個語言點的結果"
+            let status = counts.matching(NSPredicate(format: "label == %@", text)).firstMatch
+            XCTAssertTrue(status.waitForExistence(timeout: 10), text)
+            XCTAssertEqual(field.value as? String, "中关")
+        }
+        func changeVisibility(from before: String, to after: String) {
+            tab(app, "設定").tap()
+            let toggle = app.switches.matching(identifier: "mapShowUnmatchedToggle").firstMatch
+            reveal(toggle, in: app)
+            XCTAssertTrue(toggle.isHittable)
+            XCTAssertEqual(toggle.value as? String, before)
+            let width = toggle.frame.width
+            let x = width > 100 ? 1 - 37 / width : 0.5
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).press(forDuration: 0.2)
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", after), object: toggle)
+            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
+            map.tap()
+        }
+
+        checkCount(1)
+        XCTAssertTrue(reading.waitForExistence(timeout: 10))
+        app.buttons["mapCharacter-关"].tap()
+        checkCount(0)
+        XCTAssertTrue(reading.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        changeVisibility(from: "1", to: "0")
+        checkCount(0)
+        XCTAssertTrue(name.waitForNonExistence(timeout: 10))
+        app.buttons["mapCharacter-中"].tap()
+        checkCount(1)
+        XCTAssertTrue(reading.waitForExistence(timeout: 10))
+        app.buttons["mapCharacter-关"].tap()
+        checkCount(0)
+        XCTAssertTrue(name.waitForNonExistence(timeout: 10))
+        changeVisibility(from: "0", to: "1")
+        checkCount(0)
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        XCTAssertFalse(reading.exists)
     }
 
     @MainActor func testIndependentRootLevelsAndExclusiveRegions() throws {

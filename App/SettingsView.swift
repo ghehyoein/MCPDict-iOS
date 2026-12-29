@@ -9,6 +9,7 @@ struct SettingsView: View {
     @AppStorage(AppTypography.interfaceKey) private var fontSize = 17.0
     @AppStorage(AppTypography.mapKey) private var mapSize = 16.0
     @AppStorage(AppTypography.readingKey) private var readingSize = 16.0
+    @AppStorage(MapVisibilityPreference.key) private var showUnmatched = MapVisibilityPreference.defaultValue
     @State private var confirmReset = false
     var body: some View {
         NavigationStack {
@@ -43,6 +44,8 @@ struct SettingsView: View {
                 Section {
                     Toggle(ui("模擬發音"), isOn: $ipaPlaybackEnabled)
                         .accessibilityIdentifier("ipaPlaybackToggle")
+                    Toggle(ui("在地圖上顯示未查到結果的語言點"), isOn: $showUnmatched)
+                        .accessibilityIdentifier("mapShowUnmatchedToggle")
                 }
                 Section(ui("界面外觀")) {
                     option(ui("跟隨系統"), value: "system", selection: $appearance)

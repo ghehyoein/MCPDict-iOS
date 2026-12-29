@@ -25,6 +25,7 @@ actor MapLayerCache {
         let tone: String
         let pitch: String
         let notes: MapNoteMode
+        var showUnmatched = MapVisibilityPreference.defaultValue
     }
 
     private var ranking: Order?
@@ -106,7 +107,7 @@ actor MapLayerCache {
         var projection = input
         projection.colors = tableColors
         if normal {
-            let layer = MapLayer(points: try projection.project(selected))
+            let layer = MapLayer(points: try projection.project(selected, showUnmatched: search.showUnmatched))
             try Task.checkCancellation()
             previous = (search, names, layer)
             needsRecolor = false

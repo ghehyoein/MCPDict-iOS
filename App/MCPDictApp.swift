@@ -74,7 +74,7 @@ final class AppModel: ObservableObject {
                 }
             }
         }
-        let names = Set(results.map(\.language))
+        let names = Set(resultCoverage?.names ?? results.map(\.language))
         mapHandoff = MapHandoff(character: character, result: found, names: names)
         activeTab = 2
     }
@@ -93,11 +93,24 @@ final class AppModel: ObservableObject {
         if results.count <= 20_000 && grid.characters.count <= 128 { cachedGrid = grid }
         return grid
     }
-    @Published var results = [Reading]() { didSet { resultRevision += 1; cachedGrid = nil; characterGroupCache = [:]; completeCharacterIndex = false; homophoneCache = nil } }
+    private(set) var resultCoverage: DictionaryCoverage?
+    private(set) var characterMatches: DictionaryPointMatches?
+    @Published var results = [Reading]() {
+        didSet {
+            resultRevision += 1
+            cachedGrid = nil; characterGroupCache = [:]; completeCharacterIndex = false; homophoneCache = nil
+            resultCoverage = nil; characterMatches = nil
+        }
+    }
     @Published var resultMode: SearchMode = .character
     @Published var resultQuery = ""
     @Published var resultCharacters = [String]()
-    @Published var selectedResultCharacter = ""
+    @Published var selectedResultCharacter = "" {
+        didSet {
+            characterMatches = resultMode == .pronunciation ? resultCoverage?.all
+                : resultCoverage?.matches(for: characterGroupCache[selectedResultCharacter] ?? [])
+        }
+    }
     @Published var downloading = false
     @Published var downloadedCount = 0
     @Published var tableProgress = 0.0
@@ -193,7 +206,7 @@ final class AppModel: ObservableObject {
                 for book in RimeCategory.allCases.flatMap(\.books) {
                     UserDefaults.standard.removeObject(forKey: RimeOptions.key(book))
                 }
-                for key in ["mapCharacterNotes", MapToneOptions.key, IPAPlayback.preferenceKey, CharacterSearchRange.preferenceKey, "resultArrangement", "favoriteAction", FavoritePreferences.defaultsKey, ReferencePreferences.key, OnlineDictionaryPreferences.key, ReadingFormatPreferences.key, ComparisonPalette.key, "autoClearCache", "longTextFormat", "longTextLanguage", "gameLanguage", "glyphStandard", "notebookCategory", "notebookCategories", "colorScheme", AppTypography.interfaceKey, AppTypography.mapKey, AppTypography.readingKey] { UserDefaults.standard.removeObject(forKey: key) }
+                for key in ["mapCharacterNotes", MapToneOptions.key, IPAPlayback.preferenceKey, MapVisibilityPreference.key, CharacterSearchRange.preferenceKey, "resultArrangement", "favoriteAction", FavoritePreferences.defaultsKey, ReferencePreferences.key, OnlineDictionaryPreferences.key, ReadingFormatPreferences.key, ComparisonPalette.key, "autoClearCache", "longTextFormat", "longTextLanguage", "gameLanguage", "glyphStandard", "notebookCategory", "notebookCategories", "colorScheme", AppTypography.interfaceKey, AppTypography.mapKey, AppTypography.readingKey] { UserDefaults.standard.removeObject(forKey: key) }
                 for namespace in ["dictionary", "map", "downloads", "games", "longText"] {
                     selectionCache.defaults.removeObject(forKey: "languageSelection." + namespace)
                     selectionCache.defaults.removeObject(forKey: "selectionMode." + namespace)
@@ -272,12 +285,14 @@ final class AppModel: ObservableObject {
         let characterRange = CharacterSearchRange(rawValue: UserDefaults.standard.string(forKey: CharacterSearchRange.preferenceKey) ?? "") ?? .all
         let previous = more ? results : []
         let tables = installed?.tables ?? []
+        let allLanguages = more ? resultCoverage?.names : (languages.isEmpty ? nil : languages)
         let rankKey = RankKey(revision: tableRevision, kind: languageSelection.kind, grouping: languageSelection.grouping,
                               schemes: languageSelection.kind == .custom ? languageSelection.custom : nil)
         let cachedRanks = rankCache?.0 == rankKey ? rankCache?.1 : nil
         let task = Task.detached(priority: .userInitiated) { [repository] in
             try await PreparedDictionarySearch.run(request, tables: tables, range: characterRange,
-                                                   repository: repository, previous: previous, cachedRanks: cachedRanks)
+                                                   repository: repository, previous: previous, cachedRanks: cachedRanks,
+                                                   allLanguages: allLanguages)
         }
         searchTask = task
         do {
@@ -287,11 +302,12 @@ final class AppModel: ObservableObject {
             guard token == generation, !Task.isCancelled else { return }
             rankCache = (rankKey, prepared.ranks)
             results = prepared.rows
+            resultCoverage = prepared.coverage
             characterGroupCache = prepared.groups
             completeCharacterIndex = request.1 != .pronunciation
             homophoneCache = prepared.homophones
             lastSearch = request
-            resultMode = request.1; resultQuery = request.0
+            resultMode = request.1; resultQuery = prepared.coverage == nil ? "" : request.0
             resultCharacters = prepared.characters
             selectedResultCharacter = (request.1 == .character ? prepared.characters.first { prepared.groups[$0] != nil } : nil) ?? resultCharacters.first ?? ""
             hasMore = false
@@ -300,7 +316,7 @@ final class AppModel: ObservableObject {
     }
     func resetSettings() {
         let defaults = selectionCache.defaults
-        let keys = [IPAPlayback.preferenceKey, "appearance", "uiLanguage", "glyphStandard", "gameLanguage", AppTypography.interfaceKey, AppTypography.mapKey,
+        let keys = [IPAPlayback.preferenceKey, MapVisibilityPreference.key, "appearance", "uiLanguage", "glyphStandard", "gameLanguage", AppTypography.interfaceKey, AppTypography.mapKey,
                     AppTypography.readingKey, "toneStyle", "pitchStyle", "colorScheme", "dictionaryPalette",
                     "mapPalette", "mapCharacterNotes", MapToneOptions.key, "wordSpelling", "uniqueSchemeRows", "baseMapStyle", "resultArrangement", CharacterSearchRange.preferenceKey, "preferredMapApp", ReferencePreferences.key, OnlineDictionaryPreferences.key, ReadingFormatPreferences.key, ComparisonPalette.key, "autoClearCache", "longTextFormat", "longTextLanguage"]
         let prefixes = ["rimeOptions.", "languageSelection.", "selectionMode.", "grouping.", "roles.", "regionNode.", "island.", "history.", "islandMode.", "historyMode.", "transitions."]
@@ -311,7 +327,7 @@ final class AppModel: ObservableObject {
         customPalette.select("")
         selectedLanguages = nil; language = ""
         query = ""; mode = .character; generation += 1; searching = false
-        results = []; resultCharacters = []; hasMore = false; lastSearch = nil; mapHandoff = nil
+        results = []; resultQuery = ""; resultCharacters = []; selectedResultCharacter = ""; hasMore = false; lastSearch = nil; mapHandoff = nil
         settingsRevision += 1
     }
     @Published var settingsRevision = 0
@@ -386,7 +402,7 @@ final class AppModel: ObservableObject {
     }
     func refreshAfterTables() async throws {
         generation += 1
-        results = []; hasMore = false; lastSearch = nil; searching = false
+        results = []; resultQuery = ""; resultCharacters = []; selectedResultCharacter = ""; hasMore = false; lastSearch = nil; searching = false
         // A cancelled download still commits its completed tables. Refresh that
         // committed state without inheriting the cancelled network task.
         languages = try await Task.detached { [repository] in
@@ -666,6 +682,21 @@ struct SearchView: View {
         }
     }
 
+    @State private var filteredGrid: (revision: Int, matches: DictionaryPointMatches)?
+    private var showingGrid: Bool { arrangement == "horizontal" || arrangement == "vertical" }
+    private var displayedMatches: DictionaryPointMatches? {
+        guard showingGrid else { return model.characterMatches }
+        if let filteredGrid, filteredGrid.revision == model.resultRevision { return filteredGrid.matches }
+        return model.resultCoverage?.all
+    }
+    private var hasMissingPoints: Bool { displayedMatches?.missing.isEmpty == false }
+    private func updateGridMatches(revision: Int, languages: [String]?) {
+        guard showingGrid, revision == model.resultRevision, let coverage = model.resultCoverage else { return }
+        filteredGrid = languages.map {
+            (revision: revision, matches: DictionaryPointMatches(scope: coverage.names, hits: Set($0)))
+        }
+    }
+
     @State private var phonetics = PhoneticOutput()
     @State private var sorter = PhoneticSorter()
     private var phoneticKey: PhoneticKey? {
@@ -709,29 +740,37 @@ struct SearchView: View {
                             QueryButton { submitQuery() }
                         }.queryHistoryAnchor("dictionary")
                         LanguageSelectionPanel(tables: model.installed?.tables ?? [], names: Binding(get: { model.selectedLanguageNames }, set: { model.selectLanguages($0) }), state: selector, entryID: "dictionaryLanguageSelection", finished: { if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { submitQuery() } })
+                        if let matches = displayedMatches {
+                            Text(ui("查詢到 \(matches.count) 個語言點的結果"))
+                                .font(.caption).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityIdentifier("dictionaryResultCount")
+                        }
                     }
                 }
                 if model.searching { ProgressView(ui("查詢中…")) }
                 if model.updating { ProgressView(ui(model.status)) }
                 else if model.installed?.tables.isEmpty != false {
                     ContentUnavailableView(ui("先選擇字表"), systemImage: "arrow.down.circle", description: Text(ui("前往「設定 → 字表下載」恢復所需字表，或手動檢查上游更新。")))
-                } else if model.results.isEmpty && !model.searching {
+                } else if model.results.isEmpty && model.resultCoverage == nil && !model.searching {
                     SystemText(ui("輸入查詢內容；若沒有結果，可切換語言或使用原始字形／讀音。"))
                 }
                 resultsSection(viewport: viewport.frame(in: .global))
-                if model.hasMore { Button(ui("載入更多（每次 100 筆）")) { Task { await model.search(more: true) } }.disabled(model.searching) }
                 }.listRowSeparator(.hidden).listSectionSeparator(.hidden)
             }.appPageStyle()
             .listStyle(.plain)
             .overlay(alignment: .trailing) {
-                if model.resultMode != .pronunciation, !model.resultCharacters.isEmpty,
-                   let key = phoneticKey, phonetics.key == key, !phonetics.groups.isEmpty, !searchFocused {
-                    PhoneticIndex(groups: phonetics.groups, pinned: resultHeaderPinned, tracking: $trackingIndex) { title in
+                if let key = phoneticKey, phonetics.key == key, !searchFocused,
+                   hasMissingPoints || (!phonetics.groups.isEmpty && !model.resultCharacters.isEmpty) {
+                    let missingTitle = hasMissingPoints ? ui("未查到") : nil
+                    let indexCount = phonetics.groups.count + (missingTitle == nil ? 0 : 1)
+                    PhoneticIndex(groups: phonetics.groups, pinned: resultHeaderPinned, tracking: $trackingIndex,
+                                  missingTitle: missingTitle) { title in
                         // Keep the first group close to the sticky picker so that
                         // jumping back up never reveals the query controls.
                         proxy.scrollTo(PhoneticAnchor(title: title), anchor: UnitPoint(x: 0.5, y: 0.08))
                     }
-                    .frame(width: 30, height: min(max(0, viewport.size.height - 140), CGFloat(phonetics.groups.count) * 16 + 20))
+                    .frame(width: missingTitle == nil ? 30 : 54, height: min(max(0, viewport.size.height - 140), CGFloat(indexCount) * 16 + 20))
                     .onDisappear { trackingIndex = false }
                     .id(key.initial)
                 }
@@ -744,6 +783,7 @@ struct SearchView: View {
             .toolbarBackground(Color(uiColor: resultHeaderPinned ? AppTheme.pinnedHeader : AppTheme.navigation), for: .navigationBar)
             .toolbarBackground(resultHeaderPinned ? .visible : .automatic, for: .navigationBar)
             .toolbarColorScheme(resultHeaderPinned ? appearanceScheme : nil, for: .navigationBar)
+            .onChange(of: showingGrid) { _, active in if !active { filteredGrid = nil } }
             .onChange(of: characterRange) { _, _ in
                 if !model.resultQuery.isEmpty { Task { await model.search(queryOverride: model.resultQuery, modeOverride: model.resultMode) } }
             }
@@ -782,9 +822,24 @@ struct SearchView: View {
                                 else {
                                     PhoneticResults(output: phonetics)
                                 }
-                            } else if arrangement != "list" { DictionaryResultTable(languagesAsRows: arrangement == "horizontal", viewportHeight: viewport.height) }
-                            else if hasCharacters { CharacterResultsView(current: current).id(model.resultRevision) }
+                            } else if showingGrid {
+                                if !model.results.isEmpty {
+                                    DictionaryResultTable(languagesAsRows: arrangement == "horizontal", viewportHeight: viewport.height,
+                                                          onFilter: updateGridMatches)
+                                }
+                            } else if hasCharacters { CharacterResultsView(current: current).id(model.resultRevision) }
                             else { HomophoneResultsView().id(model.resultRevision) }
+                        }
+                        if model.hasMore {
+                            Button(ui("載入更多（每次 100 筆）")) { Task { await model.search(more: true) } }.disabled(model.searching)
+                        }
+                        if let missing = displayedMatches?.missing, !missing.isEmpty {
+                            Text(ui("未查到")).font(.headline)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .accessibilityIdentifier("dictionaryMissingTitle")
+                                .id(PhoneticAnchor.missing)
+                            MissingDictionaryPoints(names: missing)
+                                .padding(.trailing, phoneticKey == nil ? 0 : 38)
                         }
                     } header: {
                         VStack(alignment: .leading, spacing: 4) {

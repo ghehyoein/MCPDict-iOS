@@ -21,6 +21,7 @@ final class RimePlaybackTests: XCTestCase {
                 let request = try XCTUnwrap(line.request)
                 XCTAssertEqual(request.ipa, raw)
                 XCTAssertEqual(request.table, "廣韻")
+                XCTAssertEqual(request.oncePerReading, true)
                 XCTAssertEqual(line.parts.compactMap(\.spokenForm), [request.preferred])
                 XCTAssertTrue(line.parts.contains { $0.tone == "平" })
             }
@@ -31,6 +32,20 @@ final class RimePlaybackTests: XCTestCase {
             XCTAssertEqual(muted.first?.parts, RimeReadings.parts(raw, book: book, preferences: formats,
                                                                  style: "hanzi", pitch: "number"))
         }
+    }
+
+    func testEqualFormsKeepSeparateButtonsForEachAuthor() throws {
+        let raw = try dong("廣韻")
+        var formats = ReadingFormatPreferences()
+        formats.values["mc_display"] = ["100", "101", "109"]
+        let lines = RimeReadings.lines(raw, book: "廣韻", preferences: formats, style: "hidden",
+                                       pitch: "hidden", playback: true)
+        XCTAssertEqual(lines.compactMap { $0.request?.preferred }, ["tuŋ", "tuŋ", "tuŋ"])
+        XCTAssertEqual(Set(lines.map(\.id)).count, 3)
+        let labels = lines.map { $0.parts.map(\.base).joined() }
+        XCTAssertEqual(Set(labels).count, 3)
+        XCTAssertTrue(lines.allSatisfy { $0.request?.oncePerReading == true })
+        XCTAssertFalse(IPARequest(raw).oncePerReading)
     }
 
     func testRomanizationPlaysOneFormAndMetadataHasNoVoice() throws {

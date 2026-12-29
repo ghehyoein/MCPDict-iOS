@@ -68,9 +68,11 @@ struct PreparedDictionarySearch {
     let characters: [String]
     let groups: [String: [CharacterReadingGroup]]
     let homophones: [ReadingSlice]?
+    let coverage: DictionaryCoverage?
 
     static func run(_ request: Request, tables: [TablePackage], range: CharacterSearchRange,
-                    repository: DictionaryRepository, previous: [Reading], cachedRanks: [String: Int]? = nil) async throws -> Self {
+                    repository: DictionaryRepository, previous: [Reading], cachedRanks: [String: Int]? = nil,
+                    allLanguages: [String]? = nil) async throws -> Self {
         let (input, mode, language, selection) = request
         try Task.checkCancellation()
         var choices = [String]()
@@ -99,8 +101,11 @@ struct PreparedDictionarySearch {
         let sorted = ResultOrdering.sorted(readings, ranks: ranks)
         let rows = previous.isEmpty ? sorted : previous + sorted
         try Task.checkCancellation()
+        let scope = selection ?? (language.isEmpty ? (allLanguages ?? tables.map(\.name)) : [language])
+        let coverage = input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? nil : try DictionaryCoverage(scope: scope, ranks: ranks, rows: rows)
         return Self(rows: rows, ranks: ranks, characters: choices, groups: mode == .pronunciation ? [:] : CharacterResults.index(rows),
-                    homophones: mode == .pronunciation ? groupPronunciations(rows) : nil)
+                    homophones: mode == .pronunciation ? groupPronunciations(rows) : nil, coverage: coverage)
     }
 
     static func groupPronunciations(_ rows: [Reading]) -> [ReadingSlice] {

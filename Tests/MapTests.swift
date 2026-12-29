@@ -31,6 +31,20 @@ final class MapTests: XCTestCase {
         }
         XCTAssertNil(NativeDialectMap.Coordinator.automaticMapRect(points: [], viewport: .zero))
     }
+    @MainActor func testMatchCameraKeepsUnmatchedPointsOutOfSearchExtent() throws {
+        let hit = DialectPoint(id: "a", name: "甲", longitude: 120, latitude: 31, color: "#008080", reading: "a1")
+        let miss = DialectPoint(id: "b", name: "乙", longitude: 80, latitude: 40, color: "#008080", reading: "")
+        let size = CGSize(width: 390, height: 700)
+        let points = [miss, hit]
+        let focused = try XCTUnwrap(NativeDialectMap.Coordinator.automaticMapRect(points: points, viewport: size, fitMatches: true))
+        let overview = try XCTUnwrap(NativeDialectMap.Coordinator.automaticMapRect(points: points, viewport: size))
+        let empty = try XCTUnwrap(NativeDialectMap.Coordinator.automaticMapRect(points: [miss], viewport: size, fitMatches: true))
+        let location = MKMapPoint(CLLocationCoordinate2D(latitude: miss.latitude, longitude: miss.longitude))
+        XCTAssertFalse(focused.contains(location))
+        XCTAssertTrue(overview.contains(location))
+        XCTAssertTrue(empty.contains(location))
+        XCTAssertEqual(focused.midX, MKMapPoint(CLLocationCoordinate2D(latitude: hit.latitude, longitude: hit.longitude)).x, accuracy: 1)
+    }
     func testMapQueryDoesNotStopAtOneHundred() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

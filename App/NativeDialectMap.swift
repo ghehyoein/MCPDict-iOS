@@ -18,6 +18,7 @@ struct NativeDialectMap: UIViewRepresentable {
     var readingSize: Double = 16
     var mapStyle: String = "standard"
     var showingPatterns = false
+    var fitMatches = false
     var centerChanged: (TableLocation) -> Void = { _ in }
     var inspect: ((String) -> Void)? = nil
     let choose: (String) -> Void
@@ -31,6 +32,7 @@ struct NativeDialectMap: UIViewRepresentable {
     }
     func updateUIView(_ map: MKMapView, context: Context) {
         context.coordinator.setPatternSession(showingPatterns, on: map)
+        context.coordinator.fitMatches = fitMatches
         context.coordinator.choose = choose
         context.coordinator.inspect = inspect
         context.coordinator.centerChanged = centerChanged
@@ -65,6 +67,7 @@ struct NativeDialectMap: UIViewRepresentable {
         private var pending: Task<Void, Never>?
         private var pendingKey: LayoutRequest?
         private var requestedFit = 0
+        var fitMatches = false
         private var savedCamera: MKMapCamera?
         private var gridScale = MapToneScale.full
         private var scalesGrids = false
@@ -283,18 +286,21 @@ struct NativeDialectMap: UIViewRepresentable {
             }
             if self.fit != requestedFit {
                 self.fit = requestedFit
-                if let rect = Self.automaticMapRect(points: points, viewport: map.bounds.size) {
+                if let rect = Self.automaticMapRect(points: points, viewport: map.bounds.size, fitMatches: fitMatches) {
                     map.setVisibleMapRect(rect, animated: true)
                 }
             }
         }
         // Limit automatic fitting only; user gestures can still zoom in freely.
         // Match the device viewport so its north-to-south extent is at least ~500 km.
-        static func automaticMapRect(points: [DialectPoint], viewport: CGSize) -> MKMapRect? {
+        static func automaticMapRect(points: [DialectPoint], viewport: CGSize, fitMatches: Bool = false) -> MKMapRect? {
             guard !points.isEmpty else { return nil }
+            // Search zoom still follows the matches. With no matches, or when
+            // using the explicit overview action, fit every visible location.
+            let matchesOnly = fitMatches && points.contains { !$0.reading.isEmpty }
             var minX = Double.infinity, minY = Double.infinity
             var maxX = -Double.infinity, maxY = -Double.infinity
-            for point in points {
+            for point in points where !matchesOnly || !point.reading.isEmpty {
                 let location = MKMapPoint(CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude))
                 minX = min(minX, location.x); maxX = max(maxX, location.x)
                 minY = min(minY, location.y); maxY = max(maxY, location.y)

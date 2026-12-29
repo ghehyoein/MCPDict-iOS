@@ -40,6 +40,11 @@ struct DialectPoint: Codable, Identifiable, Equatable {
     }
 }
 
+enum MapVisibilityPreference {
+    static let key = "mapShowUnmatched"
+    static let defaultValue = true
+}
+
 struct MapHandoff: Identifiable {
     let id = UUID()
     let character: String
