@@ -5,6 +5,10 @@ enum MapSearchKind: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+private enum MapPage: String, CaseIterable {
+    case characters = "字表", words = "詞表", patterns = "聲調格局"
+}
+
 struct DialectMapView: View {
     @AppStorage(CharacterSearchRange.preferenceKey) private var characterRange = ""
     @EnvironmentObject var model: AppModel
@@ -24,19 +28,14 @@ struct DialectMapView: View {
     @State private var character = ""
     @FocusState private var inputFocused: Bool
     @State private var activeCharacter = ""
-    @State private var words = false
+    @State private var page: MapPage = .characters
+    private var showingPatterns: Bool { page == .patterns }
     @State private var mode: SearchMode = .character
     @AppStorage("mapCharacterNotes") private var noteMode: MapNoteMode = .onTap
     @State private var readingContext: MapReadingContext?
     @State private var comparison: MapToneSelection?
-    @State private var showingPatterns = false
     @AppStorage(MapVisibilityPreference.key) private var showUnmatched = MapVisibilityPreference.defaultValue
     @State private var choosingTone = false
-    private var title: String {
-        if comparison != nil { return ui("聲調對比") }
-        if showingPatterns { return ui("聲調格局") }
-        return ui("語言地圖")
-    }
     @AppStorage(MapToneOptions.key) private var toneSettings = ""
     @State private var pattern = ToneMapDisplay()
     @State private var editingTones = false
@@ -83,7 +82,7 @@ struct DialectMapView: View {
     }
     @MainActor private func projectPoints() async {
         let token = projection
-        guard sourceRevision >= 0 else { return }
+        guard page != .words, sourceRevision >= 0 else { return }
         let exploring = showingPatterns
         let selected = exploring || result == nil ? names : submittedNames
         let key = MapLayerCache.Order(revision: sourceRevision, kind: selector.kind, grouping: selector.grouping,
@@ -106,18 +105,17 @@ struct DialectMapView: View {
     var body: some View {
         NavigationStack {
             observedContent.appPageStyle()
-                .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+                .navigationTitle(ui("語言地圖")).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         if comparison != nil {
                             Button(ui("返回漢字")) { changeComparison(nil) }
                                 .accessibilityIdentifier("returnFromToneMap")
-                        } else if showingPatterns {
-                            Button(ui("返回地圖")) { setPatterns(false) }
-                                .accessibilityIdentifier("closeTonePatterns")
-                        } else { WordModeButton(words: $words) }
+                        } else {
+                            pageMenu
+                        }
                     }
-                    if !words { mapToolbar }
+                    if page != .words { mapToolbar }
                 }
                 .sheet(item: $readingContext) { context in
                     if showingPatterns {
@@ -142,6 +140,25 @@ struct DialectMapView: View {
                 .onChange(of: model.installed?.databaseFile) { _, _ in resetResults() }
         }
     }
+
+    private var pageMenu: some View {
+        Menu {
+            Picker(ui("語言地圖"), selection: Binding(get: { page }, set: selectPage)) {
+                ForEach(MapPage.allCases, id: \.self) { item in
+                    Text(ui(item.rawValue)).tag(item)
+                }
+            }
+        } label: {
+            HStack(spacing: 2) {
+                Text(" " + ui(page.rawValue)).lineLimit(1).minimumScaleFactor(0.65)
+                Image(systemName: "chevron.up.chevron.down").font(.caption).fixedSize()
+            }
+        }
+        .foregroundStyle(AppAccent.color)
+        .accessibilityLabel(ui(page.rawValue))
+        .accessibilityIdentifier("mapPageMenu")
+    }
+
     @ViewBuilder private var mapHeader: some View {
         if let comparison {
             toneControls(comparison)
@@ -164,7 +181,7 @@ struct DialectMapView: View {
 
     private var mapPage: some View {
         VStack(spacing: 8) {
-            if words { WordSearchScreen(map: true) }
+            if page == .words { WordSearchScreen(map: true) }
             else {
                 mapHeader
                 mapContent.overlay {
@@ -178,7 +195,6 @@ struct DialectMapView: View {
             Task { await query() }
         }
         .onChange(of: menuOpen) { _, open in if open { inputFocused = false } }
-        .onChange(of: words) { _, _ in menuOpen = false; inputFocused = false }
     }
 
     private var mapWithSelection: some View {
@@ -254,10 +270,6 @@ struct DialectMapView: View {
                 }
                 .accessibilityAddTraits(comparingPoints ? .isSelected : [])
                 .accessibilityIdentifier("mapComparePoints")
-            } else if (result?.mode ?? mode) == .character {
-                Button(ui("聲調格局")) { setPatterns(true) }
-                    .accessibilityIdentifier("mapTonePatterns")
-                    .disabled(querying)
             }
         }.lineLimit(1).minimumScaleFactor(0.75)
         .opacity(menuOpen ? 0 : 1).allowsHitTesting(!menuOpen).accessibilityHidden(menuOpen)
@@ -316,11 +328,18 @@ struct DialectMapView: View {
         editingTones = false
     }
 
-    private func setPatterns(_ enabled: Bool) {
-        clearPatternSession()
-        showingPatterns = enabled
-        needsFit = false
-        changeComparison(nil)
+    private func selectPage(_ next: MapPage) {
+        guard next != page else { return }
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            if page == .words { WordLibrary.shared.selector.expanded = false }
+            cancelQuery()
+            clearPatternSession()
+            page = next
+            needsFit = false
+            changeComparison(nil)
+        }
     }
 
     private func changeComparison(_ selection: MapToneSelection?) {
@@ -444,21 +463,30 @@ struct DialectMapView: View {
         if showingPatterns && comparingPoints { addPoint(table.name) }
         else { model.tableDetail = table }
     }
+    private func cancelQuery() {
+        generation += 1
+        searchTask?.cancel()
+        searchTask = nil
+        querying = false
+    }
+
     private func receiveHandoff() {
         guard let handoff = model.mapHandoff else { return }
-        words = false
-        showingPatterns = false; comparison = nil; submission = UUID(); readingContext = nil
+        if page == .words { WordLibrary.shared.selector.expanded = false }
+        page = .characters
+        comparison = nil; submission = UUID(); readingContext = nil
         clearPatternSession()
         model.mapHandoff = nil
-        searchTask?.cancel(); generation += 1; querying = false; menuOpen = false
+        cancelQuery(); menuOpen = false; inputFocused = false
         character = handoff.result.query; mode = handoff.result.mode
         submittedNames = handoff.names; result = handoff.result; activeCharacter = handoff.character
         rebuildPoints(refit: true)
     }
     private func resetResults() {
-        showingPatterns = false; comparison = nil; submission = UUID(); readingContext = nil
+        if showingPatterns { page = .characters }
+        comparison = nil; submission = UUID(); readingContext = nil
         clearPatternSession()
-        searchTask?.cancel(); generation += 1; querying = false; result = nil; activeCharacter = ""; rebuildPoints()
+        cancelQuery(); result = nil; activeCharacter = ""; rebuildPoints()
     }
     @MainActor private func query(queryOverride: String? = nil, modeOverride: SearchMode? = nil) async {
         if queryOverride == nil { QueryHistory.record(character, mode: mode, namespace: "map") }
@@ -466,9 +494,8 @@ struct DialectMapView: View {
         let text = (queryOverride ?? character).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         let requestedNames = names, requestedMode = modeOverride ?? mode
-        generation += 1
+        cancelQuery()
         let token = generation
-        searchTask?.cancel()
         let repository = model.repository
         let range = CharacterSearchRange(rawValue: characterRange) ?? .all
         let job = Task {
@@ -480,9 +507,13 @@ struct DialectMapView: View {
         do {
             let found = try await job.value
             guard token == generation else { return }
-            showingPatterns = false; comparison = nil; submission = UUID(); readingContext = nil
+            submission = UUID()
             submittedNames = requestedNames; result = found; activeCharacter = found.initialCharacter
-            rebuildPoints(refit: true)
+            if page == .characters {
+                comparison = nil
+                readingContext = nil
+                rebuildPoints(refit: true)
+            }
         } catch { if token == generation { model.error = error.localizedDescription } }
     }
 }

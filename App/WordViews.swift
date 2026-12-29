@@ -330,7 +330,7 @@ struct WordSearchScreen: View {
                 WordResults(query: query, directory: directory)
             }
         }
-        .navigationTitle(ui("詞表"))
+        .navigationTitle(ui(map ? "語言地圖" : "詞表"))
         .task { draft = library.request.text; await library.reload() }
         .task(id: key) {
             if library.progress != nil { try? await Task.sleep(for: .milliseconds(600)) }

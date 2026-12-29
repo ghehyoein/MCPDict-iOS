@@ -65,7 +65,7 @@ struct MapDisplaySettings: View {
                     .pickerStyle(.menu)
                     .accessibilityIdentifier("mapNotes")
                     .accessibilityValue(ui(draftNotes.rawValue))
-                    Toggle(ui("在地圖上顯示未查到結果的語言點"), isOn: $draftUnmatched)
+                    Toggle(ui("顯示未查詢到結果的語言點"), isOn: $draftUnmatched)
                         .accessibilityIdentifier("mapShowUnmatchedToggle")
                 }
                 Button(ui("恢復默認")) {

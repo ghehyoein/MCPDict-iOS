@@ -2032,5 +2032,5 @@ Results from 1 language point
 [未查到]
 No results
 
-[在地圖上顯示未查到結果的語言點]
-Show language points without results on the map
+[顯示未查詢到結果的語言點]
+Show language points without results

@@ -1,6 +1,48 @@
 import XCTest
 
+extension XCUIApplication {
+    @MainActor func selectMapPage(_ page: String, file: StaticString = #filePath, line: UInt = #line) {
+        let menu = buttons["mapPageMenu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 8), file: file, line: line)
+        menu.tap()
+        let option = buttons[page]
+        XCTAssertTrue(option.waitForExistence(timeout: 5), page, file: file, line: line)
+        option.tap()
+        let selected = buttons.matching(identifier: "mapPageMenu")
+            .matching(NSPredicate(format: "label CONTAINS %@", page)).firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 8), page, file: file, line: line)
+        XCTAssertTrue(navigationBars["語言地圖"].waitForExistence(timeout: 5), file: file, line: line)
+    }
+}
+
 final class MapToneUITests: XCTestCase {
+    @MainActor func testPageMenuSwitchesDirectlyBetweenWordsAndPatterns() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "--reset-selection", "--word-fixture", "--map-tone-fixture"]
+        app.launch()
+        let tab = app.tabBars.buttons["地圖"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 20))
+        tab.tap()
+        let menu = app.buttons["mapPageMenu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 8))
+        XCTAssertTrue(menu.label.contains("字表"))
+        XCTAssertLessThan(menu.frame.midX, app.frame.midX)
+        XCTAssertFalse(app.buttons["mapTonePatterns"].exists)
+        XCTAssertFalse(app.buttons["wordModeButton"].exists)
+        app.segmentedControls.buttons["發音"].tap()
+        app.selectMapPage("詞表")
+        XCTAssertTrue(app.buttons["wordSearch"].waitForExistence(timeout: 10))
+        app.selectMapPage("聲調格局")
+        XCTAssertTrue(app.buttons["mapToneSettings"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["wordSearch"].exists)
+        app.selectMapPage("詞表")
+        XCTAssertTrue(app.buttons["wordSearch"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["mapSettings"].isHittable)
+        XCTAssertFalse(app.buttons["mapToneSettings"].exists)
+        app.selectMapPage("字表")
+        XCTAssertTrue(app.segmentedControls.buttons["發音"].isSelected)
+    }
+
     @MainActor func testNotesToneSheetCompareAndReturn() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-fixture", "--reset-selection", "--map-search-fixture", "--map-tone-fixture"]
@@ -34,6 +76,7 @@ final class MapToneUITests: XCTestCase {
         XCTAssertTrue(app.textViews["運送貨物的完整註釋"].exists)
         app.buttons["mapTone-7"].tap()
         assertLabel("213")
+        XCTAssertTrue(app.navigationBars["語言地圖"].exists)
         XCTAssertFalse(speaker.exists)
         app.buttons["mapCategory-陽平"].tap()
         assertLabel("31")
@@ -75,9 +118,7 @@ final class MapToneUITests: XCTestCase {
         let map = app.tabBars.buttons["地圖"]
         XCTAssertTrue(map.waitForExistence(timeout: 20))
         map.tap()
-        let entry = app.buttons["mapTonePatterns"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 8))
-        entry.tap()
+        app.selectMapPage("聲調格局")
         let reading = app.descendants(matching: .any).matching(identifier: "map-reading-" + String(repeating: "a", count: 24))
         let summary = "陰平 33 · 陽平 31 · 陰入 213 · 陽入 213"
         func waitForLabel(_ value: String) {
@@ -115,7 +156,7 @@ final class MapToneUITests: XCTestCase {
         waitForLabel("213")
         app.segmentedControls.buttons["格局"].tap()
         waitForLabel(summary)
-        app.buttons["closeTonePatterns"].tap()
+        app.selectMapPage("字表")
         XCTAssertTrue(app.buttons["mapSettings"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["mapToneSettings"].exists)
         let field = app.textFields["請輸入漢字或 Unicode 碼"]
@@ -125,9 +166,9 @@ final class MapToneUITests: XCTestCase {
         app.buttons["查詢"].tap()
         waitForLabel("su1")
         for _ in 0..<2 {
-            entry.tap()
+            app.selectMapPage("聲調格局")
             waitForLabel(summary)
-            app.buttons["closeTonePatterns"].tap()
+            app.selectMapPage("字表")
             waitForLabel("su1")
         }
         XCTAssertEqual(field.value as? String, "输")
@@ -169,7 +210,7 @@ extension MapToneUITests {
         XCTAssertEqual(count.label, "查詢到 1 個語言點的結果")
         XCTAssertTrue(field.isHittable)
         XCTAssertEqual(field.value as? String, "中输")
-        app.buttons["mapTonePatterns"].tap()
+        app.selectMapPage("聲調格局")
         XCTAssertFalse(picker.exists)
         XCTAssertFalse(count.exists)
         app.segmentedControls.buttons["調類"].tap()
@@ -178,7 +219,7 @@ extension MapToneUITests {
         compare.tap()
         app.buttons["chooseMapCategory-陽平"].tap()
         check("31")
-        app.buttons["closeTonePatterns"].tap()
+        app.selectMapPage("字表")
         check("su1")
         XCTAssertTrue(picker.waitForExistence(timeout: 8))
         XCTAssertEqual(count.label, "查詢到 1 個語言點的結果")

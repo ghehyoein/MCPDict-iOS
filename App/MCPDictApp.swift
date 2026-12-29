@@ -736,7 +736,11 @@ struct SearchView: View {
                 ReadingMarkerHelpButton()
                 QueryButton { submitQuery() }
             }.queryHistoryAnchor("dictionary")
-            LanguageSelectionPanel(tables: model.installed?.tables ?? [], names: Binding(get: { model.selectedLanguageNames }, set: { model.selectLanguages($0) }), state: selector, entryID: "dictionaryLanguageSelection", finished: { if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { submitQuery() } })
+            LanguageSelectionPanel(tables: model.installed?.tables ?? [],
+                                   names: Binding(get: { model.selectedLanguageNames }, set: { model.selectLanguages($0) }),
+                                   state: selector, entryID: "dictionaryLanguageSelection", finished: {
+                if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { submitQuery() }
+            }, floatsOverResults: true)
             if let matches = displayedMatches {
                 Text(ui("查詢到 \(matches.count) 個語言點的結果"))
                     .font(.caption).foregroundStyle(.secondary)
@@ -787,6 +791,8 @@ struct SearchView: View {
             }
             }
             .task(id: phoneticKey) { [key = phoneticKey] in await arrange(key) }
+            .languageMenuOverlay(expanded: $selector.expanded)
+            .onChange(of: selector.expanded) { _, open in if open { searchFocused = false } }
             .queryHistoryOverlay("dictionary", presented: Binding(get: { searchFocused }, set: { searchFocused = $0 })) { entry in
                 model.query = entry.query; model.mode = SearchMode(rawValue: entry.mode) ?? .character; submitQuery()
             }

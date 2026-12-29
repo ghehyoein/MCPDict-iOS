@@ -11,6 +11,44 @@ struct SelectionMenuButton: View {
     }
 }
 
+// SwiftUI clips row-level overlays in a List. Anchor the menu to the button
+// and render it above the list so opening it never resizes the result rows.
+private struct LanguageMenuAnchor: PreferenceKey {
+    struct Entry {
+        let button: Anchor<CGRect>
+        let menu: AnyView
+    }
+    static var defaultValue: Entry? { nil }
+    static func reduce(value: inout Entry?, nextValue: () -> Entry?) {
+        value = nextValue() ?? value
+    }
+}
+
+extension View {
+    func languageMenuOverlay(expanded: Binding<Bool>) -> some View {
+        overlayPreferenceValue(LanguageMenuAnchor.self) { entry in
+            if let entry, expanded.wrappedValue {
+                GeometryReader { geometry in
+                    let button = geometry[entry.button]
+                    let top = max(0, button.maxY + 8)
+                    let room = max(0, geometry.size.height - top)
+                    if button.maxY > 0, room > 0 {
+                        Color.clear.contentShape(Rectangle())
+                            .frame(height: room).offset(y: top)
+                            .onTapGesture { expanded.wrappedValue = false }
+                        ViewThatFits(in: .vertical) {
+                            entry.menu.fixedSize(horizontal: false, vertical: true)
+                            ScrollView { entry.menu }.scrollDismissesKeyboard(.interactively)
+                        }
+                        .frame(width: button.width, height: room, alignment: .top)
+                        .offset(x: button.minX, y: top)
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct LanguageSelectionPanel: View {
     let tables: [TablePackage]
     @Binding var names: Set<String>
@@ -18,6 +56,7 @@ struct LanguageSelectionPanel: View {
     let entryID: String
     var inspect: ((TablePackage) -> Void)? = nil
     var finished: () -> Void = {}
+    var floatsOverResults = false
     var alwaysExpanded = false
     var languageOnly = false
     var singleSelection = false
@@ -36,8 +75,16 @@ struct LanguageSelectionPanel: View {
         VStack(alignment: .leading, spacing: 8) {
             if alwaysExpanded {
                 Text(ui("已選 \(names.count) 個語言點")).foregroundStyle(AppAccent.color).accessibilityIdentifier(entryID)
-            } else { SelectionMenuButton(count: names.count, entryID: entryID, expanded: $state.expanded) }
-            if alwaysExpanded || state.expanded { controls }
+            } else if floatsOverResults {
+                let menu = state.expanded ? AnyView(controls.environmentObject(state)) : nil
+                SelectionMenuButton(count: names.count, entryID: entryID, expanded: $state.expanded)
+                    .anchorPreference(key: LanguageMenuAnchor.self, value: .bounds) { button in
+                        menu.map { LanguageMenuAnchor.Entry(button: button, menu: $0) }
+                    }
+            } else {
+                SelectionMenuButton(count: names.count, entryID: entryID, expanded: $state.expanded)
+            }
+            if alwaysExpanded || (state.expanded && !floatsOverResults) { controls }
         }
         .onAppear { if languageOnly { state.kind = .language }; restoreInitial() }
         .onChange(of: tables) { old, current in

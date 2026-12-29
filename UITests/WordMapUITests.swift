@@ -9,10 +9,12 @@ final class WordMapUITests: XCTestCase {
             let tab = app.tabBars.buttons["地圖"]
             XCTAssertTrue(tab.waitForExistence(timeout: 20))
             tab.tap()
+            app.selectMapPage("詞表")
+        } else {
+            let words = app.buttons["wordModeButton"]
+            XCTAssertTrue(words.waitForExistence(timeout: 20))
+            words.tap()
         }
-        let words = app.buttons["wordModeButton"]
-        XCTAssertTrue(words.waitForExistence(timeout: 20))
-        words.tap()
         XCTAssertTrue(app.buttons["wordSearch"].waitForExistence(timeout: 10))
         return app
     }
@@ -45,6 +47,8 @@ final class WordMapUITests: XCTestCase {
             settings.tap()
             let toggle = app.switches.matching(identifier: "mapShowUnmatchedToggle").firstMatch
             XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(
+                format: "label == %@", "顯示未查詢到結果的語言點")).firstMatch.exists)
             XCTAssertEqual(toggle.value as? String, before)
             let width = toggle.frame.width
             let x = width > 100 ? 1 - 37 / width : 0.5
@@ -91,7 +95,7 @@ final class WordMapUITests: XCTestCase {
         let expanded = readings.matching(NSPredicate(format: "label CONTAINS %@", "日頭  太陽")).firstMatch
         XCTAssertTrue(expanded.waitForExistence(timeout: 10))
         XCTAssertEqual(field.value as? String, "日頭")
-        app.buttons["wordModeButton"].tap()
+        app.selectMapPage("字表")
         app.buttons["mapSettings"].tap()
         let notes = app.buttons["mapNotes"]
         XCTAssertTrue(notes.waitForExistence(timeout: 8))

@@ -253,12 +253,16 @@ extension ToolsNavigationTests {
             XCTAssertTrue(app.tabBars.buttons[tab].waitForExistence(timeout: 15))
             app.tabBars.buttons[tab].tap()
             let words = app.buttons["wordModeButton"]
-            XCTAssertTrue(words.waitForExistence(timeout: 5))
-            words.tap()
+            if tab == "地圖" {
+                app.selectMapPage("詞表")
+            } else {
+                XCTAssertTrue(words.waitForExistence(timeout: 5))
+                words.tap()
+            }
             XCTAssertTrue(app.textFields["請輸入詞語、讀音、拼音或解釋"].waitForExistence(timeout: 5))
             XCTAssertFalse(app.buttons["詞表下載"].exists)
-            words.tap()
-            XCTAssertTrue(app.buttons["查詢"].waitForExistence(timeout: 5))
+            if tab == "地圖" { app.selectMapPage("字表") } else { words.tap() }
+            XCTAssertTrue(app.textFields["請輸入漢字或 Unicode 碼"].waitForExistence(timeout: 5))
         }
     }
 }
