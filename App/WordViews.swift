@@ -318,12 +318,16 @@ struct WordSearchScreen: View {
                     Toggle(ui("顯示拼音"), isOn: $spelling)
                 } label: { Image(systemName: "ellipsis.circle") }
             }.padding(.horizontal)
-            if directory.packages.isEmpty {
-                ContentUnavailableView(ui("尚未下載詞表"), systemImage: "text.book.closed")
-            } else {
+            if !directory.packages.isEmpty {
                 WordSelector(directory: directory, names: $library.names, selector: library.selector,
                              finished: submit).padding(.horizontal)
-                WordResults(query: query, map: map, directory: directory)
+            }
+            if map {
+                WordMap(query: query, directory: directory, endEditing: { focused = false })
+            } else if directory.packages.isEmpty {
+                ContentUnavailableView(ui("尚未下載詞表"), systemImage: "text.book.closed")
+            } else {
+                WordResults(query: query, directory: directory)
             }
         }
         .navigationTitle(ui("詞表"))
@@ -355,31 +359,21 @@ struct WordSearchScreen: View {
 
 struct WordResults: View {
     let query: WordQuery
-    let map: Bool
     let directory: WordDirectory
-    @EnvironmentObject private var customPalette: CustomPalette
-    @AppStorage("colorScheme") private var palette = "atlas"
     @ObservedObject private var library = WordLibrary.shared
     @State private var matches = WordMatches()
     @State private var loading = false
     @State private var failure: String?
     @State private var mapHead: String?
     @State private var selected: TablePackage?
-    @State private var fit = 0
     @AppStorage("wordSpelling") private var spelling = true
-    @AppStorage("baseMapStyle") private var style = "standard"
-    @AppStorage(AppTypography.mapKey) private var size = 16.0
     private struct Request: Equatable { let query: WordQuery; let revision: UUID }
     var body: some View {
         VStack {
             if let failure { Text(failure) }
             else if loading { ProgressView() }
             else if matches.total == 0 { Text(ui("沒有結果")); Spacer() }
-            else if map {
-                NativeDialectMap(points: points, fit: fit, fontSize: size, mapStyle: style) { id in
-                    selected = directory.byName[id]
-                }
-            } else {
+            else {
                 List {
                     ForEach(matches.entries) { item in
                         VStack(alignment: .leading, spacing: 4) {
@@ -412,7 +406,7 @@ struct WordResults: View {
         }
         .sheet(item: $selected) { WordDetail(table: $0, directory: directory) }
         .navigationDestination(item: $mapHead) { head in
-            WordResults(query: forHead(head), map: true, directory: directory).navigationTitle(head)
+            WordMap(query: forHead(head), directory: directory).navigationTitle(head)
         }
     }
     @State private var loadingMore = false
@@ -425,9 +419,9 @@ struct WordResults: View {
         loadingMore = more
         defer { if token == generation { loading = false; loadingMore = false } }
         do {
-            let result = try await WordStore.shared.search(query, offset: more ? matches.entries.count : 0, limit: map ? 0 : 100)
+            let result = try await WordStore.shared.search(query, offset: more ? matches.entries.count : 0, limit: 100)
             guard token == generation, !Task.isCancelled else { return }
-            if more { matches.entries += result.entries } else { matches = result; fit += 1 }
+            if more { matches.entries += result.entries } else { matches = result }
         } catch { if token == generation && !Task.isCancelled { failure = error.localizedDescription } }
     }
     private func forHead(_ head: String) -> WordQuery {
@@ -439,14 +433,5 @@ struct WordResults: View {
         Button { selected = directory.byName[entry.tableID] } label: {
             LanguageBadge(name: entry.tableID, table: directory.byName[entry.tableID])
         }.buttonStyle(.plain).accessibilityIdentifier("wordPoint-" + entry.tableID)
-    }
-    private var points: [DialectPoint] {
-        directory.packages.compactMap { table in
-            guard let count = matches.counts[table.name],
-                  var point = DialectPoint.make(table, grouping: palette == "dictionary" ? .dictionary : .atlas,
-                                                reading: String(count)) else { return nil }
-            if let color = customPalette.colors[table.name] { point.color = color }
-            return point
-        }
     }
 }

@@ -40,12 +40,27 @@ final class MapToneUITests: XCTestCase {
         app.buttons["returnFromToneMap"].tap()
         assertLabel("su1")
         XCTAssertEqual(field.value as? String, "输")
-        app.buttons["mapNotes"].tap()
-        app.buttons["始終顯示"].tap()
+        func changeNotes(from previous: String, to next: String) {
+            let notes = app.buttons["mapNotes"]
+            XCTAssertFalse(notes.exists)
+            let settings = app.buttons["mapSettings"]
+            XCTAssertTrue(settings.waitForExistence(timeout: 8))
+            settings.tap()
+            XCTAssertTrue(notes.waitForExistence(timeout: 8))
+            XCTAssertTrue(notes.label.contains(previous) || (notes.value as? String)?.contains(previous) == true)
+            notes.tap()
+            let option = app.buttons[next]
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["隱藏"].exists)
+            option.tap()
+            let done = app.buttons["mapSettingsDone"]
+            done.tap()
+            XCTAssertTrue(done.waitForNonExistence(timeout: 8))
+            XCTAssertEqual(field.value as? String, "输")
+        }
+        changeNotes(from: "按點查看", to: "始終顯示")
         assertLabel("su1  運送貨物的完整註釋")
-        app.buttons["mapNotes"].tap()
-        XCTAssertFalse(app.buttons["隱藏"].exists)
-        app.buttons["按點查看"].tap()
+        changeNotes(from: "始終顯示", to: "按點查看")
         assertLabel("su1")
         readings.firstMatch.tap()
         XCTAssertTrue(app.textViews["運送貨物的完整註釋"].waitForExistence(timeout: 10))
@@ -70,9 +85,12 @@ final class MapToneUITests: XCTestCase {
             XCTAssertTrue(match.waitForExistence(timeout: 45), value)
         }
         waitForLabel(summary)
+        XCTAssertFalse(app.buttons["mapSettings"].exists)
         app.buttons["mapToneSettings"].tap()
         let done = app.buttons["toneSettingsDone"]
         XCTAssertTrue(done.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["mapNotes"].exists)
+        XCTAssertFalse(app.switches["mapShowUnmatchedToggle"].exists)
         done.tap()
         XCTAssertFalse(app.segmentedControls.buttons["調線"].exists)
         app.segmentedControls.buttons["調類"].tap()
@@ -98,6 +116,8 @@ final class MapToneUITests: XCTestCase {
         app.segmentedControls.buttons["格局"].tap()
         waitForLabel(summary)
         app.buttons["closeTonePatterns"].tap()
+        XCTAssertTrue(app.buttons["mapSettings"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["mapToneSettings"].exists)
         let field = app.textFields["請輸入漢字或 Unicode 碼"]
         XCTAssertTrue(field.waitForExistence(timeout: 6))
         field.tap()

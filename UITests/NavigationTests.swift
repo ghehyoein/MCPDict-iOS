@@ -401,10 +401,12 @@ final class NavigationTests: XCTestCase {
             XCTAssertTrue(status.waitForExistence(timeout: 10), text)
             XCTAssertEqual(field.value as? String, "中关")
         }
+        let toggle = app.switches.matching(identifier: "mapShowUnmatchedToggle").firstMatch
         func changeVisibility(from before: String, to after: String) {
-            tab(app, "設定").tap()
-            let toggle = app.switches.matching(identifier: "mapShowUnmatchedToggle").firstMatch
-            reveal(toggle, in: app)
+            let settings = app.buttons["mapSettings"]
+            XCTAssertTrue(settings.waitForExistence(timeout: 8))
+            settings.tap()
+            XCTAssertTrue(toggle.waitForExistence(timeout: 8))
             XCTAssertTrue(toggle.isHittable)
             XCTAssertEqual(toggle.value as? String, before)
             let width = toggle.frame.width
@@ -412,7 +414,9 @@ final class NavigationTests: XCTestCase {
             toggle.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).press(forDuration: 0.2)
             let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", after), object: toggle)
             XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
-            map.tap()
+            let done = app.buttons["mapSettingsDone"]
+            done.tap()
+            XCTAssertTrue(done.waitForNonExistence(timeout: 8))
         }
 
         checkCount(1)
@@ -434,6 +438,14 @@ final class NavigationTests: XCTestCase {
         checkCount(0)
         XCTAssertTrue(name.waitForExistence(timeout: 10))
         XCTAssertFalse(reading.exists)
+
+        // Visit the previous location and scroll to the section so a lazily
+        // unloaded row cannot turn a duplicate setting into a false pass.
+        tab(app, "設定").tap()
+        let playback = app.switches.matching(identifier: "ipaPlaybackToggle").firstMatch
+        reveal(playback, in: app)
+        XCTAssertTrue(playback.isHittable)
+        XCTAssertFalse(toggle.exists)
     }
 
     @MainActor func testIndependentRootLevelsAndExclusiveRegions() throws {

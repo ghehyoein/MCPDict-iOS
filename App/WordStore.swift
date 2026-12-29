@@ -52,6 +52,7 @@ struct WordQuery: Equatable {
 struct WordMatches {
     var entries = [WordEntry]()
     var counts = [String: Int]()
+    var mapNotes = [String: String]()
     var total: Int { counts.values.reduce(0, +) }
 }
 
@@ -257,7 +258,7 @@ actor WordStore {
         value.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? value
     }
 
-    func search(_ query: WordQuery, offset: Int = 0, limit: Int = 200) throws -> WordMatches {
+    func search(_ query: WordQuery, offset: Int = 0, limit: Int = 200, includeMapNotes: Bool = false) throws -> WordMatches {
         let db = try database()
         db.enableCancellation()
         var clauses = [String](), args = [String]()
@@ -290,6 +291,22 @@ actor WordStore {
         args = args + args
         let order = query.sourceOrder ? "entryID" : (query.byLanguage ? "point,head,entryID" : "head,point,entryID")
         var matches = WordMatches()
+        // Only an explicit search can expand notes. Keep the initial all-words
+        // overview, on-tap displays and list pagination on the count-only path.
+        if includeMapNotes, limit == 0, offset == 0, !clauses.isEmpty {
+            let annotated = """
+                SELECT point, count(*) AS n,
+                       group_concat(CASE WHEN note <> '' THEN head || '  ' || note END, char(10)) AS notes
+                FROM (SELECT point,head,note FROM \(union) ORDER BY point,head,entryID)
+                GROUP BY point
+                """
+            for row in try db.rows(annotated, args) {
+                guard let name = row["point"], let count = Int(row["n"] ?? "") else { continue }
+                matches.counts[name] = count
+                if let notes = row["notes"], !notes.isEmpty { matches.mapNotes[name] = notes }
+            }
+            return matches
+        }
         if offset == 0 {
             // Count single-source points by archive using the word_source index.
             // Only merged points need full entries for de-duplication.

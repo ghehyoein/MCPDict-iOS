@@ -158,7 +158,7 @@ extension WordStore {
     }
 }
 
-private struct CompleteWords: View {
+struct CompleteWords: View {
     let query: WordQuery
     let title: String
     var source = false

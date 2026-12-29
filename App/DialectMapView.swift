@@ -40,6 +40,7 @@ struct DialectMapView: View {
     @AppStorage(MapToneOptions.key) private var toneSettings = ""
     @State private var pattern = ToneMapDisplay()
     @State private var editingTones = false
+    @State private var editingDisplay = false
     @State private var comparingPoints = false
     @State private var comparisonNames = [String]()
     @State private var referenceName: String?
@@ -130,6 +131,9 @@ struct DialectMapView: View {
                     MapCategorySheet(categories: toneCategories) { selection in
                         pattern.focus = selection.current
                     }
+                }
+                .sheet(isPresented: $editingDisplay) {
+                    MapDisplaySettings(notes: $noteMode, showUnmatched: $showUnmatched)
                 }
                 .sheet(isPresented: $editingTones) {
                     ToneMapSettings(storage: $toneSettings)
@@ -251,18 +255,6 @@ struct DialectMapView: View {
                 .accessibilityAddTraits(comparingPoints ? .isSelected : [])
                 .accessibilityIdentifier("mapComparePoints")
             } else if (result?.mode ?? mode) == .character {
-                Menu {
-                    Picker(ui("註釋"), selection: $noteMode) {
-                        ForEach(MapNoteMode.allCases, id: \.self) { Text(ui($0.rawValue)).tag($0) }
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Text(ui("註釋顯示"))
-                        Image(systemName: "chevron.up.chevron.down").font(.caption)
-                    }
-                }
-                .accessibilityIdentifier("mapNotes")
-                .accessibilityValue(ui(noteMode.rawValue))
                 Button(ui("聲調格局")) { setPatterns(true) }
                     .accessibilityIdentifier("mapTonePatterns")
                     .disabled(querying)
@@ -434,29 +426,19 @@ struct DialectMapView: View {
         }.fixedSize(horizontal: false, vertical: true)
     }
 
-    @ToolbarContentBuilder private var mapToolbar: some ToolbarContent {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if showingPatterns {
-                        Button(ui("聲調格局設定"), systemImage: "gearshape") {
-                            menuOpen = false
-                            editingTones = true
-                        }.accessibilityIdentifier("mapToneSettings")
-                    }
-                    Menu {
-                        Picker(ui("底圖"), selection: $baseMapStyle) {
-                            ForEach(BaseMapStyle.allCases) { Text(ui($0.title)).tag($0.rawValue) }
-                        }
-                        ExternalMapMenu(location: center, name: ui("地圖中心"))
-                        Divider()
-                        Button(ui("更新目錄"), systemImage: "arrow.clockwise") {
-                            Task { await model.loadCatalog() }
-                        }.disabled(model.updating)
-                    } label: { Image(systemName: "square.3.layers.3d") }
-                    .accessibilityLabel(ui("地圖選項")).accessibilityIdentifier("mapOptions")
-                    .simultaneousGesture(TapGesture().onEnded { menuOpen = false })
-                    Button(ui("全覽"), systemImage: "arrow.up.left.and.arrow.down.right") { menuOpen = false; fitMatches = false; fit += 1 }
-                }
+    private var mapToolbar: some ToolbarContent {
+        MapToolbar(style: $baseMapStyle, center: center, busy: model.updating, tones: showingPatterns,
+                   openSettings: comparison == nil ? openDisplaySettings : nil,
+                   closeSelection: { menuOpen = false; inputFocused = false },
+                   updateCatalog: { Task { await model.loadCatalog() } },
+                   overview: { fitMatches = false; fit += 1 })
     }
+
+    private func openDisplaySettings() {
+        if showingPatterns { editingTones = true }
+        else { editingDisplay = true }
+    }
+
     private func choose(_ id: String) {
         guard let name = nameByID[id], let table = tableByName[name], showingPatterns == layer.showsPatterns else { return }
         if showingPatterns && comparingPoints { addPoint(table.name) }
