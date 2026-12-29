@@ -6,6 +6,10 @@ on:
         description: Use the Intel macOS runner when Apple silicon capacity is unavailable
         type: boolean
         default: false
+      verify_build:
+        description: Only check an existing build of the latest release (release.run.attempt). Leave empty to upload.
+        type: string
+        default: ''
   workflow_run:
     workflows: ['Build iPhone IPA for local signing']
     types: [completed]
@@ -57,6 +61,7 @@ jobs:
       SOURCE_SHA: ${{ needs.release.outputs.source_sha }}
       DIGEST: ${{ needs.release.outputs.digest }}
       RELEASE_BUILD: ${{ needs.release.outputs.build }}
+      VERIFY_BUILD: ${{ inputs.verify_build }}
       TEAM: ${{ vars.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@v4
@@ -77,6 +82,10 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$src/Info.plist")" = io.github.ghehyoein.MCPDictIOS
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$src/Info.plist")" = "$RELEASE_BUILD"
           echo "VERSION=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$src/Info.plist")" >> "$GITHUB_ENV"
+          if [[ -n "$VERIFY_BUILD" ]]; then
+            [[ "$VERIFY_BUILD" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "${VERIFY_BUILD%%.*}" == "$RELEASE_BUILD" ]]
+            exit 0
+          fi
           mkdir -p App/BundledTables
           cp -R "$src/BundledTables/." App/BundledTables/
           if [[ ! -f App/PrivacyInfo.xcprivacy ]]; then
@@ -102,6 +111,7 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Add :UISupportedInterfaceOrientations~ipad array' Generated/Info.plist
           for v in Portrait PortraitUpsideDown LandscapeLeft LandscapeRight; do /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations~ipad: string UIInterfaceOrientation$v" Generated/Info.plist; done
       - name: Install distribution signing
+        if: env.VERIFY_BUILD == ''
         env:
           P12: ${{ secrets.SIGNING_P12_BASE64 }}
           PASSWORD: ${{ secrets.SIGNING_P12_PASSWORD }}
@@ -129,6 +139,7 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -k "$pw" "$kc" >/dev/null
           security list-keychains -d user -s "$kc" "$HOME/Library/Keychains/login.keychain-db"
       - name: Archive and upload for App Store and TestFlight
+        if: env.VERIFY_BUILD == ''
         env:
           KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ISSUER: ${{ secrets.ASC_ISSUER_ID }}
@@ -153,7 +164,18 @@ jobs:
           PY
           xcodebuild -exportArchive -archivePath "$archive" -exportPath exported -exportOptionsPlist export.plist -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER"
           echo "App Store Connect upload: $TAG → $VERSION ($build), release SHA-256 $DIGEST" >> "$GITHUB_STEP_SUMMARY"
-          export BUILD_NUMBER="$build"
+      - name: Check processing and App Store eligibility
+        env:
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+          KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          export BUILD_NUMBER="${VERIFY_BUILD:-$RELEASE_BUILD.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT}"
+          cd "$RUNNER_TEMP"
+          umask 077
+          printf '%s\n' "$KEY" > AuthKey.p8
+          trap 'rm -f AuthKey.p8' EXIT
           python3 - <<'PYVERIFY'
           import base64, json, os, subprocess, time, urllib.error, urllib.parse, urllib.request
 
