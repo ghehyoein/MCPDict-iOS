@@ -72,7 +72,7 @@ final class MapPerformanceTests: XCTestCase {
     @MainActor func testDenseToneLayersKeepEveryAnnotationEvenWhenMissingPitch() throws {
         let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
         let coordinator = NativeDialectMap.Coordinator { _ in }
-        // Cross the old layer replacement threshold with coincident coordinates.
+        // Exercise the dense layer change with coincident coordinates.
         let points = (0..<513).map { i in
             DialectPoint(id: String(i), name: "點\(i)", longitude: 115, latitude: 29,
                          color: "#008080", reading: "")
@@ -80,8 +80,7 @@ final class MapPerformanceTests: XCTestCase {
         coordinator.update(map, points: points, fit: 0, revision: UUID())
         let initial = map.annotations.compactMap { $0 as? NativeDialectMap.PointAnnotation }
         XCTAssertEqual(initial.count, points.count)
-        let sample = try XCTUnwrap(initial.first)
-        let bound = try XCTUnwrap(coordinator.mapView(map, viewFor: sample) as? LabelAnnotationView)
+        let expectedIDs = Set(points.map(\.id))
         for mode in MapToneMode.allCases {
             var pattern = MapTonePattern([])
             pattern.mode = mode
@@ -93,14 +92,13 @@ final class MapPerformanceTests: XCTestCase {
             }
             coordinator.update(map, points: layer, fit: 0, revision: UUID())
             let current = map.annotations.compactMap { $0 as? NativeDialectMap.PointAnnotation }
-            XCTAssertEqual(Set(current.map(ObjectIdentifier.init)), Set(initial.map(ObjectIdentifier.init)))
-            XCTAssertTrue(initial.allSatisfy { $0.point.tonePattern?.mode == mode })
-            XCTAssertTrue(sample.boundLabel === bound)
-            XCTAssertEqual(bound.displayPriority, .required)
-            XCTAssertNil(bound.clusteringIdentifier)
-            let fresh = try XCTUnwrap(coordinator.mapView(map, viewFor: initial[1]) as? LabelAnnotationView)
-            XCTAssertEqual(fresh.displayPriority, .required)
-            XCTAssertNil(fresh.clusteringIdentifier)
+            XCTAssertEqual(current.count, points.count)
+            XCTAssertEqual(Set(current.map { $0.point.id }), expectedIDs)
+            XCTAssertTrue(current.allSatisfy { $0.point.tonePattern?.mode == mode })
+            let first = try XCTUnwrap(current.first)
+            let label = try XCTUnwrap(coordinator.mapView(map, viewFor: first) as? LabelAnnotationView)
+            XCTAssertEqual(label.displayPriority, .required)
+            XCTAssertNil(label.clusteringIdentifier)
         }
     }
 

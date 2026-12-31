@@ -294,8 +294,17 @@ struct NativeDialectMap: UIViewRepresentable {
                 renderedGlyph = glyph
                 if points.count <= 1000 { layouts.clear() }
                 self.fontSize = fontSize; self.readingSize = readingSize
-                // The tone and reading layers share the same display priority.
-                // Retain existing annotations through layer changes, even at full extent.
+                // Resizing thousands of attached views makes MapKit repeatedly
+                // recompute overlapping bounds. Bind dense layer changes in
+                // batches, configuring each label before it goes on the map.
+                let switchLayer = self.points.count > 512 &&
+                    self.points.first?.tonePattern?.mode != points.first?.tonePattern?.mode
+                if switchLayer {
+                    refreshTask?.cancel()
+                    refreshTask = nil
+                    deferred.removeAllObjects()
+                    editors.removeAllObjects()
+                }
                 let densityChanged = (self.points.count > 1000) != (points.count > 1000)
                 self.points = points; self.revision = revision
                 scalesGrids = points.contains { $0.tonePattern?.options.autoScale == true }
@@ -307,7 +316,7 @@ struct NativeDialectMap: UIViewRepresentable {
                 nextIndex.reserveCapacity(points.count)
                 var added = [PointAnnotation]()
                 for point in points {
-                    if let item = annotations[point.id], item.point.latitude == point.latitude,
+                    if !switchLayer, let item = annotations[point.id], item.point.latitude == point.latitude,
                        item.point.longitude == point.longitude {
                         let differs = item.point != point
                         if differs { item.point = point }
