@@ -25,6 +25,7 @@ struct NativeDialectMap: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(choose: choose) }
     func makeUIView(context: Context) -> MKMapView {
         let map = CachedAccessibilityMapView()
+        map.installTouchObserver()
         map.delegate = context.coordinator
         map.pointOfInterestFilter = .excludingAll
         map.setRegion(MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: 34, longitude: 108), span: MKCoordinateSpan(latitudeDelta: 38, longitudeDelta: 48)), animated: false)
@@ -379,6 +380,7 @@ struct NativeDialectMap: UIViewRepresentable {
             guard let point = annotation as? PointAnnotation else { return nil }
             let view = (mapView.dequeueReusableAnnotationView(withIdentifier: "dialect-label") as? LabelAnnotationView) ?? LabelAnnotationView(annotation: annotation, reuseIdentifier: "dialect-label")
             view.annotation = annotation
+            view.mapTouches = (mapView as? CachedAccessibilityMapView)?.mapTouches
             point.label = view
             point.needsRefresh = false
             view.clusteringIdentifier = nil
@@ -406,6 +408,14 @@ struct NativeDialectMap: UIViewRepresentable {
 // request. With thousands of labels, one traversal repeats that full scan
 // thousands of times. Reuse the exact native elements until the map changes.
 final class CachedAccessibilityMapView: MKMapView {
+    fileprivate let mapTouches = MapTouchObserver(target: nil, action: nil)
+    func installTouchObserver() {
+        mapTouches.cancelsTouchesInView = false
+        mapTouches.delaysTouchesBegan = false
+        mapTouches.delaysTouchesEnded = false
+        addGestureRecognizer(mapTouches)
+    }
+
     private var accessibilitySnapshot: [Any]?
     private var accessibilityIndices = [ObjectIdentifier: Int]()
     private var hasAccessibilitySnapshot = false
@@ -668,12 +678,53 @@ private final class MapLayoutCache: @unchecked Sendable {
     }
 }
 
+// A pinch can begin on two different annotations. Each local tap recognizer
+// then sees just one finger. Observe the whole map without competing with
+// MapKit and retain the decision until the next independent touch sequence.
+struct MapTouchSequence {
+    private var fingers = 0
+    private(set) var suppressTap = false
+
+    mutating func begin(_ count: Int) {
+        if fingers == 0 { suppressTap = false }
+        fingers += count
+        if fingers > 1 { suppressTap = true }
+    }
+    mutating func end(_ count: Int) -> Bool {
+        fingers = max(0, fingers - count)
+        return fingers == 0
+    }
+    mutating func cancel() {
+        fingers = 0
+        suppressTap = true
+    }
+}
+
+private final class MapTouchObserver: UIGestureRecognizer {
+    private var sequence = MapTouchSequence()
+    var suppressTap: Bool { sequence.suppressTap }
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        sequence.begin(touches.count)
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {}
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        if sequence.end(touches.count) { state = .failed }
+    }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        sequence.cancel()
+        state = .failed
+    }
+}
+
 private final class MapReadingTap: UITapGestureRecognizer, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
 }
 
 final class LabelAnnotationView: MKAnnotationView {
+    fileprivate weak var mapTouches: MapTouchObserver?
     var inspect: ((String) -> Void)?
     private var readingName: String?
     private var contour = [Int]()
@@ -690,7 +741,7 @@ final class LabelAnnotationView: MKAnnotationView {
     private var readingCanvas: MapLabelCanvas?
     private var grid: MapToneGrid?
     @objc private func openPattern() {
-        if let readingName, grid != nil { inspect?(readingName) }
+        if mapTouches?.suppressTap != true, let readingName, grid != nil { inspect?(readingName) }
     }
     private var drawingActive = true
     private var button: UIButton?
@@ -748,7 +799,7 @@ final class LabelAnnotationView: MKAnnotationView {
         return value
     }
     @objc private func openReading() {
-        guard let name = readingName, readingView?.selectedRange.length == 0 else { return }
+        guard mapTouches?.suppressTap != true, let name = readingName, readingView?.selectedRange.length == 0 else { return }
         inspect?(name)
     }
     private func updateReadingTap(_ text: UITextView) {
@@ -767,6 +818,8 @@ final class LabelAnnotationView: MKAnnotationView {
         let text = UITextView()
         text.adjustsFontForContentSizeCategory = false
         text.isEditable = false; text.isSelectable = true
+        // A long annotation still scrolls with one finger. Two belong to the map.
+        text.panGestureRecognizer.maximumNumberOfTouches = 1
         text.textContainerInset = UIEdgeInsets(top: 4, left: 4, bottom: 4, right: 4)
         text.textContainer.lineFragmentPadding = 0
         text.textContainer.maximumNumberOfLines = 0
@@ -857,7 +910,9 @@ final class LabelAnnotationView: MKAnnotationView {
         let name = nameButton
         return name.hitTest(convert(point, to: name), with: event)
     }
-    @objc private func openDetails() { choose?() }
+    @objc private func openDetails() {
+        if mapTouches?.suppressTap != true { choose?() }
+    }
     func releaseInactiveTextView() {
         guard let text = readingView, !text.isFirstResponder, text.selectedRange.length == 0, text.contentOffset == .zero,
               CACurrentMediaTime() - lastReadingInteraction > 2,
@@ -963,8 +1018,9 @@ final class LabelAnnotationView: MKAnnotationView {
     }
 }
 
-/// Preserve MapKit's delegate for every normal gesture, but do not let ancestor
-/// map recognizers consume touches belonging to a selectable annotation text view.
+/// Only protect native text selection from competing single-finger presses.
+/// Pinch, rotation and other map gestures must receive the very first finger,
+/// even when it lands on the text of a reading.
 private final class MapTextGestureGate: NSObject, UIGestureRecognizerDelegate {
     private static var associationKey: UInt8 = 0
     private weak var original: UIGestureRecognizerDelegate?
@@ -973,9 +1029,8 @@ private final class MapTextGestureGate: NSObject, UIGestureRecognizerDelegate {
         var parent = view.superview
         while let ancestor = parent {
             for gesture in ancestor.gestureRecognizers ?? [] where !(gesture.delegate is MapTextGestureGate) {
-                // UIScrollView requires ownership of its built-in gesture delegates.
-                if let scroll = ancestor as? UIScrollView,
-                   gesture === scroll.panGestureRecognizer || gesture === scroll.pinchGestureRecognizer { continue }
+                guard (gesture as? UITapGestureRecognizer)?.numberOfTouchesRequired == 1
+                        || (gesture as? UILongPressGestureRecognizer)?.numberOfTouchesRequired == 1 else { continue }
                 let gate = MapTextGestureGate(original: gesture.delegate)
                 objc_setAssociatedObject(gesture, &associationKey, gate, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
                 gesture.delegate = gate

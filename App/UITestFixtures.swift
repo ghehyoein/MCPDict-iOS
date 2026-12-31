@@ -54,6 +54,14 @@ enum UITestFixtures {
         let commit = String(repeating: "a", count: 40)
         let table = TablePackage(id: String(repeating: "a", count: 24), name: "示例語言點", fullName: "示例語言點", atlas: ["漢語", "官話", "北京"], dictionary: ["漢語"], administrative: ["北京", "", "東城", "示例街道"], source: "UI test", sourceCommit: commit, recordCount: 1, size: 100, sha256: String(repeating: "b", count: 64), url: URL(string: "https://github.com/example/data/releases/download/test/test.db")!, metadata: ["省":"北京", "市":"", "縣":"東城", "鎮":"示例街道", "維護人":"測試維護人", "簡稱":"示例語言點"], location: TableLocation(longitude: 116.4, latitude: 39.9), atlasColor: "#008080", dictionaryColor: "#008080")
         var tables = [table]
+        if ProcessInfo.processInfo.arguments.contains("--map-gesture-fixture") {
+            // One unmatched neighbor provides a scale reference without changing the search fit.
+            tables.append(TablePackage(id: String(repeating: "b", count: 24), name: "示例語言點乙", fullName: "示例語言點乙",
+                                       atlas: table.atlas, dictionary: table.dictionary, administrative: [],
+                                       source: "UI test", sourceCommit: commit, recordCount: 1, size: 100,
+                                       sha256: table.sha256, url: table.url,
+                                       location: TableLocation(longitude: 116.4, latitude: 38.8)))
+        }
         if ProcessInfo.processInfo.arguments.contains("--map-tone-fixture") {
             tables[0].metadata?["聲調"] = #"{"1":["33","1","1a","陰平","꜀"],"2":["31","2","1b","陽平","꜁"],"7":["213","7","4a","陰入","꜆"],"8":["213","8","4b","陽入","꜇"]}"#
         }

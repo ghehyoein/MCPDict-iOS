@@ -2,6 +2,27 @@ import XCTest
 @testable import MCPDictIOS
 
 final class Map112Tests: XCTestCase {
+    func testPinchSuppressesBothFingerReleasesButNotNextTap() {
+        var sequence = MapTouchSequence()
+        sequence.begin(1)
+        XCTAssertFalse(sequence.suppressTap)
+        sequence.begin(1)
+        XCTAssertTrue(sequence.suppressTap)
+        XCTAssertFalse(sequence.end(1))
+        XCTAssertTrue(sequence.suppressTap)
+        XCTAssertTrue(sequence.end(1))
+        XCTAssertTrue(sequence.suppressTap)
+        sequence.begin(1)
+        XCTAssertTrue(sequence.end(1))
+        XCTAssertFalse(sequence.suppressTap)
+        sequence.begin(2)
+        XCTAssertTrue(sequence.suppressTap)
+        sequence.cancel()
+        XCTAssertTrue(sequence.suppressTap)
+        sequence.begin(1)
+        XCTAssertFalse(sequence.suppressTap)
+    }
+
     private let table = TablePackage(
         id: "甲", name: "甲", fullName: "甲", atlas: [], dictionary: [], administrative: [],
         source: "", sourceCommit: "", recordCount: 0, size: 0, sha256: "", url: ToneDisplay.previewTable.url,
