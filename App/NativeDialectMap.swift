@@ -95,10 +95,6 @@ struct NativeDialectMap: UIViewRepresentable {
         private func configure(_ view: LabelAnnotationView, point: DialectPoint) {
             view.dense = points.count > 1000
             view.layoutCache = view.dense ? layouts : nil
-            // Let MapKit resolve collisions for large grids. All original coordinates
-            // stay registered and become available as the map is enlarged.
-            let priority: MKFeatureDisplayPriority = point.tonePattern == nil ? .required : .defaultHigh
-            if view.displayPriority != priority { view.displayPriority = priority }
             // Keep all labels, but prevent a name-only point covering a match.
             let z: MKAnnotationViewZPriority = point.tonePattern == nil && !point.reading.isEmpty ? .max : .defaultUnselected
             if view.zPriority != z { view.zPriority = z }
@@ -108,9 +104,8 @@ struct NativeDialectMap: UIViewRepresentable {
                 self?.choose(id)
             }
         }
-        // The data changes atomically. Spread changes to collision priorities
-        // and bounds across run-loop turns. Dirty bits survive cancellation,
-        // including a zoom while entering or leaving the pattern view.
+        // Spread changes to label content and bounds across run-loop turns.
+        // Dirty flags survive a zoom while entering or leaving the pattern view.
         private func refresh(_ map: MKMapView, rescale: Bool = false) {
             refreshTask?.cancel()
             refreshTask = nil
@@ -299,19 +294,8 @@ struct NativeDialectMap: UIViewRepresentable {
                 renderedGlyph = glyph
                 if points.count <= 1000 { layouts.clear() }
                 self.fontSize = fontSize; self.readingSize = readingSize
-                // Changing thousands of on-map collision priorities individually
-                // makes MapKit recompute the collision set for each change.
-                // For a large layer switch, bind new annotations in batches.
-                // The reuse pool still provides the labels, now configured before
-                // attachment. Zoom, text selection and palette edits stay incremental.
-                let switchLayer = self.points.count > 512 &&
-                    (self.points.first?.tonePattern != nil) != (points.first?.tonePattern != nil)
-                if switchLayer {
-                    refreshTask?.cancel()
-                    refreshTask = nil
-                    deferred.removeAllObjects()
-                    editors.removeAllObjects()
-                }
+                // The tone and reading layers share the same display priority.
+                // Retain existing annotations through layer changes, even at full extent.
                 let densityChanged = (self.points.count > 1000) != (points.count > 1000)
                 self.points = points; self.revision = revision
                 scalesGrids = points.contains { $0.tonePattern?.options.autoScale == true }
@@ -323,7 +307,7 @@ struct NativeDialectMap: UIViewRepresentable {
                 nextIndex.reserveCapacity(points.count)
                 var added = [PointAnnotation]()
                 for point in points {
-                    if !switchLayer, let item = annotations[point.id], item.point.latitude == point.latitude,
+                    if let item = annotations[point.id], item.point.latitude == point.latitude,
                        item.point.longitude == point.longitude {
                         let differs = item.point != point
                         if differs { item.point = point }
@@ -383,7 +367,9 @@ struct NativeDialectMap: UIViewRepresentable {
             view.mapTouches = (mapView as? CachedAccessibilityMapView)?.mapTouches
             point.label = view
             point.needsRefresh = false
+            // Never declutter a tone grid or category by hiding its language point.
             view.clusteringIdentifier = nil
+            if view.displayPriority != .required { view.displayPriority = .required }
             view.centerOffset = .zero
             view.canShowCallout = false
             deferred.remove(view)

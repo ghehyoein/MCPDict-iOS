@@ -60,13 +60,48 @@ final class MapPerformanceTests: XCTestCase {
         coordinator.update(map, points: grids, fit: 0, revision: UUID())
         try await waitForRefresh(coordinator)
         XCTAssertEqual(map.annotations.count, search.count)
-        XCTAssertTrue(views.allSatisfy { $0.displayPriority == .defaultHigh && $0.readingView == nil })
+        XCTAssertTrue(views.allSatisfy { $0.displayPriority == .required && $0.readingView == nil })
         XCTAssertTrue(views.allSatisfy { ($0.accessibilityElements?.first as? UIAccessibilityElement)?.accessibilityLabel == "陰平 55" })
         coordinator.update(map, points: search, fit: 0, revision: UUID())
         try await waitForRefresh(coordinator)
         XCTAssertTrue(views.allSatisfy { $0.displayPriority == .required })
         XCTAssertEqual(editor.readingText.text, "tsɥ5  原註")
         XCTAssertTrue(annotations.allSatisfy { $0.point.tonePattern == nil && $0.point.reading == "tsɥ5  原註" })
+    }
+
+    @MainActor func testDenseToneLayersKeepEveryAnnotationEvenWhenMissingPitch() throws {
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        let coordinator = NativeDialectMap.Coordinator { _ in }
+        // Cross the old layer replacement threshold with coincident coordinates.
+        let points = (0..<513).map { i in
+            DialectPoint(id: String(i), name: "點\(i)", longitude: 115, latitude: 29,
+                         color: "#008080", reading: "")
+        }
+        coordinator.update(map, points: points, fit: 0, revision: UUID())
+        let initial = map.annotations.compactMap { $0 as? NativeDialectMap.PointAnnotation }
+        XCTAssertEqual(initial.count, points.count)
+        let sample = try XCTUnwrap(initial.first)
+        let bound = try XCTUnwrap(coordinator.mapView(map, viewFor: sample) as? LabelAnnotationView)
+        for mode in MapToneMode.allCases {
+            var pattern = MapTonePattern([])
+            pattern.mode = mode
+            let layer = points.map { value in
+                var point = value
+                point.tonePattern = pattern
+                point.reading = "—"
+                return point
+            }
+            coordinator.update(map, points: layer, fit: 0, revision: UUID())
+            let current = map.annotations.compactMap { $0 as? NativeDialectMap.PointAnnotation }
+            XCTAssertEqual(Set(current.map(ObjectIdentifier.init)), Set(initial.map(ObjectIdentifier.init)))
+            XCTAssertTrue(initial.allSatisfy { $0.point.tonePattern?.mode == mode })
+            XCTAssertTrue(sample.boundLabel === bound)
+            XCTAssertEqual(bound.displayPriority, .required)
+            XCTAssertNil(bound.clusteringIdentifier)
+            let fresh = try XCTUnwrap(coordinator.mapView(map, viewFor: initial[1]) as? LabelAnnotationView)
+            XCTAssertEqual(fresh.displayPriority, .required)
+            XCTAssertNil(fresh.clusteringIdentifier)
+        }
     }
 
     @MainActor private func waitForRefresh(_ coordinator: NativeDialectMap.Coordinator) async throws {

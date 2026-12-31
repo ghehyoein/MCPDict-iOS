@@ -168,8 +168,7 @@ final class MapStressTests: XCTestCase {
             XCTAssertTrue(items.allSatisfy { ($0.point.tonePattern != nil) == enabled })
             let labels = items.compactMap { $0.boundLabel }.filter { $0.window != nil }
             XCTAssertFalse(labels.isEmpty)
-            let expected: MKFeatureDisplayPriority = enabled ? .defaultHigh : .required
-            XCTAssertTrue(labels.allSatisfy { $0.displayPriority == expected })
+            XCTAssertTrue(labels.allSatisfy { $0.displayPriority == .required && $0.clusteringIdentifier == nil })
             XCTAssertLessThan(CACurrentMediaTime() - began, 45)
             print("TONE_RENDER grid=\(enabled) labels=\(labels.count) footprint=\(footprint()) longest_frame=\(frames.intervals.max() ?? 0)")
             print("TONE_MAP grid=\(enabled) count=\(items.count) submit_seconds=\(submit) total_seconds=\(CACurrentMediaTime() - began)")
