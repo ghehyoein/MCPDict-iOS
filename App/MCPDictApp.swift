@@ -206,6 +206,12 @@ final class AppModel: ObservableObject {
                let source = try? JSONDecoder().decode(TableCatalog.self, from: data),
                let shanghai = source.tables.first(where: { $0.name == "上海" }) {
                 try? await repository.open(root.appendingPathComponent("bundled.db"))
+                // The panel restores its mode-specific selection after the tables load.
+                // Seed it too, so previous UI tests cannot discard this point.
+                languageSelection.resetFixture()
+                selectionCache.save([shanghai.name], for: languageSelection.key)
+                QueryHistory.clear("dictionary")
+                QueryHistory.clear("map")
                 catalog = source
                 installed = TableInstallation(catalogVersion: source.version, tables: [shanghai], databaseFile: nil)
                 languages = [shanghai.name]

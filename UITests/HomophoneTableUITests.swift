@@ -10,6 +10,9 @@ final class HomophoneTableUITests: XCTestCase {
         let tab = app.tabBars.buttons["地圖"]
         XCTAssertTrue(tab.waitForExistence(timeout: 30))
         if map { tab.tap() }
+        let selection = app.buttons.matching(identifier: map ? "mapLanguageSelection" : "dictionaryLanguageSelection")
+            .matching(NSPredicate(format: "label CONTAINS %@", "已選 1 個語言點")).firstMatch
+        XCTAssertTrue(selection.waitForExistence(timeout: 15))
         let field = app.textFields["請輸入漢字或 Unicode 碼"]
         XCTAssertTrue(field.waitForExistence(timeout: 12))
         field.tap()
