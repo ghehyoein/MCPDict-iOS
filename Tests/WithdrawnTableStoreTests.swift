@@ -39,6 +39,59 @@ final class WithdrawnTableStoreTests: XCTestCase {
         return (root, archive, tables, repo, store)
     }
 
+    func testIndividualArchivesAllowIndependentRestoreAndPermanentRemoval() async throws {
+        let (root, archive, tables, _, store) = try fixture()
+        let destinations = Dictionary(uniqueKeysWithValues: tables.map { table in
+            (table.id, DeletedTableFiles(directory: archive.appendingPathComponent(table.id)))
+        })
+        let names = try await store.backupWithdrawn(individually: destinations)
+        XCTAssertEqual(names, Dictionary(uniqueKeysWithValues: tables.map { ($0.id, $0.name) }))
+        _ = try await store.remove(selected: Set(destinations.keys))
+        destinations[tables[2].id]?.discard()
+        let repo = DictionaryRepository()
+        let restarted = TableStore(repository: repo, root: root, bundledRoot: nil)
+        for index in [1, 0] {
+            let table = tables[index]
+            let files = try XCTUnwrap(destinations[table.id])
+            let saved = try await files.loadTables()
+            XCTAssertEqual(saved, [table])
+            _ = try await restarted.restoreWithdrawn(saved, from: files.database)
+            files.discard()
+            let rows = try await repo.searchAllCharacters("中", language: "")
+            XCTAssertEqual(Set(rows.map(\.language)), Set(tables[index...1].map(\.name)))
+            XCTAssertEqual(rows.first { $0.language == table.name }?.note, "原註\t\(index)")
+        }
+    }
+
+    func testSplitLegacyBackupKeepsSourceAndSeparatesExactNames() async throws {
+        let (_, archive, tables, repo, store) = try fixture(indexed: false)
+        let source = DeletedTableFiles(directory: archive)
+        let ids = Set(tables.map(\.id))
+        let saved = try await store.backupWithdrawn(ids, to: source.database)
+        try await source.saveTables(saved)
+        _ = try await store.remove(selected: ids)
+        let original = try Data(contentsOf: source.database)
+        let destinations = tables.map { table in
+            DeletedTableFiles(directory: archive.deletingLastPathComponent().appendingPathComponent(table.id))
+        }
+        let names = try await TableStore.splitWithdrawn(source, into: destinations)
+        XCTAssertEqual(names, tables.map(\.name).sorted())
+        XCTAssertEqual(try Data(contentsOf: source.database), original)
+        for (name, files) in zip(names, destinations) {
+            let packages = try await files.loadTables()
+            XCTAssertEqual(packages, tables.filter { $0.name == name })
+            let db = try SQLiteConnection(url: files.database)
+            XCTAssertEqual(try db.rows("SELECT 語言 FROM langs").compactMap { $0["語言"] }, [name])
+            XCTAssertEqual(try db.rows("SELECT 資料 FROM mcpdict").first?["資料"], "參考資料")
+        }
+        source.discard()
+        let files = destinations[0]
+        let packages = try await files.loadTables()
+        _ = try await store.restoreWithdrawn(packages, from: files.database)
+        let restoredNames = try await repo.languages()
+        XCTAssertEqual(restoredNames, [names[0]])
+    }
+
     func testLegacyBatchRestoresOnlySelectedLanguagesAndKeepsLaterData() async throws {
         let (root, archive, tables, repo, store) = try fixture()
         let ids: Set<String> = [tables[0].id, tables[2].id]

@@ -566,9 +566,8 @@ actor TableStore {
 }
 
 extension TableStore {
-    // A deletion is one archive. Only publish it after checking both the
-    // reading and metadata tables against the manifest used by Recent Deletions.
-    private func validateWithdrawn(_ url: URL, tables: [TablePackage]) throws {
+    // Check the reading and metadata tables before publishing any backup.
+    private static func validateWithdrawn(_ url: URL, tables: [TablePackage]) throws {
         let db = try SQLiteConnection(url: url)
         db.enableCancellation()
         try db.validate(requireSample: false)
@@ -581,7 +580,9 @@ extension TableStore {
         }
     }
 
-    func backupWithdrawn(_ ids: Set<String>, to url: URL) async throws -> [TablePackage] {
+    // Open the installation once and keep the same snapshot for all selections.
+    private func withWithdrawnSource<T>(_ ids: Set<String>,
+                                        backup: (URL, [TablePackage], Bool) async throws -> T) async throws -> T {
         guard !busy else { throw DictionaryFailure(message: "正在處理字表") }
         busy = true
         defer { busy = false }
@@ -593,13 +594,53 @@ extension TableStore {
         guard tables.count == ids.count, Set(tables.map(\.id)) == ids else {
             throw DictionaryFailure(message: "選取項目不在目前目錄中")
         }
+        return try await backup(root.appendingPathComponent(file), tables, tables.count == state.tables.count)
+    }
+
+    func backupWithdrawn(individually destinations: [String: DeletedTableFiles]) async throws -> [String: String] {
+        try await withWithdrawnSource(Set(destinations.keys)) { source, tables, entireDatabase in
+            for table in tables {
+                guard let files = destinations[table.id] else { throw DeletedTableFiles.invalid }
+                try await Self.writeIndividual(table, from: source, to: files, entireDatabase: entireDatabase && tables.count == 1)
+            }
+            return Dictionary(uniqueKeysWithValues: tables.map { ($0.id, $0.name) })
+        }
+    }
+
+    // A 1.1.2 archive may hold several tables. Keep its contents unchanged
+    // until every replacement has been verified and the new index committed.
+    static func splitWithdrawn(_ source: DeletedTableFiles, into destinations: [DeletedTableFiles]) async throws -> [String] {
+        let tables = try await source.loadTables().sorted { $0.name < $1.name }
+        guard tables.count == destinations.count, Set(tables.map(\.id)).count == tables.count,
+              Set(tables.map(\.name)).count == tables.count else { throw DeletedTableFiles.invalid }
+        for table in tables { try table.validate() }
+        try validateWithdrawn(source.database, tables: tables)
+        for (table, files) in zip(tables, destinations) {
+            try await writeIndividual(table, from: source.database, to: files, entireDatabase: tables.count == 1)
+        }
+        return tables.map(\.name)
+    }
+
+    private static func writeIndividual(_ table: TablePackage, from source: URL, to files: DeletedTableFiles,
+                                        entireDatabase: Bool) async throws {
+        try writeWithdrawn([table], from: source, to: files.database, entireDatabase: entireDatabase)
+        try await files.saveTables([table])
+    }
+
+    func backupWithdrawn(_ ids: Set<String>, to url: URL) async throws -> [TablePackage] {
+        try await withWithdrawnSource(ids) { source, tables, entireDatabase in
+            try Self.writeWithdrawn(tables, from: source, to: url, entireDatabase: entireDatabase)
+            return tables
+        }
+    }
+
+    private static func writeWithdrawn(_ tables: [TablePackage], from source: URL, to url: URL,
+                                       entireDatabase: Bool) throws {
         try Task.checkCancellation()
         let folder = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let staging = folder.appendingPathComponent(UUID().uuidString + ".partial")
         defer { try? FileManager.default.removeItem(at: staging) }
-        let source = root.appendingPathComponent(file)
-        let entireDatabase = tables.count == state.tables.count
         if entireDatabase {
             // Also preserves legacy reference tables when the installation is emptied.
             try FileManager.default.copyItem(at: source, to: staging)
@@ -624,7 +665,6 @@ extension TableStore {
         try validateWithdrawn(staging, tables: tables)
         try Task.checkCancellation()
         try FileManager.default.moveItem(at: staging, to: url)
-        return tables
     }
 
     private func appendWithdrawn(_ archive: URL, to destination: URL) throws {
@@ -661,7 +701,7 @@ extension TableStore {
         }
         for table in tables { try table.validate() }
         do {
-            try validateWithdrawn(url, tables: tables)
+            try Self.validateWithdrawn(url, tables: tables)
         } catch {
             try Task.checkCancellation()
             throw DictionaryFailure(message: ui("備份資料不完整，無法還原。"))

@@ -302,13 +302,46 @@ actor WordStore {
     func backupWithdrawn(_ ids: Set<String>, to url: URL) throws -> [String] {
         let selected = ids.filter { isVisible($0) }
         guard !selected.isEmpty else { return [] }
+        return try copyWithdrawn(selected, from: self.url, to: url)
+    }
+
+    func backupWithdrawn(individually destinations: [String: DeletedTableFiles]) throws -> [String: String] {
+        guard destinations.keys.allSatisfy(isVisible) else { throw invalidBackup }
+        var names = [String: String]()
+        for (id, files) in destinations {
+            guard let name = try copyWithdrawn([id], from: url, to: files.database).first else { throw invalidBackup }
+            names[id] = name
+        }
+        return names
+    }
+
+    // Split old archives by the original source IDs, even if the user has
+    // downloaded a newer copy of a word list since deleting it.
+    func splitWithdrawn(_ source: DeletedTableFiles, into destinations: [DeletedTableFiles]) throws -> [String] {
+        let tables: [WordTable]
+        do {
+            let db = try SQLiteConnection(url: source.database)
+            db.enableCancellation()
+            tables = try withdrawnTables(db, schema: "main").sorted {
+                $0.name == $1.name ? $0.id < $1.id : $0.name < $1.name
+            }
+        } catch is DictionaryFailure { throw invalidBackup }
+        guard tables.count == destinations.count else { throw invalidBackup }
+        for (table, files) in zip(tables, destinations) {
+            let names = try copyWithdrawn([table.id], from: source.database, to: files.database)
+            guard names == [table.name] else { throw invalidBackup }
+        }
+        return tables.map(\.name)
+    }
+
+    private func copyWithdrawn(_ selected: Set<String>, from source: URL, to url: URL) throws -> [String] {
         try Task.checkCancellation()
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data().write(to: url, options: .withoutOverwriting)
         do {
             let db = try database(at: url)
             db.enableCancellation()
-            try db.attachReadOnly(self.url, as: "installed")
+            try db.attachReadOnly(source, as: "installed")
             var names = [String]()
             try db.transaction {
                 for id in selected {

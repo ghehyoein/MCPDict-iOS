@@ -17,21 +17,24 @@ final class RecentTables112Tests: XCTestCase {
         for table in tables { try await store.replace(table, rows: [["字", "a", "義", "p"]]) }
         let recent = RecentDeletions(url: index)
         try await recent.removing(ids, kind: .words) { files in
-            try await store.backupWithdrawn(ids, to: files.database)
+            try await store.backupWithdrawn(individually: files)
         } delete: {
             let item = try XCTUnwrap(recent.items.first)
             XCTAssertTrue(recent.operating.contains(item.id))
             XCTAssertTrue(recent.files(for: item.id).exists)
             try recent.remove(item.id)
-            XCTAssertEqual(recent.items.count, 1)
+            XCTAssertEqual(recent.items.count, 2)
             try await store.remove(ids)
         }
         let empty = try await store.installed()
         XCTAssertTrue(empty.isEmpty)
         let reopened = RecentDeletions(url: index)
-        let record = try XCTUnwrap(reopened.items.first)
+        XCTAssertEqual(reopened.items.compactMap { $0.batch?.names.first }, ["甲", "乙"].sorted())
+        let record = try XCTUnwrap(reopened.items.first { $0.batch?.names == ["甲"] })
+        let sibling = try XCTUnwrap(reopened.items.first { $0.batch?.names == ["乙"] })
         XCTAssertEqual(record.batch?.kind, .words)
-        XCTAssertEqual(record.batch?.names, ["甲", "乙"].sorted())
+        XCTAssertNotEqual(record.id, sibling.id)
+        XCTAssertEqual(record.date, sibling.date)
         let files = reopened.files(for: record.id)
         try await store.replace(tables[0], rows: [["新", "s", "", ""]])
         do {
@@ -40,7 +43,13 @@ final class RecentTables112Tests: XCTestCase {
         } catch is DictionaryFailure {}
         XCTAssertTrue(reopened.operating.isEmpty)
         XCTAssertTrue(files.exists)
-        XCTAssertEqual(RecentDeletions(url: index).items.first?.id, record.id)
+        XCTAssertEqual(RecentDeletions(url: index).items.count, 2)
+        try await reopened.restoring(sibling, kind: .words) { try await store.restoreWithdrawn(from: $0.database) }
+        let partial = try await store.search(WordQuery())
+        XCTAssertEqual(Set(partial.entries.map(\.head)), ["新", "字"])
+        XCTAssertFalse(reopened.files(for: sibling.id).exists)
+        XCTAssertTrue(files.exists)
+        XCTAssertEqual(RecentDeletions(url: index).items.map(\.id), [record.id])
         try await store.remove([tables[0].id])
         try await reopened.restoring(record, kind: .words) { try await store.restoreWithdrawn(from: $0.database) }
         let restored = try await store.installed()
@@ -49,15 +58,72 @@ final class RecentTables112Tests: XCTestCase {
         XCTAssertTrue(RecentDeletions(url: index).items.isEmpty)
     }
 
+    @MainActor func testLegacyWordBatchIsSeparatedWithoutResettingExpiryOrLosingSiblings() async throws {
+        let store = WordStore(url: root.appendingPathComponent("words.sqlite"))
+        let tables = ["甲", "乙"].map { WordTable(source: .mcp, name: $0, location: nil, area: "") }
+        let ids = Set(tables.map(\.id))
+        for table in tables { try await store.replace(table, rows: [[table.name, "a", "", ""]]) }
+        let recent = RecentDeletions(url: index)
+        let oldDate = Date().addingTimeInterval(-27 * 86400)
+        let legacy = DeletedCollection(date: oldDate, title: "已撤詞表",
+            batch: DeletedTableBatch(kind: .words, names: tables.map(\.name).sorted()))
+        let source = recent.files(for: legacy.id)
+        _ = try await store.backupWithdrawn(ids, to: source.database)
+        try recent.add(legacy)
+        let newer = DeletedCollection(title: "生字本", notebook: NotebookArchive())
+        try recent.add(newer)
+        try await store.remove(ids)
+        let reopened = RecentDeletions(url: index)
+        try await reopened.separateBatch(legacy)
+        try await reopened.separateBatch(legacy)
+        XCTAssertFalse(source.exists)
+        let migrated = RecentDeletions(url: index)
+        XCTAssertEqual(migrated.items.first?.id, newer.id)
+        XCTAssertEqual(migrated.items.count, 3)
+        let first = try XCTUnwrap(migrated.items.first { $0.batch?.names == ["甲"] })
+        let second = try XCTUnwrap(migrated.items.first { $0.batch?.names == ["乙"] })
+        XCTAssertEqual(first.date, oldDate)
+        XCTAssertEqual(second.date, oldDate)
+        try migrated.remove(first.id)
+        XCTAssertFalse(migrated.files(for: first.id).exists)
+        XCTAssertTrue(migrated.files(for: second.id).exists)
+        try await migrated.restoring(second, kind: .words) { try await store.restoreWithdrawn(from: $0.database) }
+        let result = try await store.search(WordQuery())
+        XCTAssertEqual(result.entries.map(\.head), ["乙"])
+        XCTAssertEqual(RecentDeletions(url: index).items.map(\.id), [newer.id])
+    }
+
+    @MainActor func testBadLegacyManifestKeepsOriginalArchiveAndNoPartialEntries() async throws {
+        let recent = RecentDeletions(url: index)
+        let store = WordStore(url: root.appendingPathComponent("words.sqlite"))
+        let tables = ["甲", "乙"].map { WordTable(source: .mcp, name: $0, location: nil, area: "") }
+        for table in tables { try await store.replace(table, rows: [[table.name, "a", "", ""]]) }
+        let legacy = DeletedCollection(title: "已撤詞表", batch: DeletedTableBatch(kind: .words, names: ["甲", "丙"]))
+        let source = recent.files(for: legacy.id)
+        _ = try await store.backupWithdrawn(Set(tables.map(\.id)), to: source.database)
+        let before = try Data(contentsOf: source.database)
+        try recent.add(legacy)
+        do {
+            try await recent.separateBatch(legacy)
+            XCTFail("The replacement index should never use mismatched names")
+        } catch is DictionaryFailure {}
+        XCTAssertTrue(recent.operating.isEmpty)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: source.directory.deletingLastPathComponent().path),
+                       [legacy.id.uuidString])
+        XCTAssertEqual(RecentDeletions(url: index).items.map(\.id), [legacy.id])
+        XCTAssertEqual(try Data(contentsOf: source.database), before)
+    }
+
     @MainActor func testIncompleteBackupAndFailedDeleteCleanUpAndSkipOrdinaryTables() async throws {
         let recent = RecentDeletions(url: index)
         var file: DeletedTableFiles?
         var count = 0
         do {
             try await recent.removing(["1", "2"], kind: .characters) { files in
-                file = files
-                try Data([1]).write(to: files.database)
-                return ["甲"]
+                let first = try XCTUnwrap(files["1"])
+                file = first
+                try Data([1]).write(to: first.database)
+                return ["1": "甲"]
             } delete: { count += 1 }
             XCTFail("Incomplete backup should stop deletion")
         } catch is DictionaryFailure {}
@@ -65,9 +131,10 @@ final class RecentTables112Tests: XCTestCase {
         XCTAssertEqual(file?.exists, false)
         do {
             try await recent.removing(["1"], kind: .characters) { files in
-                file = files
-                try Data([1]).write(to: files.database)
-                return ["甲"]
+                let first = try XCTUnwrap(files["1"])
+                file = first
+                try Data([1]).write(to: first.database)
+                return ["1": "甲"]
             } delete: { () async throws -> Void in throw CancellationError() }
             XCTFail("Failed removal must not leave a deletion record")
         } catch is CancellationError {}
@@ -76,7 +143,7 @@ final class RecentTables112Tests: XCTestCase {
         XCTAssertTrue(RecentDeletions(url: index).items.isEmpty)
         try await recent.removing([], kind: .words) { _ in
             XCTFail("Ordinary removal should not make an archive")
-            return []
+            return [:]
         } delete: { count += 1 }
         XCTAssertEqual(count, 1)
         XCTAssertTrue(recent.items.isEmpty)
@@ -113,7 +180,7 @@ final class RecentTables112Tests: XCTestCase {
         do {
             try await recent.removing(["a"], kind: .words) { _ in
                 XCTFail("Should not start a backup")
-                return []
+                return [:]
             } delete: { XCTFail("Should not delete anything") }
             XCTFail("Unreadable manifest should stop deletion")
         } catch is DecodingError {}

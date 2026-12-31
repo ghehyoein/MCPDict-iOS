@@ -17,6 +17,75 @@ final class WithdrawnWordStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    private func archive() -> DeletedTableFiles {
+        DeletedTableFiles(directory: root.appendingPathComponent(UUID().uuidString))
+    }
+
+    func testIndividualArchivesRestoreDespiteSiblingConflictAndDiscardIndependently() async throws {
+        let store = WordStore(url: local)
+        try await store.replace(first, rows: words)
+        try await store.replace(second, rows: [["日", "jit", "", ""]])
+        let a = archive(), b = archive()
+        let names = try await store.backupWithdrawn(individually: [first.id: a, second.id: b])
+        XCTAssertEqual(names, [first.id: first.name, second.id: second.name])
+        try await store.remove(Set(names.keys))
+        try await store.replace(second, rows: [["新", "s", "", ""]])
+        let reopened = WordStore(url: local)
+        do {
+            try await reopened.restoreWithdrawn(from: b.database)
+            XCTFail("A newer copy must not be overwritten")
+        } catch is DictionaryFailure {}
+        b.discard()
+        XCTAssertFalse(b.exists)
+        XCTAssertTrue(a.exists)
+        try await reopened.restoreWithdrawn(from: a.database)
+        let restored = try await reopened.search(WordQuery(tables: [first.name], sourceOrder: true))
+        XCTAssertEqual(restored.entries.map { [$0.head, $0.ipa, $0.note, $0.spelling] }, words)
+        let newer = try await reopened.search(WordQuery(tables: [second.name]))
+        XCTAssertEqual(newer.entries.map(\.head), ["新"])
+    }
+
+    func testSplitLegacyArchiveUsesOnlyArchivedRowsAndPreservesOriginal() async throws {
+        let store = WordStore(url: local)
+        try await store.replace(first, rows: words)
+        try await store.replace(second, rows: [["日", "jit", "", ""]])
+        let old = archive(), parts = [archive(), archive()]
+        let ids: Set<String> = [first.id, second.id]
+        let originalNames = try await store.backupWithdrawn(ids, to: old.database)
+        let original = try Data(contentsOf: old.database)
+        try await store.remove(ids)
+        try await store.replace(second, rows: [["新", "s", "", ""]])
+        let names = try await store.splitWithdrawn(old, into: parts)
+        XCTAssertEqual(names, originalNames)
+        XCTAssertEqual(try Data(contentsOf: old.database), original)
+        old.discard()
+        let recovered = WordStore(url: root.appendingPathComponent("recovered.sqlite"))
+        for (name, part) in zip(names, parts) {
+            try await recovered.restoreWithdrawn(from: part.database)
+            let installed = try await recovered.installed()
+            XCTAssertEqual(installed.map(\.name), [name])
+            let entries = try await recovered.search(WordQuery(sourceOrder: true))
+            XCTAssertEqual(entries.entries.map(\.head), name == first.name ? ["風", "月", "月"] : ["日"])
+            try await recovered.remove(ids)
+        }
+    }
+
+    func testSplitRejectsIncompleteArchiveWithoutPublishingParts() async throws {
+        let store = WordStore(url: local)
+        try await store.replace(first, rows: words)
+        try await store.replace(second, rows: words)
+        let old = archive(), parts = [archive(), archive()]
+        _ = try await store.backupWithdrawn([first.id, second.id], to: old.database)
+        let db = try SQLiteConnection(url: old.database, readOnly: false)
+        _ = try db.rows("DELETE FROM words WHERE source=?", [first.id])
+        do {
+            _ = try await store.splitWithdrawn(old, into: parts)
+            XCTFail("A missing table must not cause a partial migration")
+        } catch is DictionaryFailure {}
+        XCTAssertTrue(old.exists)
+        XCTAssertFalse(parts.contains(where: \.exists))
+    }
+
     func testBackupAndRestoreBatchKeepsOnlySelectedVisibleTablesAndOriginalOrder() async throws {
         let all = WordStore(url: local)
         try await all.replace(first, rows: words)

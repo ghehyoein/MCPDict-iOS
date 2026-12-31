@@ -13,6 +13,13 @@ struct DeletedTableFiles {
     static var invalid: DictionaryFailure { DictionaryFailure(message: ui("備份資料不完整，無法還原。")) }
     var exists: Bool { FileManager.default.fileExists(atPath: database.path) }
 
+    static func prepare(_ destinations: [Self]) async throws {
+        for file in destinations {
+            try Task.checkCancellation()
+            try FileManager.default.createDirectory(at: file.directory, withIntermediateDirectories: true)
+        }
+    }
+
     func saveTables(_ tables: [TablePackage]) async throws {
         try JSONEncoder().encode(tables).write(to: metadata, options: .atomic)
     }

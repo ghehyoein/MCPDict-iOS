@@ -37,9 +37,7 @@ final class WithdrawnBundle112Tests: XCTestCase {
         let recent = RecentDeletions(url: trash)
         let ids: Set<String> = [table.id]
         model.installed = try await recent.removing(ids, kind: .characters) { files in
-            let tables = try await store.backupWithdrawn(ids, to: files.database)
-            try await files.saveTables(tables)
-            return tables.map(\.name)
+            try await store.backupWithdrawn(individually: files)
         } delete: {
             try await store.remove(selected: ids)
         }

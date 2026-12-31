@@ -432,9 +432,7 @@ final class AppModel: ObservableObject {
             defer { updating = false; removing = false; updateTask = nil }
             do {
                 installed = try await RecentDeletions.shared.removing(withdrawn, kind: .characters) { files in
-                    let tables = try await self.tableStore.backupWithdrawn(withdrawn, to: files.database)
-                    try await files.saveTables(tables)
-                    return tables.map(\.name)
+                    try await self.tableStore.backupWithdrawn(individually: files)
                 } delete: {
                     try await self.tableStore.remove(selected: selection) { fraction in
                         await MainActor.run { self.tableProgress = fraction }

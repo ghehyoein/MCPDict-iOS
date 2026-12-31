@@ -12,6 +12,8 @@ final class WithdrawnListUITests: XCTestCase {
 
         let first = app.buttons["withdrawnRow-" + String(repeating: "1", count: 24)]
         let second = app.buttons["withdrawnRow-" + String(repeating: "2", count: 24)]
+        let firstName = "示例語言點乙"
+        let secondName = "示例語言點丙"
         let edit = app.buttons["withdrawnEdit"]
         let alert = app.alerts["是否確定移除所選字表？"]
         func open(_ button: XCUIElement, scrollDown: Bool = true) {
@@ -40,19 +42,21 @@ final class WithdrawnListUITests: XCTestCase {
             XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
             XCTAssertTrue(first.waitForNonExistence(timeout: 15))
         }
-        func restoreAndReopen(_ names: [String]) {
+        func openRecentlyDeleted() {
             back(to: "字表下載")
             back(to: "設定")
             open(app.buttons["recentDeletionsSettings"])
-            let saved = app.staticTexts[names.sorted().joined(separator: "、")]
+        }
+        func restore(_ name: String) {
+            let saved = app.staticTexts[name]
             XCTAssertTrue(saved.waitForExistence(timeout: 10))
-            app.buttons["還原"].firstMatch.tap()
+            app.buttons["restoreWithdrawn-" + name].tap()
             XCTAssertTrue(saved.waitForNonExistence(timeout: 15))
+        }
+        func reopenWithdrawn() {
             back(to: "設定")
             open(app.buttons["字表下載"], scrollDown: false)
             openWithdrawn()
-            XCTAssertTrue(first.waitForExistence(timeout: 8))
-            XCTAssertTrue(second.exists)
         }
 
         open(app.buttons["字表下載"])
@@ -70,7 +74,11 @@ final class WithdrawnListUITests: XCTestCase {
         openWithdrawn()
         XCTAssertFalse(first.exists)
         XCTAssertTrue(second.exists)
-        restoreAndReopen(["示例語言點乙"])
+        openRecentlyDeleted()
+        restore(firstName)
+        reopenWithdrawn()
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        XCTAssertTrue(second.exists)
 
         edit.tap()
         let remove = app.buttons["withdrawnRemove"]
@@ -98,6 +106,19 @@ final class WithdrawnListUITests: XCTestCase {
         XCTAssertFalse(first.exists)
         XCTAssertFalse(second.exists)
         XCTAssertFalse(edit.isEnabled)
-        restoreAndReopen(["示例語言點乙", "示例語言點丙"])
+        openRecentlyDeleted()
+        for name in [firstName, secondName] {
+            XCTAssertTrue(app.staticTexts[name].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["restoreWithdrawn-" + name].exists)
+            XCTAssertTrue(app.buttons["forgetWithdrawn-" + name].exists)
+        }
+        XCTAssertNotEqual(app.staticTexts[firstName].frame.midY, app.staticTexts[secondName].frame.midY)
+        // Forgetting one table must leave its batch sibling available for recovery.
+        app.buttons["forgetWithdrawn-" + secondName].tap()
+        XCTAssertTrue(app.staticTexts[secondName].waitForNonExistence(timeout: 15))
+        restore(firstName)
+        reopenWithdrawn()
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        XCTAssertFalse(second.exists)
     }
 }

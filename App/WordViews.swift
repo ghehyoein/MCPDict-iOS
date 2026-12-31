@@ -139,7 +139,7 @@ struct WordModeButton: View {
         do {
             let withdrawn = withdrawnIDs(in: ids)
             try await RecentDeletions.shared.removing(withdrawn, kind: .words) { files in
-                try await WordStore.shared.backupWithdrawn(withdrawn, to: files.database)
+                try await WordStore.shared.backupWithdrawn(individually: files)
             } delete: {
                 try await WordStore.shared.remove(ids)
             }
