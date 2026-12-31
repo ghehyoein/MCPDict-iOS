@@ -553,6 +553,114 @@ actor TableStore {
 
 }
 
+extension TableStore {
+    // A deletion is one archive. Only publish it after checking both the
+    // reading and metadata tables against the manifest used by Recent Deletions.
+    private func validateWithdrawn(_ url: URL, tables: [TablePackage]) throws {
+        let db = try SQLiteConnection(url: url)
+        db.enableCancellation()
+        try db.validate(requireSample: false)
+        let names = Set(tables.map(\.name))
+        let source = try db.substringSource()
+        let readings = try db.rows("SELECT DISTINCT 語言 FROM \(source)").compactMap { $0["語言"] }
+        let metadata = try db.rows("SELECT 簡稱 FROM info").compactMap { $0["簡稱"] }
+        guard Set(readings) == names, Set(metadata) == names else {
+            throw DictionaryFailure(message: "字表內容不符")
+        }
+    }
+
+    func backupWithdrawn(_ ids: Set<String>, to url: URL) async throws -> [TablePackage] {
+        guard !busy else { throw DictionaryFailure(message: "正在處理字表") }
+        busy = true
+        defer { busy = false }
+        try await recoverDownloadIfNeeded()
+        guard !ids.isEmpty, let state = try await restore(), let file = state.databaseFile else {
+            throw DictionaryFailure(message: "本地資料索引錯誤")
+        }
+        let tables = state.tables.filter { ids.contains($0.id) }
+        guard tables.count == ids.count, Set(tables.map(\.id)) == ids else {
+            throw DictionaryFailure(message: "選取項目不在目前目錄中")
+        }
+        try Task.checkCancellation()
+        let folder = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let staging = folder.appendingPathComponent(UUID().uuidString + ".partial")
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let source = root.appendingPathComponent(file)
+        if tables.count == state.tables.count {
+            // Also preserves legacy reference tables when the installation is emptied.
+            try FileManager.default.copyItem(at: source, to: staging)
+        } else {
+            let db = try SQLiteConnection(url: staging, readOnly: false)
+            db.enableCancellation()
+            try db.copyRetainedLanguages(from: source, names: tables.map(\.name))
+        }
+        try validateWithdrawn(staging, tables: tables)
+        try Task.checkCancellation()
+        try FileManager.default.moveItem(at: staging, to: url)
+        return tables
+    }
+
+    private func appendWithdrawn(_ archive: URL, to destination: URL) throws {
+        let db = try SQLiteConnection(url: destination, readOnly: false)
+        db.enableCancellation()
+        try db.attachReadOnly(archive, as: "deleted")
+        try db.transaction {
+            // Retain the active database's independent reference data. Use
+            // shared column names so legacy metadata survives reordered fields.
+            // Let SQLite assign fresh IDs, as later downloads can reuse old ones.
+            for table in ["langs", "info"] {
+                let existing = Set(try db.rows("PRAGMA main.table_info(\(table))").compactMap { $0["name"] })
+                let columns = try db.rows("PRAGMA deleted.table_info(\(table))").compactMap { $0["name"] }
+                    .filter { existing.contains($0) }
+                    .map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
+                    .joined(separator: ",")
+                _ = try db.rows("INSERT INTO main.\(table) (\(columns)) SELECT \(columns) FROM deleted.\(table) ORDER BY rowid")
+            }
+        }
+    }
+
+    func restoreWithdrawn(_ tables: [TablePackage], from url: URL) async throws -> TableInstallation {
+        guard !busy else { throw DictionaryFailure(message: "正在處理字表") }
+        busy = true
+        defer { busy = false }
+        try await recoverDownloadIfNeeded()
+        let previous = try await restore()
+        guard !tables.isEmpty, previous?.databaseFile != nil || (previous?.tables.isEmpty ?? true) else {
+            throw DictionaryFailure(message: "本地資料索引錯誤")
+        }
+        let combined = (previous?.tables ?? []) + tables
+        guard Set(combined.map(\.id)).count == combined.count, Set(combined.map(\.name)).count == combined.count else {
+            throw DictionaryFailure(message: ui("已有同名資料，請先處理後再還原。"))
+        }
+        for table in tables { try table.validate() }
+        do {
+            try validateWithdrawn(url, tables: tables)
+        } catch {
+            try Task.checkCancellation()
+            throw DictionaryFailure(message: ui("備份資料不完整，無法還原。"))
+        }
+        let old = previous?.databaseFile.map { root.appendingPathComponent($0) }
+        let destination = root.appendingPathComponent(UUID().uuidString + ".db")
+        let state = TableInstallation(catalogVersion: previous?.catalogVersion ?? "local",
+                                      tables: combined.sorted { $0.id < $1.id }, databaseFile: destination.lastPathComponent)
+        let data = try JSONEncoder().encode(state), pointer = index
+        do {
+            try Task.checkCancellation()
+            try FileManager.default.copyItem(at: old ?? url, to: destination)
+            if old != nil { try appendWithdrawn(url, to: destination) }
+            try Task.checkCancellation()
+            try await repository.activate(destination, requireSample: false, checkIntegrity: false) {
+                try data.write(to: pointer, options: .atomic)
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+        if let old { try? FileManager.default.removeItem(at: old) }
+        return state
+    }
+}
 
 struct TableDownloadResult {
     let installation: TableInstallation

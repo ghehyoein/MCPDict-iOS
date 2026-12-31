@@ -221,6 +221,11 @@ final class AppModel: ObservableObject {
             let fixture = UITestFixtures.catalog
             catalog = fixture
             installed = TableInstallation(catalogVersion: "ui-test", tables: fixture.tables, databaseFile: nil)
+            if ProcessInfo.processInfo.arguments.contains("--withdrawn-fixture") {
+                catalog = TableCatalog(schemaVersion: fixture.schemaVersion, version: fixture.version,
+                                       sourceRepository: fixture.sourceRepository, sourceCommit: fixture.sourceCommit,
+                                       scope: fixture.scope, tables: Array(fixture.tables.prefix(1)))
+            }
             languages = fixture.tables.map(\.name)
             if ProcessInfo.processInfo.arguments.contains("--reset-selection") {
                 QueryHistory.clear("dictionary")
@@ -406,21 +411,41 @@ final class AppModel: ObservableObject {
             } catch { status = "操作未完成，原有字表仍可使用"; self.error = error.localizedDescription }
         }
     }
+    func removeWithdrawnTables(_ selection: Set<String>) {
+        removeTables(selection.intersection(withdrawnTables.map(\.id)))
+    }
     func removeTables(_ selection: Set<String>) {
         guard !updating, !selection.isEmpty else { return }
+        let withdrawn = selection.intersection(withdrawnTables.map(\.id))
         updating = true
         removing = true; tableProgress = 0
         status = "正在移除字表…"
         updateTask = Task {
             defer { updating = false; removing = false; updateTask = nil }
             do {
-                installed = try await tableStore.remove(selected: selection) { fraction in
-                    await MainActor.run { self.tableProgress = fraction }
+                installed = try await RecentDeletions.shared.removing(withdrawn, kind: .characters) { files in
+                    let tables = try await self.tableStore.backupWithdrawn(withdrawn, to: files.database)
+                    try await files.saveTables(tables)
+                    return tables.map(\.name)
+                } delete: {
+                    try await self.tableStore.remove(selected: selection) { fraction in
+                        await MainActor.run { self.tableProgress = fraction }
+                    }
                 }
                 try await refreshAfterTables()
                 status = "移除完成"
             } catch { self.error = error.localizedDescription }
         }
+    }
+    func restoreWithdrawnTables(_ item: DeletedCollection, store: RecentDeletions) async throws {
+        guard !updating else { return }
+        updating = true
+        defer { updating = false }
+        try await store.restoring(item, kind: .characters) { files in
+            let tables = try await files.loadTables()
+            self.installed = try await self.tableStore.restoreWithdrawn(tables, from: files.database)
+        }
+        try await refreshAfterTables()
     }
     func refreshAfterTables() async throws {
         generation += 1

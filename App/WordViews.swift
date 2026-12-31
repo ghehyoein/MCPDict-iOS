@@ -122,12 +122,27 @@ struct WordModeButton: View {
         }
     }
 
+    private func withdrawnIDs(in ids: Set<String>) -> Set<String> {
+        let verified = Set(catalog.map(\.source))
+        let current = Set(catalog.map(\.id))
+        return Set(installed.lazy.filter {
+            ids.contains($0.id) && verified.contains($0.source) && !current.contains($0.id)
+        }.map(\.id))
+    }
+    func removeWithdrawn(_ ids: Set<String>) async {
+        await remove(withdrawnIDs(in: ids))
+    }
     func remove(_ ids: Set<String>) async {
         guard !busy, !ids.isEmpty else { return }
         removing = true
         defer { removing = false }
         do {
-            try await WordStore.shared.remove(ids)
+            let withdrawn = withdrawnIDs(in: ids)
+            try await RecentDeletions.shared.removing(withdrawn, kind: .words) { files in
+                try await WordStore.shared.backupWithdrawn(withdrawn, to: files.database)
+            } delete: {
+                try await WordStore.shared.remove(ids)
+            }
             await reload()
             revision = UUID()
         } catch { self.error = error.localizedDescription }
@@ -259,37 +274,18 @@ private struct WithdrawnWords: View {
     let tables: [TablePackage]
     @ObservedObject private var library = WordLibrary.shared
     @State private var inspected: TablePackage?
-    @State private var pending: TablePackage?
 
     var body: some View {
         let saved = Set(library.installed.map(\.id))
         let visible = tables.filter { point in
             directory.archives[point.name]?.contains { saved.contains($0.id) } == true
         }
-        List {
-            Section {
-                if visible.isEmpty { SystemText(ui("沒有已撤詞表")).foregroundStyle(.secondary) }
-                ForEach(visible) { table in
-                    Button { inspected = table } label: {
-                        LanguageBadge(name: table.name, table: table)
-                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button(ui("詞表移除"), role: .destructive) { pending = table }.tint(.red).disabled(library.busy)
-                    }
-                }
-            } footer: { Text(ui("以下詞表不在目前目錄中，可能已撤下或改名。已下載資料仍保留；向左滑動可手動移除。")) }
-        }.appPageStyle().navigationTitle(ui("已撤詞表")).navigationBarTitleDisplayMode(.inline)
-            .sheet(item: $inspected) { WordDetail(table: $0, directory: directory) }
-            .confirmationDialog(ui("是否確定移除所選詞表？"),
-                                isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
-                                titleVisibility: .visible, presenting: pending) { table in
-                Button(ui("詞表移除"), role: .destructive) {
-                    let ids = Set((directory.archives[table.name] ?? []).map(\.id))
-                    Task { await library.remove(ids) }
-                }.disabled(library.busy)
-                Button(ui("取消"), role: .cancel) {}
-            } message: { Text($0.name) }
+        WithdrawnList(tables: visible, words: true, busy: library.busy, inspect: { inspected = $0 }) { points in
+            let archives = points.flatMap { directory.archives[$0.name] ?? [] }
+            let ids = Set(archives.map(\.id)).intersection(saved)
+            Task { await library.removeWithdrawn(ids) }
+        }
+        .sheet(item: $inspected) { WordDetail(table: $0, directory: directory) }
     }
 }
 

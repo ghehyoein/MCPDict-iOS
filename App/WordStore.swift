@@ -223,7 +223,8 @@ actor WordStore {
         visiblePrefixes.contains { id.hasPrefix($0) }
     }
 
-    private func database() throws -> SQLiteConnection {
+    private func database(at file: URL? = nil) throws -> SQLiteConnection {
+        let url = file ?? self.url
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let db = try SQLiteConnection(url: url, readOnly: false)
         _ = try db.rows("CREATE TABLE IF NOT EXISTS sources (id TEXT PRIMARY KEY, data TEXT)")
@@ -268,6 +269,88 @@ actor WordStore {
             }
         }
         for id in ids where id.hasPrefix(WordSource.atlas.rawValue + "/") { AtlasDownload.discard(id) }
+    }
+
+    // Check the selected archives before deletion and again on restore. Never
+    // accept a partial batch or silently discard rows from a hidden source.
+    private var invalidBackup: DictionaryFailure { DictionaryFailure(message: ui("備份資料不完整，無法還原。")) }
+
+    private func withdrawnTables(_ db: SQLiteConnection, schema: String) throws -> [WordTable] {
+        guard try db.rows("PRAGMA \(schema).quick_check").first?.values.first == "ok" else { throw invalidBackup }
+        let fields = Set(try db.rows("PRAGMA \(schema).table_info(words)").compactMap { $0["name"] })
+        guard fields.isSuperset(of: ["source", "head", "ipa", "note", "spelling", "searchable"]) else { throw invalidBackup }
+        let records = try db.rows("""
+            SELECT id, data, (SELECT count(*) FROM \(schema).words WHERE source = s.id) AS n
+            FROM \(schema).sources AS s ORDER BY id
+            """)
+        let decoder = JSONDecoder()
+        var tables = [WordTable](), ids = Set<String>(), total = 0
+        for record in records {
+            guard let id = record["id"], isVisible(id), ids.insert(id).inserted,
+                  let data = record["data"], let table = try? decoder.decode(WordTable.self, from: Data(data.utf8)),
+                  table.id == id, let n = Int(record["n"] ?? ""), n > 0,
+                  table.count == nil || table.count == n else { throw invalidBackup }
+            tables.append(table)
+            total += n
+        }
+        guard !tables.isEmpty,
+              try db.rows("SELECT count(*) AS n FROM \(schema).words").first?["n"] == String(total)
+        else { throw invalidBackup }
+        return tables
+    }
+
+    func backupWithdrawn(_ ids: Set<String>, to url: URL) throws -> [String] {
+        let selected = ids.filter { isVisible($0) }
+        guard !selected.isEmpty else { return [] }
+        try Task.checkCancellation()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: url, options: .withoutOverwriting)
+        do {
+            let db = try database(at: url)
+            db.enableCancellation()
+            try db.attachReadOnly(self.url, as: "installed")
+            var names = [String]()
+            try db.transaction {
+                for id in selected {
+                    _ = try db.rows("INSERT INTO main.sources SELECT id,data FROM installed.sources WHERE id=?", [id])
+                    // Retain original row order and normalized search strings
+                    // without materializing the vocabulary in Swift.
+                    _ = try db.rows("""
+                        INSERT INTO main.words(rowid,source,head,ipa,note,spelling,searchable)
+                        SELECT rowid,source,head,ipa,note,spelling,searchable FROM installed.words WHERE source=?
+                        """, [id])
+                }
+                let tables = try withdrawnTables(db, schema: "main")
+                guard tables.count == selected.count else { throw invalidBackup }
+                names = tables.map(\.name).sorted()
+            }
+            return names
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
+    }
+
+    func restoreWithdrawn(from url: URL) throws {
+        let db = try database()
+        db.enableCancellation()
+        do { try db.attachReadOnly(url, as: "archive") }
+        catch is DictionaryFailure { throw invalidBackup }
+        try db.transaction {
+            let tables: [WordTable]
+            do { tables = try withdrawnTables(db, schema: "archive") }
+            catch is DictionaryFailure { throw invalidBackup }
+            let local = Set(try db.rows("SELECT id FROM main.sources").compactMap { $0["id"] })
+            guard local.isDisjoint(with: tables.map(\.id)) else {
+                throw DictionaryFailure(message: ui("已有同名資料，請先處理後再還原。"))
+            }
+            _ = try db.rows("INSERT INTO main.sources SELECT id,data FROM archive.sources")
+            // Local row IDs may have been reused since deletion.
+            _ = try db.rows("""
+                INSERT INTO main.words(source,head,ipa,note,spelling,searchable)
+                SELECT source,head,ipa,note,spelling,searchable FROM archive.words ORDER BY rowid
+                """)
+        }
     }
 
     func replace(_ table: WordTable, rows: [[String]]) throws {

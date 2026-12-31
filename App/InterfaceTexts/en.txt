@@ -2049,3 +2049,12 @@ Download this language point’s character table in Settings first.
 
 [此字表沒有可顯示的讀音。]
 No readings are available for this table.
+
+[已有同名資料，請先處理後再還原。]
+A table with the same name already exists. Resolve the conflict before restoring.
+
+[備份資料不完整，無法還原。]
+The backup is incomplete and can’t be restored.
+
+[點按「編輯」可批量移除。移除後可在「最近刪除」中還原，保留 30 天。]
+Tap Edit to remove multiple items. You can restore them from Recently deleted for 30 days.

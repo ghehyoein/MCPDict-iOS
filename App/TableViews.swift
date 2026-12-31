@@ -61,35 +61,12 @@ struct DataView: View {
 
 struct WithdrawnTablesView: View {
     @EnvironmentObject var model: AppModel
-    @State private var pendingRemoval: TablePackage?
+
     var body: some View {
-        List {
-            Section {
-                if model.withdrawnTables.isEmpty {
-                    SystemText(ui("沒有已撤字表")).foregroundStyle(.secondary)
-                }
-                ForEach(model.withdrawnTables) { table in
-                    Button { model.tableDetail = table } label: {
-                        LanguageBadge(name: table.name, table: table)
-                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) { pendingRemoval = table } label: {
-                                Text(ui("字表移除"))
-                            }.tint(.red).disabled(model.updating)
-                        }
-                }
-            } footer: {
-                Text(ui("以下字表不在目前目錄中，可能已撤下或改名。已下載資料仍保留；向左滑動可手動移除。"))
-            }
+        WithdrawnList(tables: model.withdrawnTables, words: false, busy: model.updating,
+                      inspect: { model.tableDetail = $0 }) { tables in
+            model.removeWithdrawnTables(Set(tables.map(\.id)))
         }
-        .appPageStyle()
-        .navigationTitle(ui("已撤字表")).navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog(ui("是否確定移除所選字表？"), isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }), titleVisibility: .visible, presenting: pendingRemoval) { table in
-            Button(ui("字表移除"), role: .destructive) { model.removeTables([table.id]); pendingRemoval = nil }
-                .disabled(model.updating)
-            Button(ui("取消"), role: .cancel) { pendingRemoval = nil }
-        } message: { table in Text(table.name) }
     }
 }
 
