@@ -242,7 +242,7 @@ struct NativeDialectMap: UIViewRepresentable {
                 let cache = layouts
                 pendingKey = key
                 pending = Task { @MainActor [weak self, weak map] in
-                    await cache.prepare(points, size: readingSize, glyph: glyph)
+                    await cache.prepare(points, size: readingSize, labelSize: fontSize, glyph: glyph)
                     guard !Task.isCancelled, let self, let map, self.pendingKey == key else { return }
                     self.pendingKey = nil; self.pending = nil
                     self.apply(map, points: points, revision: revision, fontSize: fontSize, readingSize: readingSize,
@@ -477,6 +477,7 @@ final class CachedAccessibilityMapView: MKMapView {
 private final class MapLabelCanvas: UIControl {
     var grid: MapToneGrid?
     var text = NSAttributedString(string: "")
+    var measuredSize = CGSize.zero
     var colors = [UIColor]()
     var contour = [Int]()
     // Dense maps use at most 2x backing pixels for idle labels. Geometry,
@@ -520,8 +521,7 @@ private final class MapLabelCanvas: UIControl {
             context.drawLinearGradient(gradient, start: CGPoint(x: bounds.minX, y: bounds.midY), end: CGPoint(x: bounds.maxX, y: bounds.midY), options: [])
         }
         if centered {
-            let size = text.size()
-            text.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
+            text.draw(at: CGPoint(x: bounds.midX - measuredSize.width / 2, y: bounds.midY - measuredSize.height / 2))
         } else {
             var area = bounds.insetBy(dx: inset, dy: inset)
             if !contour.isEmpty {
@@ -597,14 +597,42 @@ private final class MapReadingLayout {
     }
 }
 
+// MapKit reuses a view for many points during a zoom. The name belongs
+// to the point's text, size and glyph standard, independent of its reading.
+private final class MapNameLayout {
+    let text: NSAttributedString
+    let size: CGSize
+
+    static func key(_ name: String, size: Double, glyph: GlyphStandard) -> String {
+        name + "|" + String(size) + "|" + glyph.rawValue
+    }
+
+    init(_ name: String, size: Double, glyph: GlyphStandard) {
+        let title = GlyphStandard.attributed(name, font: .systemFont(ofSize: size), standard: glyph)
+        title.addAttribute(.foregroundColor, value: UIColor.white, range: NSRange(location: 0, length: title.length))
+        self.text = title
+        self.size = title.size()
+    }
+}
+
 private final class MapLayoutCache: @unchecked Sendable {
+    private let names = NSCache<NSString, MapNameLayout>()
     private let values = NSCache<NSString, MapReadingLayout>()
     init() {
+        names.countLimit = 4000
+        names.totalCostLimit = 4 * 1024 * 1024
         values.countLimit = 4000
         values.totalCostLimit = 16 * 1024 * 1024
     }
 
-    func clear() { values.removeAllObjects() }
+    func clear() { values.removeAllObjects(); names.removeAllObjects() }
+
+    func nameLayout(_ name: String, key: String, size: Double, glyph: GlyphStandard) -> MapNameLayout {
+        if let hit = names.object(forKey: key as NSString) { return hit }
+        let layout = MapNameLayout(name, size: size, glyph: glyph)
+        names.setObject(layout, forKey: key as NSString, cost: 512 + layout.text.length * 48)
+        return layout
+    }
 
     func layout(_ point: DialectPoint, size: Double, glyph: GlyphStandard) -> MapReadingLayout {
         let key = (point.comparisonPitch.map { "pitch:" + $0 } ?? point.id) as NSString
@@ -615,7 +643,7 @@ private final class MapLayoutCache: @unchecked Sendable {
         return result
     }
 
-    func prepare(_ points: [DialectPoint], size: Double, glyph: GlyphStandard) async {
+    func prepare(_ points: [DialectPoint], size: Double, labelSize: Double, glyph: GlyphStandard) async {
         // Use bounded workers even when the user selects the complete catalog.
         await withTaskGroup(of: Void.self) { group in
             let workers = min(2, ProcessInfo.processInfo.activeProcessorCount)
@@ -624,9 +652,15 @@ private final class MapLayoutCache: @unchecked Sendable {
                     for i in stride(from: start, to: points.count, by: workers) {
                         guard !Task.isCancelled else { return }
                         let point = points[i]
-                        // Stacked tones draw image attachments on the main thread.
-                        guard point.tonePattern == nil, !point.reading.isEmpty, point.toneParts?.contains(where: { $0.stacked }) != true else { continue }
-                        autoreleasepool { _ = self.layout(point, size: size, glyph: glyph) }
+                        autoreleasepool {
+                            if point.tonePattern?.options.showNames != false {
+                                let key = MapNameLayout.key(point.name, size: labelSize, glyph: glyph)
+                                _ = self.nameLayout(point.name, key: key, size: labelSize, glyph: glyph)
+                            }
+                            // Stacked tones draw image attachments on the main thread.
+                            guard point.tonePattern == nil, !point.reading.isEmpty, point.toneParts?.contains(where: { $0.stacked }) != true else { return }
+                            _ = self.layout(point, size: size, glyph: glyph)
+                        }
                     }
                 }
             }
@@ -783,6 +817,7 @@ final class LabelAnnotationView: MKAnnotationView {
         }
     }
     private func updateCanvases(redrawName: Bool, redrawReading: Bool) {
+        nameCanvas.measuredSize = nameSize
         nameCanvas.text = nameText; nameCanvas.colors = colors; nameCanvas.frame = nameFrame
         nameCanvas.isHidden = !drawingActive || button != nil
         if readingFrame.isEmpty {
@@ -833,6 +868,8 @@ final class LabelAnnotationView: MKAnnotationView {
     override func prepareForReuse() {
         super.prepareForReuse()
         readingTap = nil; readingName = nil
+        // Idle canvases already expose their own accessibility elements.
+        guard readingView != nil || button != nil else { return }
         readingView?.resignFirstResponder(); readingView?.removeFromSuperview(); readingView = nil
         button?.removeFromSuperview(); button = nil; buttonGradient = nil
         nameCanvas.isHidden = !drawingActive; readingCanvas?.isHidden = !drawingActive; updateAccessibility()
@@ -843,7 +880,7 @@ final class LabelAnnotationView: MKAnnotationView {
         let glyph = standard.rawValue
         let showName = point.tonePattern?.options.showNames ?? true
         let titleText = showName ? point.name : ""
-        let labelKey = titleText + "|" + String(labelSize) + "|" + glyph
+        let labelKey = MapNameLayout.key(titleText, size: labelSize, glyph: standard)
         let scale: MapToneScale = overview ? .overview : (compact ? .compact : .full)
         let redrawName = glyphLabelKey != labelKey || previousColor != point.color
         var redrawReading = grid?.pattern != point.tonePattern || (grid != nil && grid?.scale != scale)
@@ -854,10 +891,10 @@ final class LabelAnnotationView: MKAnnotationView {
         nameElement.accessibilityIdentifier = "map-name-" + point.id
         if glyphLabelKey != labelKey {
             glyphLabelKey = labelKey
-            let title = GlyphStandard.attributed(titleText, font: .systemFont(ofSize: labelSize), standard: standard)
-            nameSize = title.size()
-            title.addAttribute(.foregroundColor, value: UIColor.white, range: NSRange(location: 0, length: title.length))
-            nameText = title; button?.setAttributedTitle(title, for: .normal)
+            let title = layoutCache?.nameLayout(titleText, key: labelKey, size: labelSize, glyph: standard)
+                ?? MapNameLayout(titleText, size: labelSize, glyph: standard)
+            nameSize = title.size
+            nameText = title.text; button?.setAttributedTitle(title.text, for: .normal)
         }
         button?.accessibilityLabel = point.name; button?.accessibilityIdentifier = nameElement.accessibilityIdentifier
         if previousColor != point.color {

@@ -3,6 +3,26 @@ import MapKit
 @testable import MCPDictIOS
 
 final class MapPerformanceTests: XCTestCase {
+    @MainActor func testDenseTitlesFollowNameAndSizeOnReuse() throws {
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        let coordinator = NativeDialectMap.Coordinator { _ in }
+        let original = DialectPoint(id: "one", name: "廣州", longitude: 113, latitude: 23, color: "#008080", reading: "a1")
+        coordinator.points = Array(repeating: original, count: 1001)
+        let item = NativeDialectMap.PointAnnotation(original)
+        let view = try XCTUnwrap(coordinator.mapView(map, viewFor: item) as? LabelAnnotationView)
+        let other = DialectPoint(id: "two", name: "𰻞甲", longitude: 109, latitude: 34, color: "#222222", reading: "a1")
+        for (point, size) in [(other, 16.0), (original, 16.0), (original, 24.0), (other, 16.0)] {
+            view.prepareForReuse()
+            view.configure(point, fontSize: 16, labelSize: size) {}
+            let title = try XCTUnwrap(view.nameButton.attributedTitle(for: .normal))
+            XCTAssertEqual(title.string, point.name)
+            let font = try XCTUnwrap(title.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
+            XCTAssertEqual(font.pointSize, CGFloat(size))
+            XCTAssertEqual(view.nameButton.frame.width, title.size().width + 12, accuracy: 0.1)
+            XCTAssertNil(view.readingView)
+        }
+    }
+
     @MainActor func testDenseSearchToPatternAndQuickReturnWithoutZoom() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)

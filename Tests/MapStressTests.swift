@@ -81,13 +81,20 @@ final class MapStressTests: XCTestCase {
         displayLink.add(to: .main, forMode: .common)
         defer { displayLink.invalidate() }
         var peak = loaded, maxViews = 0
+        var lookupSeconds = 0.0, longestLookup = 0.0
         for i in 0..<12 {
             let span = [40.0, 15, 5, 1][i % 4]
             map.setRegion(MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: 32 + Double(i % 3), longitude: 112 + Double(i % 4)), span: MKCoordinateSpan(latitudeDelta: span, longitudeDelta: span)), animated: true)
             coordinator.update(map, points: points, fit: 1, revision: revision)
             try await Task.sleep(nanoseconds: 1_000_000_000)
             peak = max(peak, footprint())
+            // Count the probe's own MapKit lookups separately. The app does
+            // not enumerate all views during a normal zoom.
+            let lookupStart = CACurrentMediaTime()
             let views = map.annotations.compactMap { map.view(for: $0) as? LabelAnnotationView }
+            let elapsed = CACurrentMediaTime() - lookupStart
+            lookupSeconds += elapsed
+            longestLookup = max(longestLookup, elapsed)
             maxViews = max(maxViews, views.count)
             XCTAssertTrue(views.allSatisfy { $0.readingView == nil }, "Idle labels must not allocate TextKit views")
         }
@@ -101,6 +108,7 @@ final class MapStressTests: XCTestCase {
             "http_memory_cache_bytes": URLCache.shared.currentMemoryUsage, "http_disk_cache_bytes": URLCache.shared.currentDiskUsage,
             "frames": intervals.count, "p95_gap_ms": intervals[Int(Double(intervals.count - 1) * 0.95)] * 1000,
             "max_gap_ms": (intervals.last ?? 0) * 1000, "gaps_over_50ms": intervals.filter { $0 > 0.05 }.count]
+        print("MAP_PROBE lookup_seconds=\(lookupSeconds) longest_lookup=\(longestLookup)")
         print("MAP_STRESS " + String(data: try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]), encoding: .utf8)!)
         // Low-memory recovery must preserve every point and a native selection.
         let selected = try XCTUnwrap(map.annotations.compactMap { map.view(for: $0) as? LabelAnnotationView }.first {
