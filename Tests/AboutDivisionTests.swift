@@ -8,8 +8,20 @@ final class AboutDivisionTests: XCTestCase {
             let config = WKWebViewConfiguration()
             config.defaultWebpagePreferences.allowsContentJavaScript = false
             let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 375, height: 710), configuration: config)
-            view.loadHTMLString(AboutContent.document(fontSize: size, dark: dark), baseURL: nil)
-            for _ in 0..<200 where view.isLoading { try await Task.sleep(nanoseconds: 50_000_000) }
+            let html = AboutContent.document(fontSize: size, dark: dark)
+            XCTAssertNotNil(view.loadHTMLString(html, baseURL: nil))
+            // isLoading can still describe the initial blank page while WebKit
+            // starts its content process. Wait for the actual bundled document.
+            let deadline = Date().addingTimeInterval(45)
+            while true {
+                try Task.checkCancellation()
+                let ready = try await view.evaluateJavaScript("""
+                    document.readyState === 'complete' && !!document.getElementById('division-top')
+                    """)
+                if ready as? Bool == true { break }
+                guard Date() < deadline else { return XCTFail("About document did not finish loading") }
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
             let value = try await view.evaluateJavaScript("""
             (() => {
                 const root = document.querySelector('.upstream + .division');
