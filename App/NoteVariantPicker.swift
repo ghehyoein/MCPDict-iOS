@@ -32,13 +32,14 @@ struct NoteVariantPicker: View {
 enum ResultOrdering {
     static func ranks(_ tables: [TablePackage], namespace: String, defaults: UserDefaults = .standard) -> [String: Int] {
         let kind = defaults.string(forKey: "selectionMode." + namespace) ?? MapSearchKind.language.rawValue
-        if kind == MapSearchKind.custom.rawValue, let data = defaults.data(forKey: "customSchemes." + namespace),
-           let schemes = try? JSONDecoder().decode(CustomLanguageSchemes.self, from: data) {
-            let names = schemes.orderedLanguages(root: schemes.current, unique: true)
-            return Dictionary(uniqueKeysWithValues: names.enumerated().map { ($0.element, $0.offset) })
-        }
-        let grouping = defaults.string(forKey: "grouping." + namespace + "." + kind) ?? TableGrouping.atlas.rawValue
-        let key = grouping == TableGrouping.dictionary.rawValue ? "音典排序" : "地圖集二排序"
+        let grouping = defaults.string(forKey: "grouping." + namespace + "." + kind).flatMap(TableGrouping.init(rawValue:)) ?? .atlas
+        let schemes = kind == MapSearchKind.custom.rawValue ? defaults.data(forKey: "customSchemes." + namespace)
+            .flatMap { try? JSONDecoder().decode(CustomLanguageSchemes.self, from: $0) } : nil
+        return ranks(tables, grouping: grouping, schemes: schemes)
+    }
+
+    static func ranks(_ tables: [TablePackage], grouping: TableGrouping, schemes: CustomLanguageSchemes?) -> [String: Int] {
+        let key = grouping == .dictionary ? "音典排序" : "地圖集二排序"
         // Read each potentially large metadata dictionary once per table.
         struct Entry {
             let name, primary, sequence: String
@@ -65,7 +66,14 @@ enum ResultOrdering {
             return a == b ? $0.name < $1.name : a < b
         }
         for (index, table) in zip(historicalIndices, historical) { ordered[index] = table }
-        return Dictionary(ordered.enumerated().map { ($0.element.name, $0.offset) }, uniquingKeysWith: min)
+        var ranks = [String: Int](minimumCapacity: ordered.count)
+        if let schemes {
+            for name in schemes.orderedLanguages(root: schemes.current, unique: true, fallbackOrder: ordered.map(\.name)) {
+                ranks[name] = ranks.count
+            }
+        }
+        for table in ordered where ranks[table.name] == nil { ranks[table.name] = ranks.count }
+        return ranks
     }
     static func sorted(_ rows: [Reading], ranks: [String: Int]) -> [Reading] {
         guard rows.count > 1, !ranks.isEmpty else { return rows }

@@ -56,7 +56,7 @@ actor MapLayerCache {
                comparing: String?) throws -> MapLayer {
         try Task.checkCancellation()
         if ranking != orderKey {
-            let ranks = ResultOrdering.ranks(tables, namespace: "dictionary")
+            let ranks = ResultOrdering.ranks(tables, grouping: orderKey.grouping, schemes: orderKey.schemes)
             // A custom scheme may rank only a subset of a submitted search.
             // Keep every remaining point when restoring the original results.
             let sorted = input.tableByName.keys.sorted {

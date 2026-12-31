@@ -216,11 +216,34 @@ struct CustomSchemeControls: View {
 }
 
 extension CustomLanguageSchemes {
-    func orderedLanguages(root: String, unique: Bool) -> [String] {
-        let rows = schemes.filter { Self.belongs($0.name, to: [root]) }.flatMap(\.orderedRecords)
-            .sorted { $0.position < $1.position }
+    // Legacy and checkbox-only memberships have no user-defined order.
+    // Only persisted records can override the normal dictionary sequence.
+    func orderedLanguages(root: String, unique: Bool, fallbackOrder: [String]? = nil) -> [String] {
+        var records = [MemberRecord]()
+        var implicit = [String: Int]()
+        for scheme in schemes where Self.belongs(scheme.name, to: [root]) {
+            var remaining = scheme.languages
+            for record in scheme.records ?? [] where scheme.languages.contains(record.language) {
+                records.append(record)
+                remaining.remove(record.language)
+            }
+            for name in remaining { implicit[name, default: 0] += 1 }
+        }
         var seen = Set<String>()
-        return rows.compactMap { !unique || seen.insert($0.language).inserted ? $0.language : nil }
+        var names = [String]()
+        for row in records.sorted(by: { $0.position < $1.position }) {
+            if !unique || seen.insert(row.language).inserted { names.append(row.language) }
+        }
+        // One language may occur in several subgroups, or have multiple
+        // pronunciation groups in the input. Expand memberships only once.
+        if !implicit.isEmpty {
+            for name in fallbackOrder ?? implicit.keys.sorted() {
+                guard let count = implicit.removeValue(forKey: name) else { continue }
+                if !unique { names.append(contentsOf: repeatElement(name, count: count)) }
+                else if seen.insert(name).inserted { names.append(name) }
+            }
+        }
+        return names
     }
 
     mutating func setRecords(_ rows: [MemberRecord], in index: Int) {
@@ -237,7 +260,7 @@ extension CustomLanguageSchemes {
 extension CustomLanguageSchemes {
     func inDisplayOrder<T>(_ values: [T], language: (T) -> String, unique: Bool) -> [T] {
         let grouped = Dictionary(grouping: values, by: language)
-        let order = orderedLanguages(root: current, unique: unique)
+        let order = orderedLanguages(root: current, unique: unique, fallbackOrder: values.map(language))
         let included = Set(order)
         return order.flatMap { grouped[$0] ?? [] } + values.filter { !included.contains(language($0)) }
     }

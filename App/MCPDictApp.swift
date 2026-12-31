@@ -294,7 +294,7 @@ final class AppModel: ObservableObject {
         let task = Task.detached(priority: .userInitiated) { [repository] in
             try await PreparedDictionarySearch.run(request, tables: tables, range: characterRange,
                                                    repository: repository, previous: previous, cachedRanks: cachedRanks,
-                                                   allLanguages: allLanguages)
+                                                   allLanguages: allLanguages, grouping: rankKey.grouping, schemes: rankKey.schemes)
         }
         searchTask = task
         do {
