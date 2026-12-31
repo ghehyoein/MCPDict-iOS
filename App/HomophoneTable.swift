@@ -20,6 +20,7 @@ struct HomophoneTable {
         var groups = [PhoneticOutput.Group]()
         var rows = [Row]()
         var target: PhoneticAnchor?
+        var targetHasLongNote = false
     }
     let initials, finals: Order
 
@@ -78,7 +79,8 @@ struct HomophoneTable {
                     for (position, word) in words.enumerated() {
                         // Bound text layout and keep a precise scroll target even
                         // when a single syllable has hundreds of long notes.
-                        if size >= 160 {
+                        let length = word.text.utf16.count + word.note.utf16.count
+                        if size > 0 && size + length > 120 {
                             try Task.checkCancellation()
                             blocks.append(Block(syllable: key, tones: tones, hit: hit))
                             tones = []; size = 0; hit = false
@@ -86,7 +88,7 @@ struct HomophoneTable {
                         if let location, location.0 == key, location.1 == code, location.2 == position { hit = true }
                         if tones.last?.code != code { tones.append(Tone(code: code, words: [])) }
                         tones[tones.count - 1].words.append(word)
-                        size += word.text.utf16.count + word.note.utf16.count
+                        size += length
                     }
                 }
                 if !tones.isEmpty { blocks.append(Block(syllable: key, tones: tones, hit: hit)) }
@@ -103,7 +105,10 @@ struct HomophoneTable {
                     let sorted = (sections[title] ?? []).sorted { $0.syllable.base < $1.syllable.base }
                     for block in sorted {
                         let id = PhoneticAnchor(title: title, offset: output.rows.count - start)
-                        if block.hit { output.target = id }
+                        if block.hit {
+                            output.target = id
+                            output.targetHasLongNote = (block.tones.first?.words.first?.note.utf16.count ?? 0) > 120
+                        }
                         let label = initial ? block.syllable.final : block.syllable.initial
                         output.rows.append(Row(id: id, label: label == "—" ? block.syllable.base : label, tones: block.tones))
                     }
@@ -171,12 +176,15 @@ struct HomophoneTableView: View {
                     Section {
                         ForEach(order.rows[group.start..<group.end]) { row in
                             HomophoneRow(row: row)
-                                .listRowInsets(EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 36))
+                                .listRowInsets(EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 42))
                                 .listRowBackground(Color.clear)
                         }
                     } header: {
                         Text(group.id.title).font(.title3.bold()).textCase(nil)
-                            .foregroundStyle(.primary).frame(maxWidth: .infinity)
+                            .foregroundStyle(.primary).padding(.vertical, 6)
+                            .frame(maxWidth: .infinity)
+                            .background(Color(uiColor: AppTheme.inset))
+                            .listRowInsets(EdgeInsets())
                             .accessibilityIdentifier("homophoneHeading")
                     }
                 }
@@ -189,12 +197,12 @@ struct HomophoneTableView: View {
                     }
                     .frame(width: 32, height: min(size.size.height, CGFloat(order.groups.count) * 16 + 20))
                     .frame(maxHeight: .infinity)
-                }.frame(width: 32)
+                }.frame(width: 32).padding(.trailing, 7)
             }
             .task {
                 guard let target = order.target else { return }
                 await Task.yield()
-                if !Task.isCancelled { proxy.scrollTo(target, anchor: .center) }
+                if !Task.isCancelled { proxy.scrollTo(target, anchor: order.targetHasLongNote ? .top : .center) }
             }
         }
     }

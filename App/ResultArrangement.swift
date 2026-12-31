@@ -224,7 +224,7 @@ struct DictionaryResultTable: View {
             if readings.isEmpty { Text("—").foregroundStyle(.secondary) }
             ForEach(readings, id: \.self) { reading in
                 HStack(alignment: .top) {
-                    DictionaryReadingActions(reading: reading)
+                    DictionaryReadingActions(reading: reading, cellCharacter: character)
                     FavoriteButton(reading: reading)
                     PronunciationView(raw: reading.pronunciation, table: model.table(named: language), wrapReadings: true, showsPlayback: true)
                 }

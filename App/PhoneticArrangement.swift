@@ -236,14 +236,17 @@ actor PhoneticSorter {
     }
 
     func homophones(_ rows: [Reading], table: TablePackage, target: Reading?) throws -> HomophoneTable {
-        defer { expanded = []; matches = [] }
-        try prepare(rows, tables: [table], key: nil)
         var builder = HomophoneTable.Builder(target: target)
-        for (i, entry) in expanded.enumerated() {
-            if i.isMultiple(of: 256) { try Task.checkCancellation() }
-            let match = matches[entry.match]
-            builder.add(entry.reading, initial: match.group, final: match.final,
-                        base: match.base, tone: match.toneCode)
+        do {
+            // Release the per-reading offsets before building the two indexes.
+            defer { expanded = []; matches = [] }
+            try prepare(rows, tables: [table], key: nil)
+            for (i, entry) in expanded.enumerated() {
+                if i.isMultiple(of: 256) { try Task.checkCancellation() }
+                let match = matches[entry.match]
+                builder.add(entry.reading, initial: match.group, final: match.final,
+                            base: match.base, tone: match.toneCode)
+            }
         }
         return try builder.finish()
     }

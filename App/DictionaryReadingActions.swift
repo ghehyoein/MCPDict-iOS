@@ -3,6 +3,12 @@ import SwiftUI
 struct DictionaryReadingActions: View {
     let reading: Reading
     var mapSubmission: Set<String>? = nil
+    var cellCharacter: String? = nil
+    private var target: Reading {
+        guard let cellCharacter else { return reading }
+        return Reading(id: reading.id, characters: cellCharacter, language: reading.language,
+                       pronunciation: reading.pronunciation, note: reading.note)
+    }
     @Environment(\.dismiss) private var dismiss
     @State private var homophoneTable: TablePackage?
     @EnvironmentObject private var model: AppModel
@@ -31,7 +37,7 @@ struct DictionaryReadingActions: View {
         .accessibilityLabel(ui("讀音選項")).buttonStyle(.borderless)
         .sheet(item: $homophoneTable) { table in
             NavigationStack {
-                HomophoneTableView(table: table, target: reading)
+                HomophoneTableView(table: table, target: target)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button(ui("完成")) { homophoneTable = nil }
