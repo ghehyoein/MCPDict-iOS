@@ -95,7 +95,7 @@ struct LanguageDropdown: View {
     private var treeScope: LanguageSelectionScope {
         singleSelection ? .points : (state.grouping == .administrative && state.scope == .points ? .administrativeGroups : state.scope)
     }
-    private func refresh(prune: Bool, updateRegion: Bool = false) {
+    private func refresh(prune: Bool) {
         eligible = treeScope.eligible(tables.filter(state.flags.matches), grouping: state.grouping, roles: state.roles)
         if state.grouping == .dictionary && state.includeTransitions {
             let transitions = DictionaryTransitions(tables: model.availableTables)
@@ -104,21 +104,16 @@ struct LanguageDropdown: View {
             inferredTransitionIDs = Set(eligible.filter { transitions.needsAsterisk($0) }.map(\.id))
         } else { additionalPaths = [:]; inferredTransitionIDs = [] }
         if state.grouping == .custom {
-            additionalPaths = Dictionary(uniqueKeysWithValues: eligible.map { table in
-                let paths = model.languageSelection.custom.schemes.filter { $0.languages.contains(table.name) }.map { $0.name.components(separatedBy: "－") }
-                return (table.id, paths.isEmpty ? [[]] : paths)
-            })
+            additionalPaths = model.languageSelection.custom.classificationPaths(for: eligible)
         }
         index = state.indexCache.index(tables: eligible, grouping: state.grouping, roles: state.roles, paths: additionalPaths)
         if prune && !preservesHiddenSelection && state.kind != .custom { names = names.intersection(Set(eligible.map(\.name))) }
     }
-    private func restoreRegion() {} // Selection is the persisted union of checked language IDs.
     private var selection: Binding<Set<String>> {
-        Binding(get: { Set(tables.filter { names.contains($0.name) }.map(\.id)) },
-                set: { ids in
-                    let unavailable = preservesHiddenSelection ? names.subtracting(tables.map(\.name)) : []
-                    names = Set(tables.filter { ids.contains($0.id) }.map(\.name)).union(unavailable)
-                })
+        Binding(get: { index.selectedIDs(for: names) }, set: { ids in
+            let preserve = state.kind == .custom || preservesHiddenSelection
+            names = index.selectedNames(for: ids, preserving: preserve ? names : [])
+        })
     }
     var body: some View {
         VStack(alignment: .leading) {
@@ -179,12 +174,11 @@ struct LanguageDropdown: View {
         .onAppear { refresh(prune: state.flags.isFiltering || (state.grouping == .dictionary && state.includeTransitions)) }
         .onChange(of: tables) { _, _ in refresh(prune: true) }
         .onChange(of: state.grouping) { _, _ in refresh(prune: true) }
-        .onChange(of: state.includeTransitions) { _, _ in refresh(prune: true, updateRegion: true) }
-        .onChange(of: model.availableTables) { _, _ in refresh(prune: false, updateRegion: true) }
+        .onChange(of: state.includeTransitions) { _, _ in refresh(prune: true) }
+        .onChange(of: model.availableTables) { _, _ in refresh(prune: false) }
         .onChange(of: state.flags) { _, _ in refresh(prune: true) }
         .onChange(of: state.roles) { _, _ in state.expandedNodes = []; refresh(prune: true) }
         .onChange(of: model.languageSelection.custom) { _, _ in if state.grouping == .custom { refresh(prune: false) } }
-        .onChange(of: names) { _, _ in restoreRegion() }
     }
 }
 

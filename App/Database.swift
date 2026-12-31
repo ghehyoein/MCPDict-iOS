@@ -51,8 +51,8 @@ final class SQLiteConnection {
     }
     deinit { sqlite3_close(db) }
 
-    // FTS5 MATCH cannot accelerate arbitrary substrings. Scan the ordinary
-    // backing rows directly, only for the exact internal layout we generate.
+    // Read backing rows directly for substring scans and primary-key lookups
+    // after batched MATCH, only for the exact internal layout we generate.
     // Never write shadow tables. Imported / external / future layouts keep
     // using their public virtual table.
     func substringSource() throws -> String {
@@ -85,7 +85,8 @@ final class SQLiteConnection {
 
     // Decode the five fixed columns directly, without a dictionary and a
     // decimal conversion of the row ID for every match.
-    func readings(_ sql: String, _ values: [String], characters: Set<String>?, prefix: String?) throws -> [Reading] {
+    func readings(_ sql: String, _ values: [String], characters: Set<String>?, prefix: String?,
+                  offset: Int = 0, limit: Int = -1) throws -> [Reading] {
         enableCancellation()
         defer { sqlite3_progress_handler(db, 0, nil, nil) }
         return try withStatement(sql, values) { stmt in
@@ -93,14 +94,22 @@ final class SQLiteConnection {
                 sqlite3_column_text(stmt, column).map { String(cString: $0) } ?? ""
             }
             var results = [Reading](), suffix = [Reading]()
-            while true {
+            var skip = max(0, offset)
+            let pageSize = limit < 0 ? Int.max : max(1, limit)
+            while results.count < pageSize {
                 let code = sqlite3_step(stmt)
                 try Task.checkCancellation()
                 if code == SQLITE_DONE { break }
                 guard code == SQLITE_ROW else { throw DictionaryFailure(message: String(cString: sqlite3_errmsg(db))) }
                 var group = text(1)
-                if let characters, !characters.contains(group) {
-                    group = group.split(whereSeparator: { $0.isWhitespace }).filter { characters.contains(String($0)) }.joined(separator: " ")
+                if let characters {
+                    if !characters.contains(group) {
+                        group = group.split(whereSeparator: { $0.isWhitespace }).filter { characters.contains(String($0)) }.joined(separator: " ")
+                    }
+                    // FTS folds case and can discard diacritics. Only exact
+                    // matches count towards a page or language coverage.
+                    guard !group.isEmpty else { continue }
+                    if skip > 0 { skip -= 1; continue }
                 }
                 let row = Reading(id: sqlite3_column_int64(stmt, 0), characters: group,
                                   language: text(2), pronunciation: text(3), note: text(4))
@@ -333,24 +342,39 @@ actor DictionaryRepository {
 
     func search(_ input: String, mode: SearchMode, language: String, offset: Int = 0, languages: [String]? = nil, limit: Int = 100) throws -> [Reading] {
         guard let connection else { throw DictionaryFailure(message: "請先在「字表」頁下載詞典") }
-        var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        if mode == .character && text.uppercased().hasPrefix("U+"),
-           let number = UInt32(text.dropFirst(2), radix: 16), let scalar = UnicodeScalar(number) {
-            text = String(scalar)
-        }
-        guard !text.isEmpty else { return [] }
-        if languages?.isEmpty == true { return [] }
-        let candidates = mode == .character ? nil : languageCandidates(languages ?? (language.isEmpty ? [] : [language]))
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, languages?.isEmpty != true else { return [] }
+        // FTS indexes some canonically equivalent ideographs separately.
+        let terms = mode == .character ? CharacterResults.characters(text, key: { Data($0.utf8) }) : [text]
+        guard !terms.isEmpty else { return [] }
+        // Direct MATCH can stop as soon as a short page fills.
+        let batched = terms.count > (limit < 0 ? 64 : 512)
+        let scope = languages ?? (language.isEmpty ? [] : [language])
+        let candidates = mode == .character ? nil : languageCandidates(scope)
         let fragmented = mode == .note && text.contains(where: { $0.isWhitespace })
         let substring = mode == .pronunciation || fragmented
-        let source = substring && candidates == nil ? try connection.substringSource() : "langs"
+        let source = batched || (substring && candidates == nil) ? try connection.substringSource() : "langs"
         let select = "SELECT rowid AS id, 字組, 語言, 讀音, 註釋 FROM " + source + " WHERE "
         func quote(_ value: String) -> String { "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
-        let terms = mode == .character ? text.map(String.init).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } : [text]
-        let expression = substring ? "" : "\(mode.column) : (" + terms.map(quote).joined(separator: " OR ") + ")"
+        func expression(_ terms: ArraySlice<String>) -> String {
+            "\(mode.column) : (" + terms.map(quote).joined(separator: " OR ") + ")"
+        }
         var sql = select + "langs MATCH ?"
-        var bindings = [expression]
-        if mode == .pronunciation {
+        var bindings: [String]
+        if batched {
+            // A long FTS5 OR chain checks every term for each hit. Bound
+            // that work and merge row IDs before decoding multi-character rows.
+            // For long text in one language, intersect its index before
+            // building the ID set. Imported schemas may not index 語言.
+            let point = source != "langs" && scope.count == 1 ? languageCandidates(scope) : nil
+            let restriction = point.map { " AND " + $0 } ?? ""
+            let batchSize = 16
+            let batches = stride(from: 0, to: terms.count, by: batchSize).map {
+                expression(terms[$0...].prefix(batchSize)) + restriction
+            }
+            sql = select + "rowid IN (SELECT langs.rowid FROM json_each(?) q CROSS JOIN langs WHERE langs MATCH q.value)"
+            bindings = [String(decoding: try JSONEncoder().encode(batches), as: UTF8.self)]
+        } else if mode == .pronunciation {
             var predicates = ["instr(讀音, ?) > 0"]
             bindings = [text]
             for candidate in ReadingFormatEngine.shared.searchAlternatives(for: text) {
@@ -359,8 +383,7 @@ actor DictionaryRepository {
                 bindings += candidate.languages + [candidate.text]
             }
             sql = select + "(" + predicates.joined(separator: " OR ") + ")"
-        }
-        if fragmented {
+        } else if fragmented {
             let fragments = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
             if fragments.count <= 64 {
                 sql = select + fragments.map { _ in "instr(註釋, ?) > 0" }.joined(separator: " AND ")
@@ -369,6 +392,8 @@ actor DictionaryRepository {
                 sql = select + "NOT EXISTS (SELECT 1 FROM json_each(?) term WHERE instr(註釋, term.value) = 0)"
                 bindings = [String(decoding: try JSONEncoder().encode(fragments), as: UTF8.self)]
             }
+        } else {
+            bindings = [expression(terms[...])]
         }
         if let candidates {
             sql += " AND langs MATCH ?"
@@ -378,8 +403,12 @@ actor DictionaryRepository {
             sql += " AND 語言 IN (SELECT value FROM json_each(?))"
             bindings.append(String(data: try JSONEncoder().encode(languages), encoding: .utf8)!)
         } else if !language.isEmpty { sql += " AND 語言 = ?"; bindings.append(language) }
-        // Paginated requests require SQL ordering before LIMIT. Full searches
-        // can partition in rowid order as they stream, avoiding a temporary sort.
+        if mode == .character {
+            return try connection.readings(sql + " ORDER BY rowid", bindings, characters: Set(terms),
+                                           prefix: nil, offset: offset, limit: limit)
+        }
+        // Paginated pronunciation requests require SQL ordering before LIMIT.
+        // Full searches can partition as they stream, avoiding a temporary sort.
         let partition = mode == .pronunciation && limit < 0 && offset == 0
         if mode == .pronunciation && !partition {
             sql += " ORDER BY CASE WHEN instr(讀音, ?) = 1 THEN 0 ELSE 1 END, rowid LIMIT ? OFFSET ?"
@@ -387,8 +416,7 @@ actor DictionaryRepository {
         } else { sql += " ORDER BY rowid LIMIT ? OFFSET ?" }
         bindings.append(String(limit < 0 ? -1 : max(1, limit)))
         bindings.append(String(max(0, offset)))
-        return try connection.readings(sql, bindings, characters: mode == .character ? Set(terms) : nil,
-                                       prefix: partition ? text : nil)
+        return try connection.readings(sql, bindings, characters: nil, prefix: partition ? text : nil)
     }
     func searchAllCharacters(_ input: String, language: String, languages: [String]? = nil) throws -> [Reading] {
         try search(input, mode: .character, language: language, languages: languages, limit: -1)

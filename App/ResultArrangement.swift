@@ -60,8 +60,11 @@ struct ResultTableIndex {
 
 extension ResultTableIndex {
     func visibleLanguages(for selected: Set<String>) -> [String] {
-        languages.filter { language in
-            cells[language]?.keys.contains(where: selected.contains) == true
+        guard !selected.isEmpty else { return [] }
+        return languages.filter { language in
+            guard let row = cells[language] else { return false }
+            if selected.count < row.count { return selected.contains { row[$0] != nil } }
+            return row.keys.contains(where: selected.contains)
         }
     }
 

@@ -2,12 +2,16 @@ import SwiftUI
 
 struct DictionaryReadingActions: View {
     let reading: Reading
-    var mapSubmission: Set<String>? = nil
-    var cellCharacter: String? = nil
-    private var target: Reading {
-        guard let cellCharacter else { return reading }
-        return Reading(id: reading.id, characters: cellCharacter, language: reading.language,
-                       pronunciation: reading.pronunciation, note: reading.note)
+    let mapSubmission: Set<String>?
+
+    init(reading: Reading, mapSubmission: Set<String>? = nil, cellCharacter: String? = nil) {
+        self.mapSubmission = mapSubmission
+        if let cellCharacter {
+            self.reading = Reading(id: reading.id, characters: cellCharacter, language: reading.language,
+                                   pronunciation: reading.pronunciation, note: reading.note)
+        } else {
+            self.reading = reading
+        }
     }
     @Environment(\.dismiss) private var dismiss
     @State private var homophoneTable: TablePackage?
@@ -37,7 +41,7 @@ struct DictionaryReadingActions: View {
         .accessibilityLabel(ui("讀音選項")).buttonStyle(.borderless)
         .sheet(item: $homophoneTable) { table in
             NavigationStack {
-                HomophoneTableView(table: table, target: target)
+                HomophoneTableView(table: table, target: reading)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button(ui("完成")) { homophoneTable = nil }
@@ -50,19 +54,15 @@ struct DictionaryReadingActions: View {
         ui(key).replacingOccurrences(of: "%@", with: reading.characters)
     }
     private func copyAll(local: Bool, references: Bool) {
-        let keys = CharacterResults.characters(reading.characters)
         let choices = CharacterVariants.pickerChoices(reading.characters)
         Task {
             do {
                 let matches = try await model.readingsForCopy(choices, language: local ? reading.language : nil,
                                                               submittedNames: mapSubmission)
-                let variants = Set(choices)
-                let rows = matches.compactMap { row -> Reading? in
-                    let candidates = row.characters.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-                    guard let match = candidates.first(where: keys.contains) ?? candidates.first(where: variants.contains) else { return nil }
-                    return Reading(id: row.id, characters: match, language: row.language, pronunciation: row.pronunciation, note: row.note)
-                }
-                copy(rows.isEmpty ? [reading] : rows, references: references)
+                let text = await ReadingCopy.renderMatches(matches, for: reading, variants: Set(choices),
+                                                          references: references, style: toneStyle,
+                                                          pitch: pitchStyle, tables: model.tableLookup)
+                UIPasteboard.general.string = text
             } catch { model.error = error.localizedDescription }
         }
     }
@@ -86,6 +86,21 @@ struct DictionaryReadingActions: View {
 }
 
 enum ReadingCopy {
+    // Render the submitted snapshot off the main actor, including source cleanup.
+    static func renderMatches(_ matches: [Reading], for reading: Reading, variants: Set<String>,
+                              references: Bool, style: String, pitch: String,
+                              tables: [String: TablePackage]) async -> String {
+        let keys = Set(CharacterResults.characters(reading.characters))
+        let rows = matches.compactMap { row -> Reading? in
+            let candidates = row.characters.split(whereSeparator: { $0.isWhitespace })
+            guard let match = candidates.first(where: { keys.contains(String($0)) })
+                    ?? candidates.first(where: { variants.contains(String($0)) }) else { return nil }
+            return Reading(id: row.id, characters: String(match), language: row.language, pronunciation: row.pronunciation, note: row.note)
+        }
+        return render(rows.isEmpty ? [reading] : rows, plain: false, references: references,
+                      style: style, pitch: pitch, table: { tables[$0] })
+    }
+
     static func render(_ rows: [Reading], plain: Bool, references: Bool, style: String, pitch: String,
                        table: (String) -> TablePackage?) -> String {
         var lines = [String](), sources = [String](), seen = Set<String>()

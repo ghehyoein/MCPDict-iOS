@@ -32,6 +32,34 @@ struct NotebookGroup: Identifiable {
     }
 }
 
+// Calculate the visible slice and its menu once per update, outside the row builders.
+struct NotebookFilter {
+    let keys: [String]
+    let currentKey: String
+    let shown: [SavedReading]
+    let tablesByReading: [String: String]
+
+    init(entries: [SavedReading], category: NotebookCategory, selectedKey: String) {
+        guard category != .hidden else {
+            keys = []; currentKey = ""; shown = entries; tablesByReading = [:]
+            return
+        }
+        var unique = Set<String>(), tables = [String: String]()
+        for entry in entries {
+            let reading = entry.reading
+            for key in category.keys(reading) {
+                if unique.insert(key).inserted && category == .pronunciation { tables[key] = reading.language }
+            }
+        }
+        let ordered = unique.sorted()
+        let selected = unique.contains(selectedKey) ? selectedKey : (ordered.first ?? "")
+        keys = ordered
+        currentKey = selected
+        tablesByReading = tables
+        shown = entries.filter { category.keys($0.reading).contains(selected) }
+    }
+}
+
 struct FavoritesView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject private var customPalette: CustomPalette
@@ -46,22 +74,11 @@ struct FavoritesView: View {
     @State private var importing = false
     @State private var transferMessage: String?
     private var category: NotebookCategory { NotebookCategory(rawValue: stored) ?? .hidden }
-    private var keys: [String] { Set(model.visibleFavorites.flatMap { category.keys($0.reading) }).sorted() }
-    private var currentKey: String { keys.contains(selectedKey) ? selectedKey : keys.first ?? "" }
-    private var shown: [SavedReading] {
-        let entries = model.visibleFavorites
-        guard category != .hidden else { return entries }
-        let key = currentKey
-        return entries.filter { category.keys($0.reading).contains(key) }
-    }
-    private var groups: [NotebookGroup] { [NotebookGroup(id: "current", title: "", entries: shown)] }
-    @ViewBuilder private var choiceBar: some View {
-        if category != .hidden && !keys.isEmpty {
-            let tablesByReading = category == .pronunciation ? Dictionary(
-                model.visibleFavorites.map { ($0.reading.pronunciation, $0.reading.language) },
-                uniquingKeysWith: { first, _ in first }) : [:]
+    @ViewBuilder private func choiceBar(_ filter: NotebookFilter) -> some View {
+        if !filter.keys.isEmpty {
+            let keys = filter.keys, currentKey = filter.currentKey, tablesByReading = filter.tablesByReading
             ScrollView(.horizontal) {
-                HStack {
+                LazyHStack {
                     ForEach(keys, id: \.self) { key in
                         Button { selectedKey = key } label: { Text(key) }
                             .buttonStyle(.bordered).tint(key == currentKey ? AppAccent.color : (category == .language ? .white : .gray))
@@ -81,6 +98,10 @@ struct FavoritesView: View {
         }
     }
     var body: some View {
+        let entries = model.visibleFavorites
+        let filter = NotebookFilter(entries: entries, category: category, selectedKey: selectedKey)
+        let shown = filter.shown
+        let groups = [NotebookGroup(id: "current", title: "", entries: shown)]
         NavigationStack {
             List {
                 Section { NavigationLink(ui("自選分區")) { CustomSchemeManager(state: model.languageSelection) } }
@@ -96,12 +117,12 @@ struct FavoritesView: View {
                     Picker(ui("生字本分類"), selection: $stored) {
                         ForEach(NotebookCategory.allCases, id: \.self) { Text(compactUI($0.rawValue)).tag($0.rawValue) }
                     }.pickerStyle(.segmented).accessibilityIdentifier("notebookCategory")
-                    choiceBar
+                    choiceBar(filter)
 
                 }
                 if model.notebook.books.isEmpty { SystemText(ui("請先新建生字本。")) }
                 else if model.notebook.selected.isEmpty { SystemText(ui("請選擇要查看的生字本。")) }
-                else if model.visibleFavorites.isEmpty { SystemText(ui("點擊查詢結果旁的星號，即可加入所選生字本。")) }
+                else if entries.isEmpty { SystemText(ui("點擊查詢結果旁的星號，即可加入所選生字本。")) }
                 ForEach(groups) { group in
                     Section {
                         ForEach(group.entries) { saved in

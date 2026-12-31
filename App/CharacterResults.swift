@@ -33,10 +33,17 @@ enum CharacterResults {
         return result
     }
     static func characters(_ input: String) -> [String] {
+        characters(input, key: { $0 })
+    }
+    static func characters<Key: Hashable>(_ input: String, key: (String) -> Key) -> [String] {
         var value = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.uppercased().hasPrefix("U+"), let code = UInt32(value.dropFirst(2), radix: 16), let scalar = UnicodeScalar(code) { value = String(scalar) }
-        var seen = Set<String>()
-        return value.map(String.init).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && seen.insert($0).inserted }
+        if value.prefix(2).uppercased() == "U+", let code = UInt32(value.dropFirst(2), radix: 16), let scalar = UnicodeScalar(code) { value = String(scalar) }
+        var seen = Set<Key>(), terms = [String]()
+        for character in value where !character.isWhitespace && character != "\0" {
+            let term = String(character)
+            if seen.insert(key(term)).inserted { terms.append(term) }
+        }
+        return terms
     }
     static func groups(_ rows: [Reading], character: String) -> [CharacterReadingGroup] {
         let matching = rows.filter { $0.characters.split(whereSeparator: { $0.isWhitespace }).contains(Substring(character)) }

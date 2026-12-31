@@ -56,6 +56,17 @@ struct CustomLanguageSchemes: Codable, Equatable {
             schemes.filter { scope == "ALL" || $0.name == scope || $0.name.hasPrefix(scope + "－") }
         return included.reduce(into: Set<String>()) { $0.formUnion($1.languages) }
     }
+    func classificationPaths(for tables: [TablePackage]) -> [String: [[String]]] {
+        // A point may occur in several branches. Preserve their scheme order.
+        var byName = [String: [[String]]]()
+        for scheme in schemes where !scheme.languages.isEmpty {
+            let path = scheme.name.components(separatedBy: "－")
+            for name in scheme.languages { byName[name, default: []].append(path) }
+        }
+        var paths = [String: [[String]]]()
+        for table in tables { paths[table.id] = byName[table.name] ?? [[]] }
+        return paths
+    }
     mutating func selectCurrent(_ names: Set<String>) {
         let branch = schemes.indices.filter { schemes[$0].name == current || schemes[$0].name.hasPrefix(current + "－") }
         for i in branch { schemes[i].languages.formIntersection(names) }

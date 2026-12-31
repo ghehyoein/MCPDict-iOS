@@ -62,9 +62,18 @@ struct SelectionIndex {
         roots = ordered(roots)
         for key in Array(nodes.keys) { nodes[key]!.children = ordered(nodes[key]!.children) }
     }
+    func selectedIDs(for names: Set<String>) -> Set<String> {
+        Set(names.compactMap { tableIDsByName[$0] })
+    }
+    func selectedNames(for ids: Set<String>, preserving current: Set<String> = []) -> Set<String> {
+        // Schemes can contain points outside this catalog or excluded by a filter.
+        var names = current.filter { tableIDsByName[$0] == nil }
+        for (name, id) in tableIDsByName where ids.contains(id) { names.insert(name) }
+        return names
+    }
     func region(names: Set<String>, saved: String?) -> String? {
         guard !names.isEmpty else { return nil }
-        let ids = Set(names.compactMap { tableIDsByName[$0] })
+        let ids = selectedIDs(for: names)
         guard ids.count == names.count else { return nil }
         if let saved, let node = nodes["g:" + saved], node.ids == ids { return saved }
         return nodes.values.filter { $0.region != nil && $0.ids.count == ids.count && $0.ids == ids }

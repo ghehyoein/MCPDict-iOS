@@ -30,14 +30,14 @@ struct HomophoneTable {
         }
         private var syllables = [Syllable: [String: [Word]]]()
         private let glyphs, sounds: Set<String>
-        private let note: String?
+        private let target: Reading?
         private var best = 0
         private var location: (Syllable, String, Int)?
 
         init(target: Reading?) {
             glyphs = Set(target?.characters.split(whereSeparator: { $0.isWhitespace }).map(String.init) ?? [])
             sounds = Set(target.map { DictionaryPronunciations.expanded([$0]).map(\.pronunciation) } ?? [])
-            note = target?.note
+            self.target = target
         }
 
         mutating func add(_ reading: Reading, initial: String, final: String, base: String, tone: String) {
@@ -46,10 +46,13 @@ struct HomophoneTable {
             for part in reading.characters.split(whereSeparator: { $0.isWhitespace }) {
                 let text = String(part)
                 let highlighted = glyphs.contains(text)
-                if highlighted {
+                if highlighted, let target, best < 4 {
                     // Map rows may have different IDs from SQLite. Prefer the
-                    // tapped sound and original note over another reading.
-                    let priority = sounds.contains(reading.pronunciation) ? (reading.note == note ? 3 : 2) : 1
+                    // sound and note, breaking ties with the tapped row's ID.
+                    let priority: Int
+                    if !sounds.contains(reading.pronunciation) { priority = 1 }
+                    else if reading.note != target.note { priority = 2 }
+                    else { priority = reading.id == target.id ? 4 : 3 }
                     if priority > best {
                         best = priority
                         location = (key, tone, syllables[key]?[tone]?.count ?? 0)
@@ -66,8 +69,15 @@ struct HomophoneTable {
                 let tones: [Tone]
                 let hit: Bool
             }
+            try Task.checkCancellation()
+            // Both indexes use base order within a heading. Sort distinct
+            // syllables once, before a long syllable becomes many blocks.
+            let sorted = syllables.sorted {
+                ($0.key.base, $0.key.initial, $0.key.final) < ($1.key.base, $1.key.initial, $1.key.final)
+            }
             var blocks = [Block]()
-            for (key, source) in syllables {
+            blocks.reserveCapacity(sorted.count)
+            for (key, source) in sorted {
                 try Task.checkCancellation()
                 var tones = [Tone](), size = 0, hit = false
                 let codes = source.keys.sorted {
@@ -98,12 +108,14 @@ struct HomophoneTable {
                 let sections = Dictionary(grouping: blocks) { initial ? $0.syllable.initial : $0.syllable.final }
                 let headings = sections.keys.map { InitialPlace.rank($0, initial: initial) }.sorted { $0 < $1 }
                 var output = Order()
+                output.rows.reserveCapacity(blocks.count)
+                output.groups.reserveCapacity(headings.count)
                 for (_, title) in headings {
                     try Task.checkCancellation()
                     let start = output.rows.count
-                    // Stable sort retains chunk order within long syllables.
-                    let sorted = (sections[title] ?? []).sorted { $0.syllable.base < $1.syllable.base }
-                    for block in sorted {
+                    // Dictionary(grouping:) retains syllable and chunk order.
+                    for block in sections[title] ?? [] {
+                        if output.rows.count.isMultiple(of: 512) { try Task.checkCancellation() }
                         let id = PhoneticAnchor(title: title, offset: output.rows.count - start)
                         if block.hit {
                             output.target = id
@@ -172,7 +184,8 @@ struct HomophoneTableView: View {
     private func results(_ order: HomophoneTable.Order) -> some View {
         ScrollViewReader { proxy in
             List {
-                ForEach(order.groups) { group in
+                // Reserve PhoneticAnchor(title:offset: 0) for the first row.
+                ForEach(order.groups, id: \.id.title) { group in
                     Section {
                         ForEach(order.rows[group.start..<group.end]) { row in
                             HomophoneRow(row: row)

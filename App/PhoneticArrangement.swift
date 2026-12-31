@@ -108,17 +108,19 @@ actor PhoneticSorter {
     private struct Bucket: Hashable {
         let title, base, tone: String
     }
-    private var cachedKey: PhoneticKey?
-    private var expanded = [(reading: Reading, match: Int)]()
+    private struct Analysis {
+        var expanded = [(reading: Reading, match: Int)]()
+        var matches = [Match]()
+    }
+    private var cache: (key: PhoneticKey, analysis: Analysis)?
     #if DEBUG
-    var analyzedCount: Int { matches.count }
+    var analyzedCount: Int { cache?.analysis.matches.count ?? 0 }
     #endif
-    private var matches = [Match]()
 
     func output(groups: [CharacterReadingGroup], tables: [TablePackage], key: PhoneticKey) throws -> PhoneticOutput {
         // Flatten only on a cache miss, on the sorter actor rather than the UI.
         var rows = [Reading]()
-        if !canReuse(key) {
+        if cachedAnalysis(key) == nil {
             rows.reserveCapacity(groups.count)
             for (i, group) in groups.enumerated() {
                 if i.isMultiple(of: 256) { try Task.checkCancellation() }
@@ -128,59 +130,47 @@ actor PhoneticSorter {
         return try output(rows, tables: tables, key: key)
     }
 
-    private func canReuse(_ key: PhoneticKey) -> Bool {
-        cachedKey?.revision == key.revision && cachedKey?.character == key.character && cachedKey?.tables == key.tables
+    private func cachedAnalysis(_ key: PhoneticKey) -> Analysis? {
+        guard let cache, cache.key.revision == key.revision, cache.key.character == key.character,
+              cache.key.tables == key.tables else { return nil }
+        return cache.analysis
     }
 
     // Build jumping targets alongside the sorted results, off the main thread.
     // Each group's first row is addressable before its remaining rows appear.
     func output(_ rows: [Reading], tables: [TablePackage], key: PhoneticKey) throws -> PhoneticOutput {
-        let items = try arrange(rows, tables: tables, key: key)
-        var groups = [PhoneticOutput.Group]()
-        for (i, item) in items.enumerated() {
-            if i.isMultiple(of: 512) { try Task.checkCancellation() }
-            guard let title = item.title else { continue }
-            if !groups.isEmpty { groups[groups.count - 1].end = i }
-            groups.append(.init(id: PhoneticAnchor(title: title), start: i, end: items.count))
-        }
+        var result = try ordered(rows, tables: tables, key: key)
         // A jump to a distant group must not cause a preceding group's
         // onAppear to insert rows above the destination. Give List stable
         // identities for every block while keeping row creation lazy.
-        var blocks = [PhoneticOutput.Group]()
-        for group in groups {
+        let blockSize = result.items.count <= 20_000 ? 3 : 8
+        for group in result.groups {
             try Task.checkCancellation()
-            blocks.append(.init(id: group.id, start: group.start, end: group.start + 1))
-            let blockSize = items.count <= 20_000 ? 3 : 8
+            result.blocks.append(.init(id: group.id, start: group.start, end: group.start + 1))
             for start in stride(from: group.start + 1, to: group.end, by: blockSize) {
                 let id = PhoneticAnchor(title: group.id.title, offset: start - group.start)
-                blocks.append(.init(id: id, start: start, end: min(start + blockSize, group.end)))
+                result.blocks.append(.init(id: id, start: start, end: min(start + blockSize, group.end)))
             }
         }
-        return PhoneticOutput(groups: groups, blocks: blocks, key: key, items: items)
+        return result
     }
 
     // A full language table uses the same parser but never the dictionary query cache.
-    private func prepare(_ rows: [Reading], tables: [TablePackage], key: PhoneticKey?) throws {
+    private func analyze(_ rows: [Reading], tables: [TablePackage]) throws -> Analysis {
         try Task.checkCancellation()
-        if key.map(canReuse) != true {
-            cachedKey = nil
-            matches = []
-            expanded = []
-            guard !rows.isEmpty else { return }
+        var result = Analysis()
+        if !rows.isEmpty {
             let context = try NativeAnalysisEngine.makeContext()
             var configs = [String: String]()
             for table in tables { configs[table.name] = table.metadata?["聲調"] ?? "" }
             // analysisParts uses only formatKey and toneConfig. Intern those
             // exact values, but always keep the source language, note and ID.
-            defer {
-                if cachedKey == nil && key != nil { expanded = []; matches = [] }
-            }
             var configurations = [Configuration: Int]()
             var configurationIDs = [String: Int]()
             var dialects = [[String: String]]()
             var unique = [ParseKey]()
             var positions = [ParseKey: Int]()
-            expanded.reserveCapacity(rows.count)
+            result.expanded.reserveCapacity(rows.count)
             for (i, row) in rows.enumerated() {
                 if i.isMultiple(of: 256) { try Task.checkCancellation() }
                 let configuration: Int
@@ -203,11 +193,11 @@ actor PhoneticSorter {
                         positions[parse] = index
                         unique.append(parse)
                     }
-                    expanded.append((reading, index))
+                    result.expanded.append((reading, index))
                 }
             }
             positions.removeAll()
-            matches.reserveCapacity(unique.count)
+            result.matches.reserveCapacity(unique.count)
             let analyze = context.objectForKeyedSubscript("nativeAnalysis")
             for start in stride(from: 0, to: unique.count, by: 256) {
                 try Task.checkCancellation()
@@ -227,23 +217,22 @@ actor PhoneticSorter {
                               let tone = data["tone"] as? String, let code = data["toneCode"] as? String else {
                             throw DictionaryFailure(message: "Invalid syllable analysis")
                         }
-                        matches.append(Match(group: initial, final: final, base: base, tone: tone, toneCode: code))
+                        result.matches.append(Match(group: initial, final: final, base: base, tone: tone, toneCode: code))
                     }
                 }
             }
-            cachedKey = key
         }
+        return result
     }
 
     func homophones(_ rows: [Reading], table: TablePackage, target: Reading?) throws -> HomophoneTable {
         var builder = HomophoneTable.Builder(target: target)
         do {
             // Release the per-reading offsets before building the two indexes.
-            defer { expanded = []; matches = [] }
-            try prepare(rows, tables: [table], key: nil)
-            for (i, entry) in expanded.enumerated() {
+            let analysis = try analyze(rows, tables: [table])
+            for (i, entry) in analysis.expanded.enumerated() {
                 if i.isMultiple(of: 256) { try Task.checkCancellation() }
-                let match = matches[entry.match]
+                let match = analysis.matches[entry.match]
                 builder.add(entry.reading, initial: match.group, final: match.final,
                             base: match.base, tone: match.toneCode)
             }
@@ -252,12 +241,23 @@ actor PhoneticSorter {
     }
 
     func arrange(_ rows: [Reading], tables: [TablePackage], key: PhoneticKey) throws -> [PhoneticOutput.Item] {
-        try prepare(rows, tables: tables, key: key)
+        try ordered(rows, tables: tables, key: key).items
+    }
+
+    private func ordered(_ rows: [Reading], tables: [TablePackage], key: PhoneticKey) throws -> PhoneticOutput {
         try Task.checkCancellation()
+        let analysis: Analysis
+        if let previous = cachedAnalysis(key) {
+            analysis = previous
+        } else {
+            cache = nil
+            analysis = try analyze(rows, tables: tables)
+            cache = (key, analysis)
+        }
         var groups = [Bucket: [Int]]()
-        for (index, entry) in expanded.enumerated() {
+        for (index, entry) in analysis.expanded.enumerated() {
             if index.isMultiple(of: 512) { try Task.checkCancellation() }
-            let match = matches[entry.match]
+            let match = analysis.matches[entry.match]
             let bucket = Bucket(title: key.initial ? match.group : match.final, base: match.base, tone: match.tone)
             groups[bucket, default: []].append(index)
         }
@@ -267,21 +267,23 @@ actor PhoneticSorter {
         let headings = sections.keys.map { title in
             InitialPlace.rank(title, initial: key.initial)
         }.sorted { $0 < $1 }
-        let keys = headings.flatMap { _, title in
-            (sections[title] ?? []).sorted { ($0.base, $0.tone) < ($1.base, $1.tone) }
-        }
-        var result = [PhoneticOutput.Item]()
-        result.reserveCapacity(expanded.count)
-        var previous: String?
-        for bucket in keys {
+        var result = PhoneticOutput(key: key)
+        result.items.reserveCapacity(analysis.expanded.count)
+        result.groups.reserveCapacity(headings.count)
+        for (_, title) in headings {
             try Task.checkCancellation()
-            guard let indices = groups[bucket] else { continue }
-            for (offset, index) in indices.enumerated() {
-                if offset.isMultiple(of: 512) { try Task.checkCancellation() }
-                result.append(.init(id: index, reading: expanded[index].reading, title: bucket.title == previous ? nil : bucket.title,
-                                    base: offset == 0 ? bucket.base : nil, tone: bucket.tone, count: indices.count))
-                previous = bucket.title
+            let start = result.items.count
+            let buckets = (sections[title] ?? []).sorted { ($0.base, $0.tone) < ($1.base, $1.tone) }
+            for bucket in buckets {
+                guard let indices = groups[bucket] else { continue }
+                for (offset, index) in indices.enumerated() {
+                    if result.items.count.isMultiple(of: 512) { try Task.checkCancellation() }
+                    result.items.append(.init(id: index, reading: analysis.expanded[index].reading,
+                        title: result.items.count == start ? title : nil, base: offset == 0 ? bucket.base : nil,
+                        tone: bucket.tone, count: indices.count))
+                }
             }
+            result.groups.append(.init(id: PhoneticAnchor(title: title), start: start, end: result.items.count))
         }
         return result
     }

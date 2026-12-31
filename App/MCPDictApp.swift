@@ -448,7 +448,7 @@ final class AppModel: ObservableObject {
     private(set) var availableTables = [TablePackage]()
     private(set) var withdrawnTables = [TablePackage]()
     private(set) var downloadStates = [String: TableDownloadState]()
-    private var tableLookup = [String: TablePackage]()
+    private(set) var tableLookup = [String: TablePackage]()
     private(set) var tableRevision = 0
     private var indexedInstalledTables: [TablePackage]?
     private var indexedCatalogTables: [TablePackage]?

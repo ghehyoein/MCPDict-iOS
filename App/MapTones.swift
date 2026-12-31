@@ -104,6 +104,7 @@ struct MapReadingContext: Identifiable {
     let character: String
     let lines: [MapSearchResult.Line]
     let tones: [MapTone]
+    private let toneNames: [String: String]
     let comparing: String?
     let mode: SearchMode
     let submittedNames: Set<String>
@@ -112,7 +113,9 @@ struct MapReadingContext: Identifiable {
          comparing: String?, mode: SearchMode = .character, submittedNames: Set<String> = []) {
         self.table = table
         self.character = character
-        self.tones = MapTone.inventory(table)
+        let inventory = MapTone.inventory(table)
+        self.tones = inventory
+        self.toneNames = Dictionary(uniqueKeysWithValues: inventory.map { ($0.id, $0.name) })
         self.comparing = comparing
         self.mode = mode
         self.submittedNames = submittedNames
@@ -121,13 +124,28 @@ struct MapReadingContext: Identifiable {
         if mode == .pronunciation {
             self.lines = lines
         } else {
-            self.lines = lines.flatMap { line -> [MapSearchResult.Line] in
+            // A combined source reading can overlap an individual record.
+            // Keep the first occurrence of each form and each distinct note.
+            var seen = Set<MapSearchResult.Line>()
+            var expanded = [MapSearchResult.Line]()
+            for line in lines {
                 let row = Reading(id: 0, characters: character, language: table.name,
                                   pronunciation: line.pronunciation, note: line.note)
-                guard let forms = DictionaryPronunciations.alternatives(of: row) else { return [line] }
-                return forms.map { .init(text: $0.pronunciation, pronunciation: $0.pronunciation, note: $0.note) }
+                if let forms = DictionaryPronunciations.alternatives(of: row) {
+                    for form in forms {
+                        let part = MapSearchResult.Line(text: form.pronunciation, pronunciation: form.pronunciation, note: form.note)
+                        if seen.insert(part).inserted { expanded.append(part) }
+                    }
+                } else if seen.insert(line).inserted {
+                    expanded.append(line)
+                }
             }
+            self.lines = expanded
         }
+    }
+
+    func toneLabels(for pronunciation: String) -> String {
+        MapTone.keys(in: pronunciation).compactMap { toneNames[$0] }.joined(separator: " · ")
     }
 
     // A pronunciation query stores the matched glyph on each line, whereas
@@ -157,6 +175,7 @@ struct MapReadingSheet: View {
 
     var body: some View {
         let active = highlighted
+        let activeIDs = Set(active.map(\.id))
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 5) {
@@ -183,7 +202,7 @@ struct MapReadingSheet: View {
                     } else {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 6)], spacing: 6) {
                             ForEach(context.tones) { tone in
-                                tile(tone, active: active.contains(tone))
+                                tile(tone, active: activeIDs.contains(tone.id))
                             }
                         }
                     }
@@ -204,8 +223,7 @@ struct MapReadingSheet: View {
 
     private func reading(_ line: Reading, at i: Int) -> some View {
         let parts = ToneDisplay.parts(line.pronunciation, table: context.table, style: toneStyle, pitchStyle: pitchStyle)
-        let keys = MapTone.keys(in: line.pronunciation)
-        let categories = keys.compactMap { key in context.tones.first { $0.id == key }?.name }.joined(separator: " · ")
+        let categories = context.toneLabels(for: line.pronunciation)
         return VStack(alignment: .leading, spacing: 3) {
             HStack {
                 if context.mode == .pronunciation {

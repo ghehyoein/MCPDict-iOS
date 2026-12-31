@@ -1,0 +1,82 @@
+import XCTest
+@testable import MCPDictIOS
+
+final class Search112Tests: XCTestCase {
+    private func fixture(_ rows: [[String]], layout: String = "字組, 語言, 讀音, 註釋") async throws -> DictionaryRepository {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let db = try SQLiteConnection(url: url, readOnly: false)
+        _ = try db.rows("CREATE VIRTUAL TABLE langs USING fts5(\(layout), columnsize=0)")
+        try db.batch("INSERT INTO langs(字組, 語言, 讀音, 註釋) VALUES (?,?,?,?)") { insert in
+            for row in rows { try insert(row) }
+        }
+        let repo = DictionaryRepository()
+        try await repo.open(url)
+        return repo
+    }
+
+    func testLongQueryMergesOverlappingRowsBeforePagingInBothLayouts() async throws {
+        let middle = (0..<512).compactMap { UnicodeScalar(0x5000 + $0).map(String.init) }
+        let query = "中" + middle.joined() + "𰻞 中"
+        let selection = (0..<3306).map { "點\($0)" }
+        for layout in ["字組, 語言, 讀音, 註釋", "讀音, 語言 UNINDEXED, 註釋, 字組"] {
+            let repo = try await fixture([
+                ["𰻞", "點0", "a", "一"],
+                ["中 忠 𰻞", "點3305", "b", "二"],
+                ["中", "未選", "c", "三"],
+                [middle[300], "點0", "d", "四"],
+                ["中", "點0", "e", "五"]
+            ], layout: layout)
+            let all = try await repo.searchAllCharacters(query, language: "", languages: selection)
+            XCTAssertEqual(all.map(\.id), [1, 2, 4, 5])
+            XCTAssertEqual(all.map(\.characters), ["𰻞", "中 𰻞", middle[300], "中"])
+            let page = try await repo.search(query, mode: .character, language: "", offset: 1, languages: selection, limit: 2)
+            XCTAssertEqual(page, Array(all.dropFirst().prefix(2)))
+            let single = try await repo.searchAllCharacters(query, language: "點3305")
+            XCTAssertEqual(single.map(\.id), [2])
+        }
+    }
+
+    func testLongQueryRetainsExactLanguageAfterIndexIntersection() async throws {
+        let query = (0..<80).compactMap { UnicodeScalar(0x5000 + $0).map(String.init) }.joined() + "中"
+        let names = ["甲-乙", "甲 乙", "甲\"乙", "☆"]
+        let repo = try await fixture(names.map { ["中", $0, "a", ""] })
+        for name in names {
+            let rows = try await repo.searchAllCharacters(query, language: "", languages: [name])
+            XCTAssertEqual(rows.map(\.language), [name])
+        }
+    }
+
+    func testFoldedFTSCandidatesDoNotConsumePagesOrCountAsHits() async throws {
+        let repo = try await fixture([
+            ["a", "甲", "a", ""], ["A", "乙", "b", ""],
+            ["a 中", "甲", "c", ""], ["A a", "丙", "d", ""]
+        ])
+        let first = try await repo.search("A", mode: .character, language: "", limit: 1)
+        let next = try await repo.search("U+0041", mode: .character, language: "", offset: 1, limit: 1)
+        XCTAssertEqual(first.map(\.id), [2])
+        XCTAssertEqual(next.map(\.id), [4])
+        let prepared = try await PreparedDictionarySearch.run(("A", .character, "", ["甲", "乙", "丙"]),
+                                                              tables: [], range: .all, repository: repo, previous: [])
+        XCTAssertEqual(prepared.rows, first + next)
+        XCTAssertEqual(prepared.rows.map(\.characters), ["A", "A"])
+        XCTAssertEqual(prepared.coverage?.all.missing, ["甲"])
+        XCTAssertEqual(prepared.groups["A"]?.map(\.language), ["乙", "丙"])
+    }
+
+    func testEquivalentIdeographsKeepBothIndexedSpellings() async throws {
+        let repo = try await fixture([["\u{F900}", "甲", "a", ""], ["\u{8C48}", "乙", "b", ""]])
+        let rows = try await repo.searchAllCharacters("\u{F900}\u{8C48}", language: "")
+        XCTAssertEqual(rows.map(\.id), [1, 2])
+    }
+
+    func testWhitespaceAndNullCodePointsDoNotProduceMalformedMatch() async throws {
+        let repo = try await fixture([["中", "甲", "a", ""]])
+        for input in ["U+0020", "u+0000", "\0"] {
+            let found = try await repo.searchAllCharacters(input, language: "")
+            XCTAssertTrue(found.isEmpty)
+        }
+        let repeated = try await repo.searchAllCharacters(String(repeating: "中 \n", count: 2_000), language: "")
+        XCTAssertEqual(repeated.map(\.id), [1])
+    }
+}

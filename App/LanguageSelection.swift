@@ -36,8 +36,8 @@ struct LanguageFlags: Equatable {
             guard let value = table.metadata?[key]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else { return false }
             return !["", "0", "false", "null", "否"].contains(value)
         }
-        let historical = Self.dialectHistoryColor(table) != nil
-        return islandMode.accepts(marked("方言島")) && historyMode.accepts(historical)
+        return (islandMode == .show || islandMode.accepts(marked("方言島")))
+            && (historyMode == .show || historyMode.accepts(Self.dialectHistoryColor(table) != nil))
     }
 }
 

@@ -233,7 +233,12 @@ struct DialectMapView: View {
             .onChange(of: toneStyle) { _, _ in rebuildPoints() }
             .onChange(of: pitchStyle) { _, _ in rebuildPoints() }
             .onChange(of: characterRange) { _, _ in
-                if let previous = result { Task { await query(queryOverride: previous.query, modeOverride: previous.mode) } }
+                // A range refresh belongs to the submitted search, including
+                // its language selection. Note searches ignore this range.
+                if let previous = result, previous.mode != .note {
+                    let scope = submittedNames
+                    Task { await query(queryOverride: previous.query, modeOverride: previous.mode, namesOverride: scope) }
+                }
             }
             .onChange(of: colorScheme) { _, _ in rebuildPoints() }
             .onChange(of: customPalette.colors) { _, _ in rebuildPoints() }
@@ -489,12 +494,13 @@ struct DialectMapView: View {
         clearPatternSession()
         cancelQuery(); result = nil; activeCharacter = ""; rebuildPoints()
     }
-    @MainActor private func query(queryOverride: String? = nil, modeOverride: SearchMode? = nil) async {
+    @MainActor private func query(queryOverride: String? = nil, modeOverride: SearchMode? = nil,
+                                  namesOverride: Set<String>? = nil) async {
         if queryOverride == nil { QueryHistory.record(character, mode: mode, namespace: "map") }
         inputFocused = false
         let text = (queryOverride ?? character).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        let requestedNames = names, requestedMode = modeOverride ?? mode
+        let requestedNames = namesOverride ?? names, requestedMode = modeOverride ?? mode
         cancelQuery()
         let token = generation
         let repository = model.repository
@@ -564,10 +570,18 @@ struct MapProjection {
                 output.append(point)
                 continue
             }
-            var raw = Set<String>()
-            let readings = lines.map(\.pronunciation).filter { raw.insert($0).inserted }.joined(separator: " / ")
-            point.copyText = readings
             point.opensReading = true
+            if mode == .pronunciation {
+                try projectPronunciations(lines, onto: &point)
+                output.append(point)
+                continue
+            }
+            var raw = Set<String>()
+            let readings = try lines.compactMap { line -> String? in
+                try Task.checkCancellation()
+                return raw.insert(line.pronunciation).inserted ? line.pronunciation : nil
+            }.joined(separator: " / ")
+            point.copyText = readings
             if mode == .note || (mode == .character && noteMode == .always) {
                 var parts = [ToneDisplay.Part]()
                 var noteParts = Set<Int>()
@@ -589,16 +603,33 @@ struct MapProjection {
             } else if mode == .character {
                 point.reading = readings
                 point.toneParts = ToneDisplay.parts(readings, table: table, style: toneStyle, pitchStyle: pitchStyle)
-            } else {
-                var seen = Set<String>()
-                // Keep source notes for the detail sheet without expanding the compact map labels.
-                point.reading = lines.map { line in
-                    let marker = ReadingMarkers.note("", pronunciation: line.pronunciation)
-                    return marker.isEmpty ? line.text : line.text + "  " + marker
-                }.filter { seen.insert($0).inserted }.joined(separator: " / ")
             }
             output.append(point)
         }
         return output
+    }
+
+    // Many homophones share a pronunciation. Parse its markers once per point,
+    // keeping the first-seen order of both copy text and compact glyph labels.
+    private func projectPronunciations(_ lines: [MapSearchResult.Line], onto point: inout DialectPoint) throws {
+        var markers = [String: String]()
+        var readings = [String]()
+        var seen = Set<String>()
+        var labels = [String]()
+        for line in lines {
+            try Task.checkCancellation()
+            let marker: String
+            if let cached = markers[line.pronunciation] {
+                marker = cached
+            } else {
+                marker = ReadingMarkers.note("", pronunciation: line.pronunciation)
+                markers[line.pronunciation] = marker
+                readings.append(line.pronunciation)
+            }
+            let label = marker.isEmpty ? line.text : line.text + "  " + marker
+            if seen.insert(label).inserted { labels.append(label) }
+        }
+        point.copyText = readings.joined(separator: " / ")
+        point.reading = labels.joined(separator: " / ")
     }
 }

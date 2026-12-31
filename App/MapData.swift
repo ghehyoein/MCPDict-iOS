@@ -73,6 +73,7 @@ struct MapSearchResult {
 
 extension DictionaryRepository {
     func mapSearch(_ query: String, mode: SearchMode, names: Set<String>, characterRange: CharacterSearchRange = .all) async throws -> MapSearchResult {
+        try Task.checkCancellation()
         var result = MapSearchResult(mode: mode, query: query)
         if mode == .character { result.choices = CharacterVariants.pickerChoices(query) }
         guard !names.isEmpty else { return result }
@@ -85,7 +86,9 @@ extension DictionaryRepository {
         } else {
             rows = found
         }
-        var known = Set(result.choices)
+        // Expansion can return no rows when cancelled. Do not publish an empty result.
+        try Task.checkCancellation()
+        var known = Set<String>()
         var seen = [String: [String: Set<MapSearchResult.Line>]]()
         for row in rows {
             try Task.checkCancellation()
@@ -95,9 +98,12 @@ extension DictionaryRepository {
                 if mode == .note, known.insert(char).inserted { result.choices.append(char) }
                 let line = MapSearchResult.Line(text: mode == .pronunciation ? char : row.pronunciation,
                                                 pronunciation: row.pronunciation, note: row.note)
-                if seen[key, default: [:]][row.language, default: []].insert(line).inserted {
-                    result.groups[key, default: [:]][row.language, default: []].append(line)
+                // The first line is already in the output. Most glyph/language
+                // pairs never need an additional set for duplicate detection.
+                if let first = result.groups[key]?[row.language]?.first {
+                    guard first != line, seen[key, default: [:]][row.language, default: []].insert(line).inserted else { continue }
                 }
+                result.groups[key, default: [:]][row.language, default: []].append(line)
             }
         }
         return result

@@ -93,7 +93,8 @@ struct TableInfoView: View {
 // Display source descriptions as text and explicit links, never as executable HTML.
 enum MetadataText {
     static func plain(_ value: String) -> String {
-        value.replacingOccurrences(of: "(?is)<(script|style)\\b[^>]*>.*?</\\1>", with: "", options: .regularExpression)
+        guard value.contains("<") || value.contains("&") else { return value }
+        return value.replacingOccurrences(of: "(?is)<(script|style)\\b[^>]*>.*?</\\1>", with: "", options: .regularExpression)
             .replacingOccurrences(of: "(?i)<br\\s*/?>|</p>", with: "\n", options: .regularExpression)
             .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
             .replacingOccurrences(of: "&nbsp;", with: " ").replacingOccurrences(of: "&amp;", with: "&")
