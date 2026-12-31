@@ -25,7 +25,14 @@ struct DeletedCollection: Codable, Identifiable {
     }
 }
 final class RecentDeletions: ObservableObject {
-    static let shared = RecentDeletions()
+    static let shared: RecentDeletions = {
+        #if DEBUG
+        if let root = UITestFixtures.withdrawnRoot {
+            return RecentDeletions(url: root.appendingPathComponent("recent-deletions.json"))
+        }
+        #endif
+        return RecentDeletions()
+    }()
     @Published private(set) var items: [DeletedCollection] = []
     private let url: URL
     private var loadFailure: Error?

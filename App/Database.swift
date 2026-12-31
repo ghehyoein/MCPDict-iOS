@@ -150,12 +150,16 @@ final class SQLiteConnection {
         var result = sql; result.insert(contentsOf: ", columnsize=0", at: end); return result
     }
     func needsStorageOptimization() throws -> Bool {
+        try canRebuildStorage(legacyOnly: true)
+    }
+    func canRebuildStorage(legacyOnly: Bool = false) throws -> Bool {
         let names = Set(try rows("SELECT name FROM sqlite_master WHERE type='table'").compactMap { $0["name"] })
         // Do not rebuild an unrecognized custom database and lose extra tables.
         let expected = Set(["langs", "info", "mcpdict"].flatMap { name in
             [name] + ["data", "idx", "content", "docsize", "config"].map { name + "_" + $0 }
         })
-        return names.contains("langs_docsize") && names.contains("langs_content") && names.subtracting(expected).allSatisfy { $0.hasPrefix("sqlite_") }
+        return (!legacyOnly || names.contains("langs_docsize")) && names.contains("langs_content")
+            && names.subtracting(expected).allSatisfy { $0.hasPrefix("sqlite_") }
     }
     func enableCancellation() {
         sqlite3_progress_handler(db, 10_000, { _ in Task.isCancelled ? 1 : 0 }, nil)
@@ -198,27 +202,33 @@ final class SQLiteConnection {
             throw error
         }
     }
-    func removeLanguages(_ names: [String]) throws {
-        // FTS already indexes language names. Exact equality still guards against
-        // tokenizer normalization, punctuation and similarly named language points.
+    // A legacy FTS schema may leave 語言 UNINDEXED. MATCH would
+    // silently skip those rows on both archive creation and removal.
+    private func languageFilters(_ names: [String], schema: String,
+                                 apply: (String, [String]) throws -> Void) throws {
+        guard !names.isEmpty else { return }
+        let definition = try rows("SELECT sql FROM \(schema).sqlite_master WHERE name='langs'").first?["sql"] ?? ""
+        let exact = "語言 IN (SELECT value FROM json_each(?))"
+        if definition.uppercased().contains("UNINDEXED") || names.contains(where: { $0.rangeOfCharacter(from: .alphanumerics) == nil }) {
+            // One exact scan also covers names the tokenizer cannot represent.
+            try apply(exact, [String(decoding: JSONEncoder().encode(names), as: UTF8.self)])
+            return
+        }
         for start in stride(from: 0, to: names.count, by: 128) {
-            let batch = Array(names[start..<min(start + 128, names.count)])
-            let indexed = batch.filter { $0.rangeOfCharacter(from: .alphanumerics) != nil }
-            let fallback = batch.filter { $0.rangeOfCharacter(from: .alphanumerics) == nil }
-            if !indexed.isEmpty {
-                let expression = "語言 : (" + indexed.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: " OR ") + ")"
-                let json = String(data: try JSONEncoder().encode(indexed), encoding: .utf8)!
-                _ = try rows("DELETE FROM langs WHERE rowid IN (SELECT rowid FROM langs WHERE langs MATCH ? AND 語言 IN (SELECT value FROM json_each(?)))", [expression, json])
-            }
-            if !fallback.isEmpty {
-                let json = String(data: try JSONEncoder().encode(fallback), encoding: .utf8)!
-                _ = try rows("DELETE FROM langs WHERE 語言 IN (SELECT value FROM json_each(?))", [json])
-            }
+            try Task.checkCancellation()
+            let batch = Array(names[start...].prefix(128))
+            let expression = "語言 : (" + batch.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: " OR ") + ")"
+            let json = String(decoding: try JSONEncoder().encode(batch), as: UTF8.self)
+            try apply("langs MATCH ? AND " + exact, [expression, json])
         }
-        if !names.isEmpty {
-            let json = String(data: try JSONEncoder().encode(names), encoding: .utf8)!
-            _ = try rows("DELETE FROM info WHERE 簡稱 IN (SELECT value FROM json_each(?))", [json])
+    }
+    func removeLanguages(_ names: [String]) throws {
+        guard !names.isEmpty else { return }
+        try languageFilters(names, schema: "main") { condition, bindings in
+            _ = try rows("DELETE FROM langs WHERE rowid IN (SELECT rowid FROM langs WHERE \(condition))", bindings)
         }
+        let json = String(decoding: try JSONEncoder().encode(names), as: UTF8.self)
+        _ = try rows("DELETE FROM info WHERE 簡稱 IN (SELECT value FROM json_each(?))", [json])
     }
 
     // BEGIN IMMEDIATE also reserves writable attached databases. Source tables
@@ -255,17 +265,8 @@ final class SQLiteConnection {
             }
             let languageColumns = columns["langs"]!
             if let names {
-                for start in stride(from: 0, to: names.count, by: 128) {
-                    try Task.checkCancellation()
-                    let batch = Array(names[start..<min(start + 128, names.count)])
-                    let indexed = batch.filter { $0.rangeOfCharacter(from: .alphanumerics) != nil }
-                    let fallback = batch.filter { $0.rangeOfCharacter(from: .alphanumerics) == nil }
-                    for (group, useIndex) in [(indexed, true), (fallback, false)] where !group.isEmpty {
-                        let json = String(data: try JSONEncoder().encode(group), encoding: .utf8)!
-                        let expression = "語言 : (" + group.map { quoted($0) }.joined(separator: " OR ") + ")"
-                        let condition = (useIndex ? "langs MATCH ? AND " : "") + "語言 IN (SELECT value FROM json_each(?))"
-                        _ = try rows("INSERT INTO main.langs (\(languageColumns)) SELECT \(languageColumns) FROM retained.langs WHERE \(condition)", useIndex ? [expression, json] : [json])
-                    }
+                try languageFilters(names, schema: "retained") { condition, bindings in
+                    _ = try rows("INSERT INTO main.langs (\(languageColumns)) SELECT \(languageColumns) FROM retained.langs WHERE \(condition)", bindings)
                 }
                 let json = String(data: try JSONEncoder().encode(names), encoding: .utf8)!
                 let infoColumns = columns["info"]!

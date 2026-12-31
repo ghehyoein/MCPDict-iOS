@@ -2,6 +2,28 @@
 import Foundation
 
 enum UITestFixtures {
+    // Never point a destructive UI test at the user's table store or trash.
+    static let withdrawnRoot: URL? = {
+        let args = ProcessInfo.processInfo.arguments
+        guard args.contains("--ui-fixture"), args.contains("--withdrawn-fixture") else { return nil }
+        return FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    }()
+
+    static func seedWithdrawnTables(in root: URL, tables: [TablePackage]) throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let filename = UUID().uuidString + ".db"
+        let db = try SQLiteConnection(url: root.appendingPathComponent(filename), readOnly: false)
+        _ = try db.rows("CREATE VIRTUAL TABLE langs USING fts5(字組, 語言, 讀音, 註釋, columnsize=0)")
+        _ = try db.rows("CREATE VIRTUAL TABLE info USING fts5(簡稱, 語言)")
+        _ = try db.rows("CREATE VIRTUAL TABLE mcpdict USING fts5(漢字)")
+        for table in tables {
+            _ = try db.rows("INSERT INTO langs VALUES ('中',?, 'tɕiɔŋ1','')", [table.name])
+            _ = try db.rows("INSERT INTO info VALUES (?,?)", [table.name, table.fullName])
+        }
+        let state = TableInstallation(catalogVersion: "ui-test", tables: tables, databaseFile: filename)
+        try JSONEncoder().encode(state).write(to: root.appendingPathComponent("index.json"), options: .atomic)
+    }
+
     static func installWords() async throws -> [WordTable] {
         let tables = WordSource.allCases.map {
             WordTable(source: $0, name: "示例語言點", location: catalog.tables[0].location, area: "")

@@ -192,7 +192,11 @@ final class AppModel: ObservableObject {
         longTextLanguageSelection = LanguageSelectionState(namespace: "longText", defaults: defaults)
         let repository = DictionaryRepository()
         self.repository = repository
+        #if DEBUG
+        tableStore = TableStore(repository: repository, root: UITestFixtures.withdrawnRoot)
+        #else
         tableStore = TableStore(repository: repository)
+        #endif
         self.favoritesURL = favoritesURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("favorites.json")
     }
     func start() async {
@@ -221,7 +225,11 @@ final class AppModel: ObservableObject {
             let fixture = UITestFixtures.catalog
             catalog = fixture
             installed = TableInstallation(catalogVersion: "ui-test", tables: fixture.tables, databaseFile: nil)
-            if ProcessInfo.processInfo.arguments.contains("--withdrawn-fixture") {
+            if let root = UITestFixtures.withdrawnRoot {
+                do {
+                    try UITestFixtures.seedWithdrawnTables(in: root, tables: fixture.tables)
+                    installed = try await tableStore.restore()
+                } catch { self.error = error.localizedDescription; return }
                 catalog = TableCatalog(schemaVersion: fixture.schemaVersion, version: fixture.version,
                                        sourceRepository: fixture.sourceRepository, sourceCommit: fixture.sourceCommit,
                                        scope: fixture.scope, tables: Array(fixture.tables.prefix(1)))
@@ -247,7 +255,7 @@ final class AppModel: ObservableObject {
                 }
             }
             if ProcessInfo.processInfo.arguments.contains("--reset-selection") { languageSelection.resetFixture(); customEditorSelection.resetFixture(); gameLanguageSelection.resetFixture(); longTextLanguageSelection.resetFixture() }
-            try? await repository.open(UITestFixtures.database())
+            if UITestFixtures.withdrawnRoot == nil { try? await repository.open(UITestFixtures.database()) }
             restoreLanguageSelection()
             if ProcessInfo.processInfo.arguments.contains("--notebook-list-fixture") {
                 favorites = (0..<35).map { index in

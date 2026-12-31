@@ -4,6 +4,7 @@ struct WithdrawnList: View {
     let tables: [TablePackage]
     let words: Bool
     let busy: Bool
+    var removing = false
     let inspect: (TablePackage) -> Void
     let remove: ([TablePackage]) -> Void
 
@@ -39,7 +40,12 @@ struct WithdrawnList: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if editing { actions.disabled(busy) }
+            if removing {
+                ProgressView(ui("正在移除"))
+                    .frame(maxWidth: .infinity).padding(.vertical, 12).background(.bar)
+            } else if editing {
+                actions.disabled(busy)
+            }
         }
         .onChange(of: tables) { _, current in
             pending = nil
@@ -81,7 +87,10 @@ struct WithdrawnList: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if !editing {
-                Button(removeTitle, role: .destructive) { pending = [table] }.tint(.red).disabled(busy)
+                // A destructive swipe can animate the row away before confirmation.
+                // Only the alert's destructive button actually submits a removal.
+                Button(removeTitle) { pending = [table] }
+                    .tint(.red).disabled(busy).accessibilityIdentifier("withdrawnSwipeRemove")
             }
         }
     }

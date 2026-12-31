@@ -280,7 +280,7 @@ private struct WithdrawnWords: View {
         let visible = tables.filter { point in
             directory.archives[point.name]?.contains { saved.contains($0.id) } == true
         }
-        WithdrawnList(tables: visible, words: true, busy: library.busy, inspect: { inspected = $0 }) { points in
+        WithdrawnList(tables: visible, words: true, busy: library.busy, removing: library.removing, inspect: { inspected = $0 }) { points in
             let archives = points.flatMap { directory.archives[$0.name] ?? [] }
             let ids = Set(archives.map(\.id)).intersection(saved)
             Task { await library.removeWithdrawn(ids) }

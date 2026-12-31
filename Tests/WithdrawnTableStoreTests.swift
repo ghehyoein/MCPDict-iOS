@@ -11,7 +11,7 @@ final class WithdrawnTableStoreTests: XCTestCase {
                      metadata: ["檔案": "原稿\(id)"])
     }
 
-    private func fixture() throws -> (URL, URL, [TablePackage], DictionaryRepository, TableStore) {
+    private func fixture(indexed: Bool = true) throws -> (URL, URL, [TablePackage], DictionaryRepository, TableStore) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let root = dir.appendingPathComponent("Tables")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -19,7 +19,8 @@ final class WithdrawnTableStoreTests: XCTestCase {
         let archive = dir.appendingPathComponent("Deleted/字表 # ? %.sqlite")
         let file = root.appendingPathComponent(UUID().uuidString + ".db")
         let db = try SQLiteConnection(url: file, readOnly: false)
-        _ = try db.rows("CREATE VIRTUAL TABLE langs USING fts5(字組, 語言, 讀音, 註釋)")
+        let language = indexed ? "語言" : "語言 UNINDEXED"
+        _ = try db.rows("CREATE VIRTUAL TABLE langs USING fts5(字組, \(language), 讀音, 註釋)")
         _ = try db.rows("CREATE VIRTUAL TABLE info USING fts5(簡稱, 語言, 檔案)")
         _ = try db.rows("CREATE VIRTUAL TABLE mcpdict USING fts5(漢字, 資料)")
         _ = try db.rows("INSERT INTO mcpdict(rowid,漢字,資料) VALUES(7,'中','參考資料')")
@@ -113,5 +114,66 @@ final class WithdrawnTableStoreTests: XCTestCase {
         XCTAssertEqual(current?.databaseFile, remaining.databaseFile)
         let rows = try await repo.searchAllCharacters("中", language: "")
         XCTAssertEqual(Set(rows.map(\.language)), ["甲 乙", "☆"])
+    }
+
+    func testWithdrawnReadingWithMissingMetadataIsBackedUpAndRestoredOffline() async throws {
+        let (root, archive, tables, repo, store) = try fixture()
+        let initial = try await store.restore()
+        let source = root.appendingPathComponent(try XCTUnwrap(initial?.databaseFile))
+        let original = try SQLiteConnection(url: source, readOnly: false)
+        _ = try original.rows("DELETE FROM info WHERE 簡稱=?", [tables[0].name])
+        let saved = try await store.backupWithdrawn([tables[0].id], to: archive)
+        XCTAssertTrue(try original.rows("SELECT 1 FROM info WHERE 簡稱=?", [tables[0].name]).isEmpty)
+        let backup = try SQLiteConnection(url: archive)
+        XCTAssertEqual(try backup.rows("SELECT 語言 FROM info").first?["語言"], tables[0].fullName)
+        let remaining = try await store.remove(selected: [tables[0].id])
+        // Deleting one table should not rebuild the entire legacy FTS index.
+        let live = try SQLiteConnection(url: root.appendingPathComponent(try XCTUnwrap(remaining.databaseFile)))
+        XCTAssertTrue(try live.needsStorageOptimization())
+        _ = try await store.restoreWithdrawn(saved, from: archive)
+        let names = try await repo.languages()
+        XCTAssertEqual(Set(names), Set(tables.map(\.name)))
+    }
+
+    func testUnindexedLanguageColumnKeepsExactMatchesAcrossRestart() async throws {
+        let (root, archive, tables, _, store) = try fixture(indexed: false)
+        let saved = try await store.backupWithdrawn([tables[0].id], to: archive)
+        _ = try await store.remove(selected: [tables[0].id])
+        let repo = DictionaryRepository()
+        let restarted = TableStore(repository: repo, root: root, bundledRoot: nil)
+        let installed = try await restarted.restore()
+        XCTAssertEqual(installed?.tables, Array(tables.dropFirst()))
+        let rows = try await repo.searchAllCharacters("中", language: "")
+        XCTAssertEqual(rows.map(\.language), ["甲 乙", "☆"])
+        _ = try await restarted.restoreWithdrawn(saved, from: archive)
+        let restored = try await repo.searchAllCharacters("中", language: "")
+        XCTAssertEqual(restored.filter { $0.language == "甲-乙" }.map(\.note), ["原註\t0"])
+    }
+
+    func testBulkRemovalPreservesIndependentTables() async throws {
+        let (root, _, tables, _, store) = try fixture()
+        let initial = try await store.restore()
+        let original = try SQLiteConnection(url: root.appendingPathComponent(try XCTUnwrap(initial?.databaseFile)), readOnly: false)
+        _ = try original.rows("CREATE TABLE personal_data(value TEXT)")
+        _ = try original.rows("INSERT INTO personal_data VALUES ('保留')")
+        let remaining = try await store.remove(selected: Set(tables.dropFirst().map(\.id)))
+        let live = try SQLiteConnection(url: root.appendingPathComponent(try XCTUnwrap(remaining.databaseFile)))
+        XCTAssertEqual(try live.rows("SELECT value FROM personal_data").first?["value"], "保留")
+        XCTAssertEqual(try live.rows("SELECT 語言 FROM langs").compactMap { $0["語言"] }, ["甲-乙"])
+    }
+
+    func testMissingReadingsCannotPublishAnEmptyArchive() async throws {
+        let (root, archive, tables, _, store) = try fixture()
+        let initial = try await store.restore()
+        let original = try SQLiteConnection(url: root.appendingPathComponent(try XCTUnwrap(initial?.databaseFile)), readOnly: false)
+        _ = try original.rows("DELETE FROM langs WHERE 語言=?", [tables[0].name])
+        do {
+            _ = try await store.backupWithdrawn([tables[0].id], to: archive)
+            XCTFail("Missing readings must not be silently discarded")
+        } catch is DictionaryFailure {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: archive.path))
+        let after = try await store.restore()
+        XCTAssertEqual(after?.tables, tables)
+        XCTAssertEqual(after?.databaseFile, initial?.databaseFile)
     }
 }

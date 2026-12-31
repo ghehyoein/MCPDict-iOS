@@ -63,7 +63,7 @@ struct WithdrawnTablesView: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        WithdrawnList(tables: model.withdrawnTables, words: false, busy: model.updating,
+        WithdrawnList(tables: model.withdrawnTables, words: false, busy: model.updating, removing: model.removing,
                       inspect: { model.tableDetail = $0 }) { tables in
             model.removeWithdrawnTables(Set(tables.map(\.id)))
         }

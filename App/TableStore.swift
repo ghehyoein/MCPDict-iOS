@@ -346,18 +346,30 @@ actor TableStore {
             removeCommittedShards(state)
             return state
         }
-        let retainedSize = tables.reduce(Int64(0)) { $0 + $1.size }
-        let previousSize = (previous?.tables ?? []).reduce(Int64(0)) { $0 + $1.size }
-        let compactLegacy = try previous?.databaseFile.map { try SQLiteConnection(url: root.appendingPathComponent($0)).needsStorageOptimization() } ?? false
-        let rebuildRetained = reusable && (compactLegacy || (changed.isEmpty && retainedSize < previousSize / 2))
-        let bytes = changed.reduce(Int64(0)) { $0 + $1.size }
-        let available = try root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage ?? 0
-        var previousBytes: Int64 = 0
-        if let filename = previous?.databaseFile {
-            let attributes = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent(filename).path)
-            previousBytes = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+        let rebuildRetained: Bool
+        if changed.isEmpty {
+            // Deletion only. A full removal writes just the index. Smaller
+            // removals can clone the active file on APFS, and a bulk removal
+            // rebuilds only the survivors. A full-database space estimate
+            // rejects all three unnecessarily. Failed writes discard staging.
+            let retainedSize = tables.reduce(Int64(0)) { $0 + $1.size }
+            let previousSize = (previous?.tables ?? []).reduce(Int64(0)) { $0 + $1.size }
+            if !tables.isEmpty, retainedSize < previousSize / 2, let file = previous?.databaseFile {
+                rebuildRetained = try SQLiteConnection(url: root.appendingPathComponent(file)).canRebuildStorage()
+            } else {
+                rebuildRetained = false
+            }
+        } else {
+            rebuildRetained = try previous?.databaseFile.map { try SQLiteConnection(url: root.appendingPathComponent($0)).needsStorageOptimization() } ?? false
+            let bytes = changed.reduce(Int64(0)) { $0 + $1.size }
+            let available = try root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage ?? 0
+            var previousBytes: Int64 = 0
+            if let filename = previous?.databaseFile {
+                let attributes = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent(filename).path)
+                previousBytes = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+            }
+            guard available > previousBytes + bytes * 12 + 30_000_000 else { throw DictionaryFailure(message: "空間不足，請釋放儲存空間後重試") }
         }
-        guard available > previousBytes + bytes * 12 + 30_000_000 else { throw DictionaryFailure(message: "空間不足，請釋放儲存空間後重試") }
         var created = [URL]()
         var committed = false
         defer { if !committed { for file in created { try? FileManager.default.removeItem(at: file) } } }
@@ -587,13 +599,27 @@ extension TableStore {
         let staging = folder.appendingPathComponent(UUID().uuidString + ".partial")
         defer { try? FileManager.default.removeItem(at: staging) }
         let source = root.appendingPathComponent(file)
-        if tables.count == state.tables.count {
+        let entireDatabase = tables.count == state.tables.count
+        if entireDatabase {
             // Also preserves legacy reference tables when the installation is emptied.
             try FileManager.default.copyItem(at: source, to: staging)
-        } else {
+        }
+        do {
             let db = try SQLiteConnection(url: staging, readOnly: false)
             db.enableCancellation()
-            try db.copyRetainedLanguages(from: source, names: tables.map(\.name))
+            if !entireDatabase { try db.copyRetainedLanguages(from: source, names: tables.map(\.name)) }
+            // Some legacy installs have readings and a valid local package but
+            // no corresponding info row. Repair the archive only. The readings
+            // must still exist and pass validation before removal is allowed.
+            let existing = Set(try db.rows("SELECT 簡稱 FROM info").compactMap { $0["簡稱"] })
+            let missing = tables.filter { !existing.contains($0.name) }
+            if !missing.isEmpty {
+                try db.transaction {
+                    try db.batch("INSERT INTO info(簡稱, 語言) VALUES(?, ?)") { insert in
+                        for table in missing { try insert([table.name, table.fullName]) }
+                    }
+                }
+            }
         }
         try validateWithdrawn(staging, tables: tables)
         try Task.checkCancellation()
