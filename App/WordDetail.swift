@@ -145,19 +145,6 @@ extension WordEntry {
     }
 }
 
-extension WordStore {
-    func exportWords(_ query: WordQuery) throws -> Data {
-        let result = try search(query, limit: Int.max)
-        var data = Data("#詞語\t音標\t解釋\t拼音\n".utf8)
-        for item in result.entries {
-            try Task.checkCancellation()
-            data.append(contentsOf: item.tsvLine.utf8)
-            data.append(10)
-        }
-        return data
-    }
-}
-
 struct CompleteWords: View {
     let query: WordQuery
     let title: String
@@ -165,9 +152,25 @@ struct CompleteWords: View {
     var link: URL?
     @State private var rows = [WordEntry]()
     @State private var total = 0
-    @State private var page = 0
+    @State private var request = 0
+    @ObservedObject private var library = WordLibrary.shared
+    @State private var loadedPage: Page?
+    private struct Page: Equatable {
+        let query: WordQuery
+        let tables: [WordTable]
+        let request: Int
+    }
+    private var page: Page {
+        // An unrelated download must not reset the reader's position.
+        let tables = library.installed.filter { table in
+            guard let point = query.pointNames[table.id] else { return false }
+            return query.tables?.contains(point) ?? true
+        }
+        return Page(query: query, tables: tables, request: request)
+    }
     @State private var loading = false
     @State private var failure: String?
+    @State private var preparingExport = false
     @State private var exporting = false
     @State private var data: Data?
 
@@ -191,24 +194,39 @@ struct CompleteWords: View {
             }
             if let failure { Text(failure) }
             if loading { ProgressView() }
-            else if rows.count < total {
-                Button(ui("載入更多（每次 100 筆）")) { page += 1 }
+            else if rows.count < total || (rows.isEmpty && failure != nil) {
+                Button(ui("載入更多（每次 100 筆）")) { request += 1 }
             }
         }.appPageStyle().navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .task(id: page) {
-                guard rows.count == page * 100 else { return }
+                let current = page
+                guard current != loadedPage else { return }
+                if loadedPage?.tables != current.tables || loadedPage?.query != current.query {
+                    rows = []
+                    total = 0
+                }
+                // A failed or cancelled fetch must retry the same page, even
+                // after repeated taps. Only appended rows advance the cursor.
+                guard rows.isEmpty || rows.count < total else { return }
                 loading = true
-                defer { loading = false }
+                failure = nil
+                defer { if !Task.isCancelled { loading = false } }
                 do {
-                    let result = try await WordStore.shared.search(query, offset: rows.count, limit: 100)
+                    let result = try await WordStore.shared.search(query, offset: rows.count, limit: 100,
+                                                                   afterID: rows.last?.id)
                     try Task.checkCancellation()
-                    if page == 0 { total = result.total }
+                    guard current == page else { return }
+                    if rows.isEmpty { total = result.total }
                     rows += result.entries
+                    loadedPage = current
                 } catch { if !Task.isCancelled { failure = error.localizedDescription } }
             }
             .toolbar {
                 Button {
+                    guard !preparingExport else { return }
+                    preparingExport = true
                     Task {
+                        defer { preparingExport = false }
                         do {
                             data = try await WordStore.shared.exportWords(query)
                             exporting = true
@@ -216,6 +234,7 @@ struct CompleteWords: View {
                     }
                 } label: { Image(systemName: "square.and.arrow.up") }.accessibilityLabel(ui("匯出 TSV"))
             }
+            .onChange(of: exporting) { _, showing in if !showing { data = nil } }
             .exportShareSheet(isPresented: $exporting, filename: title.hasSuffix(".tsv") ? title : title + ".tsv",
                               data: { data ?? Data() }, onError: { failure = $0.localizedDescription })
     }

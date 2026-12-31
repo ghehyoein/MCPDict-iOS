@@ -84,9 +84,13 @@ enum DictionaryPronunciations {
             } else {
                 // SQL matched the combined source field. Keep only the forms
                 // that match, unless the query itself spans the separator.
+                // Match SQLite instr exactly, including a base vowel before a
+                // combining mark or a mark searched on its own. String.contains
+                // compares graphemes and can discard a hit or admit unrelated forms.
                 let matched = forms.filter { form in
-                    form.pronunciation.contains(query) || aliases.contains {
-                        $0.languages.contains(row.language) && form.pronunciation.contains($0.text)
+                    let bytes = form.pronunciation.utf8
+                    return bytes.firstRange(of: query.utf8) != nil || aliases.contains {
+                        $0.languages.contains(row.language) && bytes.firstRange(of: $0.text.utf8) != nil
                     }
                 }
                 let sourceIsPrefix = row.pronunciation.utf8.starts(with: query.utf8)

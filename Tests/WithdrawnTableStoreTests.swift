@@ -215,6 +215,41 @@ final class WithdrawnTableStoreTests: XCTestCase {
         XCTAssertEqual(try live.rows("SELECT 語言 FROM langs").compactMap { $0["語言"] }, ["甲-乙"])
     }
 
+    func testUnknownOnlineCountIsMeasuredAndPartialLossCannotBeRestored() async throws {
+        let (root, archive, tables, repo, store) = try fixture()
+        let initial = try await store.restore()
+        let file = try XCTUnwrap(initial?.databaseFile)
+        let original = tables[0]
+        let online = TablePackage(id: original.id, name: original.name, fullName: original.fullName,
+            atlas: [], dictionary: [], administrative: [], source: "test", sourceCommit: original.sourceCommit,
+            recordCount: 0, size: original.size, sha256: original.sha256,
+            url: URL(string: "https://raw.githubusercontent.com/osfans/MCPDict/\(original.sourceCommit)/tools/tables/output/")!
+                .appendingPathComponent(original.name + ".tsv"),
+            format: "upstream-tsv-v1", gitBlob: String(repeating: "c", count: 40))
+        let state = TableInstallation(catalogVersion: "online", tables: [online] + Array(tables.dropFirst()), databaseFile: file)
+        let index = root.appendingPathComponent("index.json")
+        try JSONEncoder().encode(state).write(to: index, options: .atomic)
+        let db = try SQLiteConnection(url: root.appendingPathComponent(file), readOnly: false)
+        _ = try db.rows("INSERT INTO langs VALUES ('文',?,'a1','')", [online.name])
+        let files = DeletedTableFiles(directory: archive)
+        _ = try await store.backupWithdrawn(individually: [online.id: files])
+        let saved = try await files.loadTables()
+        XCTAssertEqual(saved.first?.recordCount, 2)
+        _ = try await store.remove(selected: [online.id])
+        let before = try Data(contentsOf: index)
+        let copy = try SQLiteConnection(url: files.database, readOnly: false)
+        _ = try copy.rows("DELETE FROM langs WHERE 字組='文'")
+        XCTAssertEqual(try copy.rows("SELECT 語言 FROM langs").count, 1)
+        do {
+            _ = try await store.restoreWithdrawn(saved, from: files.database)
+            XCTFail("A partially lost table must not replace the live installation")
+        } catch is DictionaryFailure {}
+        XCTAssertEqual(try Data(contentsOf: index), before)
+        let current = try await repo.languages()
+        XCTAssertEqual(Set(current), Set(tables.dropFirst().map(\.name)))
+        XCTAssertTrue(files.exists)
+    }
+
     func testMissingReadingsCannotPublishAnEmptyArchive() async throws {
         let (root, archive, tables, _, store) = try fixture()
         let initial = try await store.restore()

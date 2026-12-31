@@ -410,18 +410,67 @@ actor WordStore {
         value.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? value
     }
 
-    func search(_ query: WordQuery, offset: Int = 0, limit: Int = 200, includeMapNotes: Bool = false) throws -> WordMatches {
+    func search(_ query: WordQuery, offset: Int = 0, limit: Int = 200, includeMapNotes: Bool = false,
+                afterID: Int64? = nil) throws -> WordMatches {
+        try lookup(query, offset: offset, limit: limit, includeMapNotes: includeMapNotes, afterID: afterID)
+    }
+
+    func exportWords(_ query: WordQuery) throws -> Data {
+        var data = Data("#詞語\t音標\t解釋\t拼音\n".utf8)
+        _ = try lookup(query, offset: 0, limit: Int.max, includeMapNotes: false, afterID: nil) { entry in
+            data.append(contentsOf: entry.tsvLine.utf8)
+            data.append(10)
+        }
+        return data
+    }
+
+    private func lookup(_ query: WordQuery, offset: Int, limit: Int, includeMapNotes: Bool,
+                        afterID: Int64?, export: ((WordEntry) -> Void)? = nil) throws -> WordMatches {
         let db = try database()
         db.enableCancellation()
+        var matches = WordMatches()
+        let names = query.pointNames.isEmpty ? WordDirectory(try installed(), reference: []).pointNames : query.pointNames
+        let points = names.filter { isVisible($0.key) && (query.tables?.contains($0.value) ?? true) }
+        guard !points.isEmpty else { return matches }
+
+        // Feed exports directly from SQLite. Avoid buffering all row dictionaries
+        // and all decoded entries alongside the output data.
+        func readEntries(_ sql: String, _ args: [String]) throws {
+            try db.forEachRow(sql, args) { row in
+                guard let id = Int64(row["entryID"] ?? ""), let table = row["point"], let head = row["head"] else {
+                    throw WordFeed.invalid
+                }
+                let entry = WordEntry(id: id, tableID: table, head: head, ipa: row["ipa"] ?? "",
+                                      note: row["note"] ?? "", spelling: row["spelling"] ?? "")
+                if let export { export(entry) } else { matches.entries.append(entry) }
+            }
+        }
+
+        // A complete, unmerged word list is already in (source, rowid) index
+        // order. Seek past the last visible row instead of sorting every page.
+        if query.sourceOrder, query.text.isEmpty, query.exact == nil, points.count == 1,
+           let (archive, point) = points.first {
+            if offset == 0, export == nil,
+               let n = try db.rows("SELECT count(*) AS n FROM words WHERE source=?", [archive]).first?["n"],
+               let count = Int(n), count > 0 { matches.counts[point] = count }
+            guard limit > 0 else { return matches }
+            var sql = "SELECT rowid AS entryID,? AS point,head,ipa,note,spelling FROM words WHERE source=?"
+            var args = [point, archive]
+            var skip = offset
+            if offset > 0, let afterID {
+                sql += " AND rowid>?"
+                args.append(String(afterID))
+                skip = 0
+            }
+            try readEntries(sql + " ORDER BY rowid LIMIT ? OFFSET ?", args + [String(limit), String(skip)])
+            return matches
+        }
+
         var clauses = [String](), args = [String]()
-        let points = query.pointNames.isEmpty
-            ? WordDirectory(try installed(), reference: []).pointNames
-            : query.pointNames.filter { isVisible($0.key) }
-        guard !points.isEmpty else { return WordMatches() }
         let multiplicity = Dictionary(grouping: points.values, by: { $0 }).mapValues(\.count)
         _ = try db.rows("CREATE TEMP TABLE lookup (archive TEXT PRIMARY KEY, point TEXT NOT NULL, merged INTEGER)")
         try db.batch("INSERT INTO lookup VALUES (?,?,?)") { insert in
-            for (id, point) in points where query.tables?.contains(point) ?? true {
+            for (id, point) in points {
                 try insert([id, point, multiplicity[point] == 1 ? "0" : "1"])
             }
         }
@@ -442,7 +491,6 @@ actor WordStore {
         let union = "(" + single + " UNION ALL " + merged + ")"
         args = args + args
         let order = query.sourceOrder ? "entryID" : (query.byLanguage ? "point,head,entryID" : "head,point,entryID")
-        var matches = WordMatches()
         // Only an explicit search can expand notes. Keep the initial all-words
         // overview, on-tap displays and list pagination on the count-only path.
         if includeMapNotes, limit == 0, offset == 0, !clauses.isEmpty {
@@ -459,7 +507,7 @@ actor WordStore {
             }
             return matches
         }
-        if offset == 0 {
+        if offset == 0, export == nil {
             // Count single-source points by archive using the word_source index.
             // Only merged points need full entries for de-duplication.
             let counts = "SELECT point,(SELECT count(*) FROM words w WHERE w.source=archive" + filter
@@ -471,13 +519,7 @@ actor WordStore {
         }
         guard limit > 0 else { return matches }
         let sql = "SELECT * FROM " + union + " ORDER BY " + order + " LIMIT ? OFFSET ?"
-        matches.entries = try db.rows(sql, args + [String(limit), String(offset)]).map { row in
-            guard let id = Int64(row["entryID"] ?? ""), let table = row["point"], let head = row["head"] else {
-                throw WordFeed.invalid
-            }
-            return WordEntry(id: id, tableID: table, head: head, ipa: row["ipa"] ?? "",
-                             note: row["note"] ?? "", spelling: row["spelling"] ?? "")
-        }
+        try readEntries(sql, args + [String(limit), String(offset)])
         return matches
     }
 }

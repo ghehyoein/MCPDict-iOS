@@ -122,19 +122,24 @@ final class SQLiteConnection {
     }
 
     func rows(_ sql: String, _ values: [String] = []) throws -> [[String: String]] {
+        var result = [[String: String]]()
+        try forEachRow(sql, values) { result.append($0) }
+        return result
+    }
+
+    func forEachRow(_ sql: String, _ values: [String], _ consume: ([String: String]) throws -> Void) throws {
         try withStatement(sql, values) { stmt in
             let columns = (0..<sqlite3_column_count(stmt)).map { String(cString: sqlite3_column_name(stmt, $0)) }
-            var result = [[String: String]]()
             while true {
                 try Task.checkCancellation()
                 let code = sqlite3_step(stmt)
-                if code == SQLITE_DONE { return result }
+                if code == SQLITE_DONE { return }
                 guard code == SQLITE_ROW else { try Task.checkCancellation(); throw DictionaryFailure(message: String(cString: sqlite3_errmsg(db))) }
                 var row = [String: String]()
                 for (index, key) in columns.enumerated() {
                     row[key] = sqlite3_column_text(stmt, Int32(index)).map { String(cString: $0) } ?? ""
                 }
-                result.append(row)
+                try consume(row)
             }
         }
     }

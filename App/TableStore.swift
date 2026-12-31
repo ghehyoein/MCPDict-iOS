@@ -10,7 +10,7 @@ struct TablePackage: Codable, Identifiable, Hashable {
     let administrative: [String]
     let source: String
     let sourceCommit: String
-    let recordCount: Int
+    fileprivate(set) var recordCount: Int
     let size: Int64
     let sha256: String
     let url: URL
@@ -567,17 +567,38 @@ actor TableStore {
 
 extension TableStore {
     // Check the reading and metadata tables before publishing any backup.
-    private static func validateWithdrawn(_ url: URL, tables: [TablePackage]) throws {
+    @discardableResult
+    private static func validateWithdrawn(_ url: URL, tables: [TablePackage]) throws -> [TablePackage] {
         let db = try SQLiteConnection(url: url)
         db.enableCancellation()
         try db.validate(requireSample: false)
         let names = Set(tables.map(\.name))
         let source = try db.substringSource()
-        let readings = try db.rows("SELECT DISTINCT 語言 FROM \(source)").compactMap { $0["語言"] }
+        var counts = [String: Int]()
+        if tables.count == 1, let table = tables.first {
+            // Independent archives need one scan and no grouping or sorting.
+            let row = try db.rows("SELECT count(*) AS n, count(CASE WHEN 語言=? THEN 1 END) AS matching FROM \(source)", [table.name]).first
+            if let row, row["n"] == row["matching"] { counts[table.name] = Int(row["n"] ?? "") }
+        } else {
+            for row in try db.rows("SELECT 語言, count(*) AS n FROM \(source) GROUP BY 語言") {
+                guard let name = row["語言"], counts[name] == nil else { throw DeletedTableFiles.invalid }
+                counts[name] = Int(row["n"] ?? "")
+            }
+        }
         let metadata = try db.rows("SELECT 簡稱 FROM info").compactMap { $0["簡稱"] }
-        guard Set(readings) == names, Set(metadata) == names else {
+        guard counts.count == tables.count, Set(metadata) == names else {
             throw DictionaryFailure(message: "字表內容不符")
         }
+        // Online catalogs report zero for an unknown count. Save the measured
+        // count in the backup so later partial loss cannot pass as a full restore.
+        var checked = tables
+        for index in checked.indices {
+            let table = checked[index]
+            guard let count = counts[table.name], count > 0,
+                  table.recordCount == 0 || table.recordCount == count else { throw DeletedTableFiles.invalid }
+            checked[index].recordCount = count
+        }
+        return checked
     }
 
     // Open the installation once and keep the same snapshot for all selections.
@@ -623,19 +644,18 @@ extension TableStore {
 
     private static func writeIndividual(_ table: TablePackage, from source: URL, to files: DeletedTableFiles,
                                         entireDatabase: Bool) async throws {
-        try writeWithdrawn([table], from: source, to: files.database, entireDatabase: entireDatabase)
-        try await files.saveTables([table])
+        let checked = try writeWithdrawn([table], from: source, to: files.database, entireDatabase: entireDatabase)
+        try await files.saveTables(checked)
     }
 
     func backupWithdrawn(_ ids: Set<String>, to url: URL) async throws -> [TablePackage] {
         try await withWithdrawnSource(ids) { source, tables, entireDatabase in
             try Self.writeWithdrawn(tables, from: source, to: url, entireDatabase: entireDatabase)
-            return tables
         }
     }
 
     private static func writeWithdrawn(_ tables: [TablePackage], from source: URL, to url: URL,
-                                       entireDatabase: Bool) throws {
+                                       entireDatabase: Bool) throws -> [TablePackage] {
         try Task.checkCancellation()
         let folder = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -662,9 +682,10 @@ extension TableStore {
                 }
             }
         }
-        try validateWithdrawn(staging, tables: tables)
+        let checked = try validateWithdrawn(staging, tables: tables)
         try Task.checkCancellation()
         try FileManager.default.moveItem(at: staging, to: url)
+        return checked
     }
 
     private func appendWithdrawn(_ archive: URL, to destination: URL) throws {

@@ -92,6 +92,13 @@ struct NativeDialectMap: UIViewRepresentable {
             return gridScale.adjusted(metersPerPoint: meters / Double(map.bounds.width), points: points.count)
         }
 
+        // During a batched update a visible label can still belong to the
+        // previous layer, even when the new point has the same identifier.
+        private func canActivate(_ view: LabelAnnotationView?, id: String) -> Bool {
+            guard pending == nil, let view, let item = annotations[id], !item.needsRefresh else { return false }
+            return item.boundLabel === view
+        }
+
         private func configure(_ view: LabelAnnotationView, point: DialectPoint) {
             view.dense = points.count > 1000
             view.layoutCache = view.dense ? layouts : nil
@@ -100,8 +107,9 @@ struct NativeDialectMap: UIViewRepresentable {
             if view.zPriority != z { view.zPriority = z }
             let id = point.id
             view.configure(point, fontSize: readingSize, labelSize: fontSize, standard: renderedGlyph,
-                           compact: gridScale == .compact, overview: gridScale == .overview) { [weak self] in
-                self?.choose(id)
+                           compact: gridScale == .compact, overview: gridScale == .overview) { [weak self, weak view] in
+                guard let self, self.canActivate(view, id: id) else { return }
+                self.choose(id)
             }
         }
         // Spread changes to label content and bounds across run-loop turns.
@@ -157,6 +165,7 @@ struct NativeDialectMap: UIViewRepresentable {
         #endif
         private weak var attachedMap: MKMapView?
         private let deferred = NSHashTable<LabelAnnotationView>.weakObjects()
+        private var restoredArea = MKMapRect.null
         private let editors = NSHashTable<LabelAnnotationView>.weakObjects()
         init(choose: @escaping (String) -> Void) {
             self.choose = choose
@@ -175,6 +184,7 @@ struct NativeDialectMap: UIViewRepresentable {
             layouts.clear()
             deferred.removeAllObjects()
             let nearby = drawingRect(map)
+            restoredArea = nearby
             for point in annotations.values {
                 guard let view = point.boundLabel else { continue }
                 let visible = nearby.contains(MKMapPoint(point.coordinate))
@@ -185,15 +195,18 @@ struct NativeDialectMap: UIViewRepresentable {
         // Keep a generous border for labels whose anchor is outside the screen.
         // Reclaim pixels only on memory pressure: discarding them after every
         // zoom saves memory but forces large synchronous redraws on the next zoom.
-        // MapKit's spatial index restores nearby buffers after a memory warning.
-        private func drawingRect(_ map: MKMapView) -> MKMapRect {
+        private func drawingRect(_ map: MKMapView, margin: Double = 300) -> MKMapRect {
             let rect = map.visibleMapRect
-            return rect.insetBy(dx: -rect.width * 300 / max(1, map.bounds.width),
-                                dy: -rect.height * 300 / max(1, map.bounds.height))
+            return rect.insetBy(dx: -rect.width * margin / max(1, Double(map.bounds.width)),
+                                dy: -rect.height * margin / max(1, Double(map.bounds.height)))
         }
         func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
-            guard deferred.count > 0 else { return }
+            // Only a memory warning can defer a label. Reuse the already
+            // restored border instead of walking every offscreen view on
+            // each pinch frame. Keep enough overlap for a 268 × 180 reading.
+            guard deferred.count > 0, !restoredArea.contains(drawingRect(mapView, margin: 180)) else { return }
             let area = drawingRect(mapView)
+            restoredArea = area
             for view in deferred.allObjects {
                 guard let point = view.annotation as? PointAnnotation else { deferred.remove(view); continue }
                 if area.contains(MKMapPoint(point.coordinate)) {
@@ -383,11 +396,9 @@ struct NativeDialectMap: UIViewRepresentable {
             view.canShowCallout = false
             deferred.remove(view)
             view.setDrawingActive(true)
-            view.inspect = { [weak self, weak point, weak view] name in
-                // A previous character may still be visible during batch relayout.
-                guard let self, self.pending == nil, let point, !point.needsRefresh,
-                      self.annotations[point.point.id] === point,
-                      let view, point.boundLabel === view else { return }
+            let id = point.point.id
+            view.inspect = { [weak self, weak view] name in
+                guard let self, self.canActivate(view, id: id) else { return }
                 self.inspect?(name)
             }
             view.beganEditing = { [weak self] editor in self?.editors.add(editor) }

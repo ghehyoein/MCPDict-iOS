@@ -141,7 +141,8 @@ final class MapPerformanceTests: XCTestCase {
 
     @MainActor func testSameLocationKeepsMatchedReadingAboveNameAndRejectsStaleTap() throws {
         let map = MKMapView()
-        let coordinator = NativeDialectMap.Coordinator { _ in }
+        var choices = [String]()
+        let coordinator = NativeDialectMap.Coordinator { choices.append($0) }
         var taps = [String]()
         coordinator.inspect = { taps.append($0) }
         let hit = DialectPoint(id: "1", name: "甲", longitude: 113, latitude: 28, color: "#008080",
@@ -157,10 +158,47 @@ final class MapPerformanceTests: XCTestCase {
         XCTAssertEqual(other.zPriority, .defaultUnselected)
         first.needsRefresh = true
         label.inspect?(hit.name)
+        label.nameButton.sendActions(for: .touchUpInside)
         XCTAssertTrue(taps.isEmpty)
+        XCTAssertTrue(choices.isEmpty)
         first.needsRefresh = false
         label.inspect?(hit.name)
+        label.nameButton.sendActions(for: .touchUpInside)
         XCTAssertEqual(taps, [hit.name])
+        XCTAssertEqual(choices, [hit.id])
+
+        // Keep the old view alive while the same ID moves to a new annotation.
+        let moved = DialectPoint(id: hit.id, name: hit.name, longitude: 114, latitude: 29,
+                                 color: hit.color, reading: "a2", opensReading: true)
+        coordinator.update(map, points: [moved], fit: 0)
+        label.inspect?(hit.name)
+        label.nameButton.sendActions(for: .touchUpInside)
+        XCTAssertEqual(taps, [hit.name])
+        XCTAssertEqual(choices, [hit.id])
+    }
+
+    @MainActor func testPanRestoresDeferredToneGridAfterMemoryWarning() throws {
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        let coordinator = NativeDialectMap.Coordinator { _ in }
+        func pan(_ longitude: Double) {
+            map.setRegion(MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: 28, longitude: longitude),
+                                             span: MKCoordinateSpan(latitudeDelta: 1, longitudeDelta: 1)), animated: false)
+            coordinator.mapViewDidChangeVisibleRegion(map)
+        }
+        pan(105)
+        let point = DialectPoint(id: "grid", name: "甲", longitude: 120, latitude: 28,
+                                 color: "#008080", reading: "—", tonePattern: MapTonePattern([]))
+        coordinator.update(map, points: [point], fit: 0)
+        let item = try XCTUnwrap(map.annotations.first as? NativeDialectMap.PointAnnotation)
+        let label = try XCTUnwrap(coordinator.mapView(map, viewFor: item) as? LabelAnnotationView)
+        let canvases = label.subviews.filter { $0 is UIControl && !$0.isHidden }
+        XCTAssertFalse(canvases.isEmpty)
+        NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        pan(105.01)
+        XCTAssertTrue(canvases.allSatisfy { $0.isHidden })
+        pan(120)
+        XCTAssertTrue(canvases.allSatisfy { !$0.isHidden })
+        XCTAssertEqual(label.displayPriority, .required)
     }
 
     @MainActor func testReassignedLabelIgnoresOldAnnotationAndCoordinateChange() throws {

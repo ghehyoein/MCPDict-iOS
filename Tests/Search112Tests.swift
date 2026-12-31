@@ -64,6 +64,23 @@ final class Search112Tests: XCTestCase {
         XCTAssertEqual(prepared.groups["A"]?.map(\.language), ["乙", "丙"])
     }
 
+    func testSplitIPAAlternativesMatchTheOriginalSQLiteSubstring() async throws {
+        let repo = try await fixture([
+            ["甲", "乙", "ka\u{303}1/ki2", ""],
+            ["乙", "乙", "ku2/a\u{303}3", ""],
+            ["丙", "乙", "ka\u{303}4/kã5", ""]
+        ])
+        for (input, expected) in [
+            ("a", ["a\u{303}3", "ka\u{303}1", "ka\u{303}4"]),
+            ("\u{303}", ["ka\u{303}1", "a\u{303}3", "ka\u{303}4"]),
+            ("ã", ["kã5"])
+        ] {
+            let result = try await PreparedDictionarySearch.run((input, .pronunciation, "", nil),
+                tables: [], range: .all, repository: repo, previous: [])
+            XCTAssertEqual(result.rows.map(\.pronunciation), expected)
+        }
+    }
+
     func testEquivalentIdeographsKeepBothIndexedSpellings() async throws {
         let repo = try await fixture([["\u{F900}", "甲", "a", ""], ["\u{8C48}", "乙", "b", ""]])
         let rows = try await repo.searchAllCharacters("\u{F900}\u{8C48}", language: "")
