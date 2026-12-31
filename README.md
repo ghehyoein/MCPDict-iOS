@@ -4,6 +4,8 @@
 
 ## 安装
 
+[![在 App Store 下载汉字音典](.github/assets/app-store-zh-cn.svg)](https://apps.apple.com/app/id6832922346)
+
 在 [Releases](https://github.com/ghehyoein/MCPDict-iOS/releases) 下载 `MCPDict-iPhone-unsigned.ipa`。该附件为未签名安装包，需要使用支持 IPA 的签名安装工具完成签名与安装；直接打开下载文件不能安装。
 
 使用 AltStore Classic 时，按照 [官方安装指南](https://faq.altstore.io/altstore-classic/how-to-install-altstore-classic) 配置 AltServer 和 AltStore，在 My Apps 中导入 IPA。支持的平台、账号要求和设备设置以工具的官方文档为准。
