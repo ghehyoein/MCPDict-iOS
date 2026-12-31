@@ -131,36 +131,72 @@ enum WordFeed {
         return try await AtlasDownload.fetch(table, waiting: waiting, progress: progress)
     }
 
-    // Quoted fields may contain tabs, doubled quotes and multiple lines.
+    // wordtools v3 separates the definition from the supplementary remark.
+    // Keep the on-device schema, including the spelling column in older files.
+    private static func columns(_ fields: [String]) throws -> Int {
+        guard (3...5).contains(fields.count),
+              ["汉字", "漢字", "詞語", "词语"].contains(fields[0]),
+              ["音标", "音標", "讀音", "读音"].contains(fields[1]) || (fields.count == 3 && fields[1] == "拼音"),
+              ["释义", "釋義", "解釋", "解释"].contains(fields[2])
+                || (fields.count < 5 && ["注释", "注釋", "註釋"].contains(fields[2])),
+              fields.count < 4 || fields.last == "拼音",
+              fields.count < 5 || ["注释", "注釋", "註釋"].contains(fields[3]) else { throw invalid }
+        return fields.count
+    }
+
+    // Parse in one pass. Only ASCII tabs and physical CR/LF delimit fields.
+    // Quoted tabs, multiline definitions and doubled quotes are content.
     static func parseTSV(_ data: Data) throws -> [[String]] {
-        guard let text = String(data: data, encoding: .utf8) else { throw invalid }
-        var rows = [[String]](), row = [String](), field = ""
+        try Task.checkCancellation()
+        var width: Int?
+        var rows = [[String]](), seen = Set<Data>()
+        var row = [String](), field = [UInt8]()
         var quoted = false, closed = false
-        for c in text + "\n" {
+
+        func finishField() throws {
+            guard row.count < 5, let value = String(bytes: field, encoding: .utf8) else { throw invalid }
+            row.append(value)
+            field.removeAll(keepingCapacity: true)
+            closed = false
+        }
+
+        func finishRow() throws {
+            try finishField()
+            defer { row.removeAll(keepingCapacity: true) }
+            guard row.contains(where: { !$0.isEmpty }) else { return }
+            guard let width else { width = try columns(row); return }
+            guard row.count == width, !row[0].isEmpty else { throw invalid }
+            // Swift String equality folds some CJK compatibility ideographs.
+            // Compare all source columns byte-for-byte. NUL is rejected below.
+            guard seen.insert(Data(row.joined(separator: "\0").utf8)).inserted else { return }
+            let note = width == 5 && !row[3].isEmpty ? row[2] + "（" + row[3] + "）" : row[2]
+            rows.append([row[0], row[1], note, width == 3 ? "" : row[width - 1]])
+        }
+
+        let start = data.starts(with: [0xEF, 0xBB, 0xBF]) ? 3 : 0
+        for (offset, byte) in data.dropFirst(start).enumerated() {
+            if offset.isMultiple(of: 65536) { try Task.checkCancellation() }
+            guard byte != 0 else { throw invalid }
             if quoted {
-                if c == "\"" { quoted = false; closed = true }
-                else { field.append(c) }
-            } else if c == "\"" && (field.isEmpty || closed) {
-                if closed { field.append(c) }
+                if byte == 34 { quoted = false; closed = true }
+                else { field.append(byte) }
+            } else if byte == 34 && (field.isEmpty || closed) {
+                if closed { field.append(byte) }
                 closed = false
                 quoted = true
-            } else if c == "\t" || c.isNewline {
-                row.append(field)
-                field = ""
-                closed = false
-                if c.isNewline {
-                    if row.contains(where: { !$0.isEmpty }) {
-                        guard row.count == 4 else { throw invalid }
-                        rows.append(row)
-                    }
-                    row = []
-                    if rows.count.isMultiple(of: 512) { try Task.checkCancellation() }
-                }
-            } else { field.append(c) }
+            } else if byte == 9 {
+                try finishField()
+            } else if byte == 10 || byte == 13 {
+                if !field.isEmpty || !row.isEmpty || closed { try finishRow() }
+            } else {
+                guard !closed else { throw invalid }
+                field.append(byte)
+            }
         }
-        guard !quoted, rows.count > 1, rows.removeFirst() == ["詞語", "音標", "解釋", "拼音"] else { throw invalid }
-        var seen = Set<[String]>()
-        return rows.filter { !$0[0].isEmpty && seen.insert($0).inserted }
+        guard !quoted else { throw invalid }
+        if !field.isEmpty || !row.isEmpty || closed { try finishRow() }
+        guard !rows.isEmpty else { throw invalid }
+        return rows
     }
 }
 
