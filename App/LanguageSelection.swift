@@ -27,12 +27,16 @@ struct LanguageFlags: Equatable {
         let r = number >> 16 & 255, g = number >> 8 & 255, b = number & 255
         return r == g && g == b && r > 0 && r < 255 ? "#" + rgb : nil
     }
+    static func dialectHistoryColor(_ table: TablePackage) -> String? {
+        guard table.atlas.first != "歷史音", table.dictionary.first != "歷史音" else { return nil }
+        return historicalMarker(table)
+    }
     func matches(_ table: TablePackage) -> Bool {
         func marked(_ key: String) -> Bool {
             guard let value = table.metadata?[key]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else { return false }
             return !["", "0", "false", "null", "否"].contains(value)
         }
-        let historical = Self.historicalMarker(table) != nil && ![table.atlas.first, table.dictionary.first].contains("歷史音")
+        let historical = Self.dialectHistoryColor(table) != nil
         return islandMode.accepts(marked("方言島")) && historyMode.accepts(historical)
     }
 }

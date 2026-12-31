@@ -72,6 +72,46 @@ final class DictionaryTransitionTests: XCTestCase {
             TablePackage(id: row[0], name: row[0], fullName: row[0], atlas: [], dictionary: row[1].components(separatedBy: "－"), administrative: [], source: "osfans/MCPDict", sourceCommit: "3cf11dfc91250259a20bf2f271eac4ad8134040a", recordCount: 1, size: 1, sha256: "", url: URL(string: "https://github.com/osfans/MCPDict")!, dictionaryColor: row[2])
         }
     }
+    func testHistoricalGrayFollowsRegionalColorsOnBadgesAndMap() throws {
+        var point = try XCTUnwrap(tables.first { $0.name == "1960南通" })
+        point.metadata = ["歷史音": "#4D4D4D"]
+        point.location = TableLocation(longitude: 120.863752, latitude: 32.016498)
+        point.atlasColor = "#EB6E77"
+        XCTAssertEqual(TableColors.displayHexes(point, .atlas), ["#EB6E77", "#4D4D4D"])
+        XCTAssertEqual(TableColors.displayHexes(point, .dictionary), ["#CB1D7A", "#7FDDE6", "#4D4D4D"])
+        XCTAssertEqual(DialectPoint.make(point, grouping: .dictionary)?.color, "#CB1D7A,#7FDDE6,#4D4D4D")
+        XCTAssertEqual(TableColors.displayHexes(point, .dictionary, overrideColor: "#123456"), ["#123456"])
+        XCTAssertEqual(DialectPoint.make(point, grouping: .atlas, overrideColor: "#123456")?.color, "#123456")
+        let transitions = DictionaryTransitions(tables: tables)
+        XCTAssertEqual(transitions.destinations(point), [["兩浙", "潤州"]])
+        point.dictionaryColor = "#CB1D7A"
+        XCTAssertFalse(transitions.hasTransition(point))
+        point.metadata = ["是否為語言歷史音": "FF808080"]
+        XCTAssertEqual(TableColors.displayHexes(point, .dictionary), ["#CB1D7A", "#808080"])
+        point.dictionaryColor = "#CB1D7A,#808080"
+        XCTAssertEqual(TableColors.displayHexes(point, .dictionary), ["#CB1D7A", "#808080"])
+    }
+
+    func testBundledHistoryColorsFollowFilterWithoutChangingOrdinaryPoints() throws {
+        let url = try XCTUnwrap(Bundle.main.resourceURL).appendingPathComponent("BundledTables/catalog.json")
+        let catalog = try JSONDecoder().decode(TableCatalog.self, from: Data(contentsOf: url))
+        let history = LanguageFlags(history: true)
+        for table in catalog.tables {
+            for grouping in [TableGrouping.atlas, .dictionary] {
+                var expected = TableColors.hexes(grouping == .dictionary ? table.dictionaryColor : table.atlasColor)
+                if history.matches(table) {
+                    let gray = try XCTUnwrap(LanguageFlags.historicalMarker(table))
+                    if !expected.contains(where: { $0.uppercased() == gray }) { expected.append(gray) }
+                }
+                XCTAssertEqual(TableColors.displayHexes(table, grouping), expected, table.name)
+                if table.location?.valid == true {
+                    let color = expected.isEmpty ? "#008080" : expected.joined(separator: ",")
+                    XCTAssertEqual(DialectPoint.make(table, grouping: grouping)?.color, color, table.name)
+                }
+            }
+        }
+    }
+
     func testNantongReciprocalTransitionsKeepOriginalsAndAddSubmenus() throws {
         let tables = tables, transitions = DictionaryTransitions(tables: tables)
         let extra = transitions.additionalPaths(tables)

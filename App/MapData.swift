@@ -32,8 +32,7 @@ struct DialectPoint: Codable, Identifiable, Equatable {
         if let overrideColor {
             color = overrideColor
         } else {
-            let rawColor = grouping == .dictionary ? table.dictionaryColor : table.atlasColor
-            let values = TableColors.hexes(rawColor)
+            let values = TableColors.displayHexes(table, grouping)
             color = values.isEmpty ? "#008080" : values.joined(separator: ",")
         }
         return DialectPoint(id: table.id, name: table.name, longitude: location.longitude, latitude: location.latitude, color: color, reading: reading)

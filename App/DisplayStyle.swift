@@ -31,8 +31,16 @@ enum TableColors {
         (raw ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { $0.range(of: "^#[0-9a-fA-F]{6}$", options: .regularExpression) != nil }
     }
-    static func raw(_ table: TablePackage, _ grouping: TableGrouping) -> String? {
-        grouping == .dictionary ? table.dictionaryColor : table.atlasColor
+    // The historical marker is a display stop, never a region membership.
+    static func displayHexes(_ table: TablePackage?, _ grouping: TableGrouping, overrideColor: String? = nil) -> [String] {
+        if let overrideColor { return [overrideColor] }
+        guard let table else { return [] }
+        var colors = hexes(grouping == .dictionary ? table.dictionaryColor : table.atlasColor)
+        if let gray = LanguageFlags.dialectHistoryColor(table),
+           !colors.contains(where: { $0.uppercased() == gray }) {
+            colors.append(gray)
+        }
+        return colors
     }
     static func color(_ hex: String) -> Color { Color(uiColor: uiColor(hex)) }
     static func uiColor(_ hex: String) -> UIColor {
@@ -56,7 +64,7 @@ struct LanguageBadge: View {
     @AppStorage("colorScheme") private var colorScheme = "atlas"
     var body: some View {
         let scheme = grouping == .atlas || grouping == .dictionary ? grouping! : (colorScheme == "dictionary" ? .dictionary : .atlas)
-        let colors = customPalette.colors[name].map { [$0] } ?? (table.map { TableColors.hexes(TableColors.raw($0, scheme)) } ?? [])
+        let colors = TableColors.displayHexes(table, scheme, overrideColor: customPalette.colors[name])
         Text(AttributedString(GlyphStandard.attributed(name, font: .systemFont(ofSize: mapSize ?? badgeSize), standard: GlyphStandard(rawValue: glyphStandard) ?? .system)))
             .foregroundStyle(.white)
             .padding(.horizontal, 6).padding(.vertical, 3)

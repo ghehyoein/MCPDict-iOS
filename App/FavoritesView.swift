@@ -67,7 +67,8 @@ struct FavoritesView: View {
                             .buttonStyle(.bordered).tint(key == currentKey ? AppAccent.color : (category == .language ? .white : .gray))
                             .background {
                                 if category == .language && key != currentKey {
-                                    let colors = customPalette.colors[key].map { [$0] } ?? (model.table(named: key).map { TableColors.hexes(TableColors.raw($0, palette == "dictionary" ? .dictionary : .atlas)) } ?? [])
+                                    let colors = TableColors.displayHexes(model.table(named: key), palette == "dictionary" ? .dictionary : .atlas,
+                                                                          overrideColor: customPalette.colors[key])
                                     TableColors.gradient(colors).clipShape(.buttonBorder)
                                 }
                             }
