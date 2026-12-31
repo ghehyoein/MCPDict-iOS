@@ -360,12 +360,13 @@ struct DialectMapView: View {
             return
         }
         let comparing = comparison?.current
-        guard let result, result.mode == .character else { return }
+        guard let result else { return }
         let lines = comparing == nil ? result.groups[activeCharacter]?[name] ?? [] : []
         guard comparing != nil || !lines.isEmpty else { return }
         inputFocused = false
-        readingContext = MapReadingContext(table: table, character: comparing ?? activeCharacter,
-                                           lines: lines, comparing: comparing)
+        let title = result.mode == .pronunciation ? result.query : activeCharacter
+        readingContext = MapReadingContext(table: table, character: comparing ?? title,
+                                           lines: lines, comparing: comparing, mode: result.mode, submittedNames: submittedNames)
     }
 
     private var menu: some View {
@@ -566,7 +567,7 @@ struct MapProjection {
             var raw = Set<String>()
             let readings = lines.map(\.pronunciation).filter { raw.insert($0).inserted }.joined(separator: " / ")
             point.copyText = readings
-            if mode == .character { point.opensReading = true }
+            point.opensReading = true
             if mode == .note || (mode == .character && noteMode == .always) {
                 var parts = [ToneDisplay.Part]()
                 var noteParts = Set<Int>()
@@ -590,7 +591,11 @@ struct MapProjection {
                 point.toneParts = ToneDisplay.parts(readings, table: table, style: toneStyle, pitchStyle: pitchStyle)
             } else {
                 var seen = Set<String>()
-                point.reading = lines.map(\.fullText).filter { seen.insert($0).inserted }.joined(separator: " / ")
+                // Keep source notes for the detail sheet without expanding the compact map labels.
+                point.reading = lines.map { line in
+                    let marker = ReadingMarkers.note("", pronunciation: line.pronunciation)
+                    return marker.isEmpty ? line.text : line.text + "  " + marker
+                }.filter { seen.insert($0).inserted }.joined(separator: " / ")
             }
             output.append(point)
         }

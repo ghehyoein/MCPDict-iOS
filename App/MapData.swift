@@ -78,7 +78,13 @@ extension DictionaryRepository {
         guard !names.isEmpty else { return result }
         let searchText = mode == .character ? try await CharacterRangeIndex.shared.filter(result.choices, range: characterRange).joined() : query
         let found = try searchAll(searchText, mode: mode, language: "", languages: Array(names))
-        let rows = mode == .pronunciation ? try await CharacterRangeIndex.shared.filter(found, range: characterRange) : found
+        let rows: [Reading]
+        if mode == .pronunciation {
+            let filtered = try await CharacterRangeIndex.shared.filter(found, range: characterRange)
+            rows = DictionaryPronunciations.expanded(filtered, pronunciationQuery: query)
+        } else {
+            rows = found
+        }
         var known = Set(result.choices)
         var seen = [String: [String: Set<MapSearchResult.Line>]]()
         for row in rows {
@@ -88,7 +94,7 @@ extension DictionaryRepository {
                 let key = mode == .pronunciation ? "" : char
                 if mode == .note, known.insert(char).inserted { result.choices.append(char) }
                 let line = MapSearchResult.Line(text: mode == .pronunciation ? char : row.pronunciation,
-                                                pronunciation: row.pronunciation, note: mode == .pronunciation ? "" : row.note)
+                                                pronunciation: row.pronunciation, note: row.note)
                 if seen[key, default: [:]][row.language, default: []].insert(line).inserted {
                     result.groups[key, default: [:]][row.language, default: []].append(line)
                 }

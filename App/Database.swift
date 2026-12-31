@@ -396,9 +396,11 @@ actor DictionaryRepository {
 
     func toolLanguageRows(_ language: String) throws -> [Reading] {
         guard let connection else { throw DictionaryFailure(message: "請先在「字表」頁下載詞典") }
-        return try connection.rows("SELECT rowid AS id, 字組, 語言, 讀音, 註釋 FROM langs WHERE langs MATCH ? AND 語言 = ?", ["語言 : \"" + language.replacingOccurrences(of: "\"", with: "\"\"") + "\"", language]).map {
-            Reading(id: Int64($0["id"] ?? "0") ?? 0, characters: $0["字組"] ?? "", language: $0["語言"] ?? "", pronunciation: $0["讀音"] ?? "", note: $0["註釋"] ?? "")
-        }
+        let candidates = languageCandidates([language])
+        let sql = "SELECT rowid, 字組, 語言, 讀音, 註釋 FROM langs WHERE 語言 = ?" +
+            (candidates == nil ? "" : " AND langs MATCH ?") + " ORDER BY rowid"
+        return try connection.readings(sql, [language] + (candidates.map { [$0] } ?? []),
+                                       characters: nil, prefix: nil)
     }
 
     func tableStatistics(_ language: String) throws -> [String: String] {

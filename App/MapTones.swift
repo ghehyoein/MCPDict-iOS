@@ -105,15 +105,37 @@ struct MapReadingContext: Identifiable {
     let lines: [MapSearchResult.Line]
     let tones: [MapTone]
     let comparing: String?
+    let mode: SearchMode
+    let submittedNames: Set<String>
 
     init(table: TablePackage, character: String, lines: [MapSearchResult.Line],
-         comparing: String?) {
+         comparing: String?, mode: SearchMode = .character, submittedNames: Set<String> = []) {
         self.table = table
         self.character = character
         self.tones = MapTone.inventory(table)
         self.comparing = comparing
-        // Only the map labels collapse readings that have different source notes.
-        self.lines = lines
+        self.mode = mode
+        self.submittedNames = submittedNames
+        // Expand only the tapped character's readings. Pronunciation queries
+        // already match individual forms in the repository.
+        if mode == .pronunciation {
+            self.lines = lines
+        } else {
+            self.lines = lines.flatMap { line -> [MapSearchResult.Line] in
+                let row = Reading(id: 0, characters: character, language: table.name,
+                                  pronunciation: line.pronunciation, note: line.note)
+                guard let forms = DictionaryPronunciations.alternatives(of: row) else { return [line] }
+                return forms.map { .init(text: $0.pronunciation, pronunciation: $0.pronunciation, note: $0.note) }
+            }
+        }
+    }
+
+    // A pronunciation query stores the matched glyph on each line, whereas
+    // character and note searches group their lines under the active glyph.
+    func reading(at index: Int) -> Reading {
+        let line = lines[index]
+        return Reading(id: Int64(index), characters: mode == .pronunciation ? line.text : character,
+                       language: table.name, pronunciation: line.pronunciation, note: line.note)
     }
 }
 
@@ -139,7 +161,7 @@ struct MapReadingSheet: View {
             ScrollView {
                 LazyVStack(spacing: 5) {
                     ForEach(context.lines.indices, id: \.self) { i in
-                        reading(context.lines[i], at: i)
+                        reading(context.reading(at: i), at: i)
                     }
                     if !context.lines.isEmpty { Divider().padding(.vertical, 5) }
                     HStack {
@@ -180,12 +202,15 @@ struct MapReadingSheet: View {
         .presentationDragIndicator(.visible)
     }
 
-    private func reading(_ line: MapSearchResult.Line, at i: Int) -> some View {
+    private func reading(_ line: Reading, at i: Int) -> some View {
         let parts = ToneDisplay.parts(line.pronunciation, table: context.table, style: toneStyle, pitchStyle: pitchStyle)
         let keys = MapTone.keys(in: line.pronunciation)
         let categories = keys.compactMap { key in context.tones.first { $0.id == key }?.name }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 3) {
             HStack {
+                if context.mode == .pronunciation {
+                    GlyphChoiceText(line.characters).font(.headline)
+                }
                 SystemText(line.pronunciation, parts: parts)
                 if !line.pronunciation.isEmpty {
                     IPAPlayButton(request: IPARequest(line.pronunciation, table: context.table))
@@ -201,6 +226,9 @@ struct MapReadingSheet: View {
                 }
                 .accessibilityLabel(line.pronunciation + " " + categories)
                 .accessibilityIdentifier("mapReadingRow-\(i)")
+                DictionaryReadingActions(reading: line, mapSubmission: context.submittedNames)
+                    .accessibilityIdentifier("mapReadingActions-\(i)")
+                    .fixedSize()
             }
             if !line.note.isEmpty {
                 SystemText(line.note, color: .secondaryLabel).font(.subheadline)

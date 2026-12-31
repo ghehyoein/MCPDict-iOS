@@ -2,6 +2,9 @@ import SwiftUI
 
 struct DictionaryReadingActions: View {
     let reading: Reading
+    var mapSubmission: Set<String>? = nil
+    @Environment(\.dismiss) private var dismiss
+    @State private var homophoneTable: TablePackage?
     @EnvironmentObject private var model: AppModel
     @AppStorage("toneStyle") private var toneStyle = "baSheng"
     @AppStorage("pitchStyle") private var pitchStyle = "curve"
@@ -13,6 +16,9 @@ struct DictionaryReadingActions: View {
             Button(title("複製「%@」的所有讀音")) { copyAll(local: false, references: false) }
             Button(title("複製該語言中「%@」的讀音及字表來源")) { copyAll(local: true, references: true) }
             Button(title("複製「%@」的所有讀音及字表來源")) { copyAll(local: false, references: true) }
+            Button(ui("在同音字表中顯示")) {
+                homophoneTable = model.table(named: reading.language)
+            }.accessibilityIdentifier("showInHomophoneTable")
             let readings = reading.pronunciation.components(separatedBy: "\t").filter { !$0.isEmpty }
             if readings.count == 1, let first = readings.first {
                 Button(ui("反查同音字")) { lookup(first) }
@@ -23,6 +29,16 @@ struct DictionaryReadingActions: View {
             }
         } label: { Image(systemName: "ellipsis.circle") }
         .accessibilityLabel(ui("讀音選項")).buttonStyle(.borderless)
+        .sheet(item: $homophoneTable) { table in
+            NavigationStack {
+                HomophoneTableView(table: table, target: reading)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(ui("完成")) { homophoneTable = nil }
+                        }
+                    }
+            }
+        }
     }
     private func title(_ key: String) -> String {
         ui(key).replacingOccurrences(of: "%@", with: reading.characters)
@@ -32,7 +48,8 @@ struct DictionaryReadingActions: View {
         let choices = CharacterVariants.pickerChoices(reading.characters)
         Task {
             do {
-                let matches = try await model.readingsForCopy(choices, language: local ? reading.language : nil)
+                let matches = try await model.readingsForCopy(choices, language: local ? reading.language : nil,
+                                                              submittedNames: mapSubmission)
                 let variants = Set(choices)
                 let rows = matches.compactMap { row -> Reading? in
                     let candidates = row.characters.split(whereSeparator: { $0.isWhitespace }).map(String.init)
@@ -48,6 +65,11 @@ struct DictionaryReadingActions: View {
                                                         style: toneStyle, pitch: pitchStyle, table: model.table(named:))
     }
     private func lookup(_ value: String) {
+        if mapSubmission != nil {
+            dismiss()
+            model.dictionaryWords = false
+            model.activeTab = 0
+        }
         model.languageSelection.kind = .language
         model.selectLanguages([reading.language])
         LanguageSelectionCache().save([reading.language], for: model.languageSelection.key)

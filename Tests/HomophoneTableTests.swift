@@ -1,0 +1,50 @@
+import XCTest
+@testable import MCPDictIOS
+
+final class HomophoneTableTests: XCTestCase {
+    func testSectionOrderMatchesDictionaryAndHighlightsOnlyHeadwords() async throws {
+        var table = UITestFixtures.catalog.tables[0]
+        table.metadata = ["聲調": #"{"1":["53","1","1","平",""],"2":["34","2","1","平",""]}"#]
+        func reading(_ label: String, _ sound: String, _ note: String = "") -> Reading {
+            Reading(id: 0, characters: label, language: table.name, pronunciation: sound, note: note)
+        }
+        let rows = [reading("樂 乐", "ka2/pa1-", "手"), reading("閣", "ka1"), reading("格", "ka10"),
+                    reading("阿", "a1"), reading("𰻞", "tsɥ5"), reading("力", "li7", "樂")]
+        let sorter = PhoneticSorter()
+        let data = try await sorter.homophones(rows, table: table, target: reading("樂", "ka2", "手"))
+        for initial in [false, true] {
+            let dictionary = try await sorter.output(rows, tables: [table],
+                key: .init(revision: 1, tables: 1, character: "", initial: initial))
+            let order = initial ? data.initials : data.finals
+            XCTAssertEqual(order.groups.map(\.id), dictionary.groups.map(\.id))
+            let anchor = try XCTUnwrap(order.target)
+            XCTAssertEqual(anchor.title, initial ? "k" : "a")
+            let row = try XCTUnwrap(order.rows.first { $0.id == anchor })
+            XCTAssertEqual(row.label, initial ? "a" : "k")
+            XCTAssertEqual(row.tones.map(\.code), ["1", "2", "10"])
+            XCTAssertEqual(row.tones[1].words.map(\.text), ["樂", "乐"])
+            let words = order.rows.flatMap(\.tones).flatMap(\.words)
+            XCTAssertEqual(words.filter(\.highlighted).map(\.text), ["樂", "樂"])
+            XCTAssertTrue(words.contains { $0.text == "𰻞" })
+            XCTAssertTrue(words.contains { $0.note == "樂" && !$0.highlighted })
+            XCTAssertEqual(Set(order.rows.map(\.id)).count, order.rows.count)
+        }
+    }
+
+    func testLongNotesDoNotHideTargetAndEmptyDataHasNoAnchor() async throws {
+        let table = UITestFixtures.catalog.tables[0]
+        let rows = (0..<120).map {
+            Reading(id: Int64($0), characters: "□", language: table.name,
+                    pronunciation: "tʰi1", note: "第\($0)條原註")
+        }
+        let sorter = PhoneticSorter()
+        let result = try await sorter.homophones(rows, table: table, target: rows.last)
+        let order = result.finals
+        XCTAssertEqual(order.target, order.rows.last?.id)
+        XCTAssertGreaterThan(order.rows.count, 1)
+        XCTAssertEqual(order.rows.flatMap(\.tones).flatMap(\.words).map(\.note), rows.map(\.note))
+        let empty = try await sorter.homophones([], table: table, target: nil)
+        XCTAssertTrue(empty.initials.groups.isEmpty)
+        XCTAssertNil(empty.finals.target)
+    }
+}

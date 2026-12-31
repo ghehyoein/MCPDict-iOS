@@ -1468,6 +1468,7 @@
           group: parts.map(p => input.byInitial ? p.initial : p.final).join(' · '),
           final: parts.map(p => p.final).join(' · '),
           base: parts.map(p => p.base).join(' · '),
+          toneCode: parts.some(p => p.tone) ? parts.map(p => p.tone || '∅').join(' · ') : '',
           tone: parts.map(p => dialect.toneConfig?.[p.tone]?.[3] || p.tone || '').join(' · ')
         }];
       });

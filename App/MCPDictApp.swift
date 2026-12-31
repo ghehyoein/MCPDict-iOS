@@ -136,12 +136,14 @@ final class AppModel: ObservableObject {
     @Published var searching = false
     @Published var hasMore = false
     private var lastSearch: (String, SearchMode, String, [String]?)?
-    func readingsForCopy(_ characters: [String], language: String?) async throws -> [Reading] {
-        let scope = lastSearch
+    func readingsForCopy(_ characters: [String], language: String?, submittedNames: Set<String>? = nil) async throws -> [Reading] {
+        // Map results keep their own submitted scope even after the shared selector changes.
+        let scope = submittedNames == nil ? lastSearch : nil
+        let languages = language.map { [$0] } ?? submittedNames.map { Array($0) } ?? scope?.3
         let ranges = CharacterSearchRange(rawValue: UserDefaults.standard.string(forKey: CharacterSearchRange.preferenceKey) ?? "") ?? .all
         let choices = try await CharacterRangeIndex.shared.filter(characters, range: ranges)
         let rows = try await repository.searchAllCharacters(choices.joined(), language: language ?? scope?.2 ?? "",
-                                                            languages: language.map { [$0] } ?? scope?.3)
+                                                            languages: languages)
         let tables = installed?.tables ?? []
         return await Task.detached(priority: .userInitiated) {
             ResultOrdering.sorted(rows, ranks: ResultOrdering.ranks(tables, namespace: "dictionary"))
@@ -198,6 +200,18 @@ final class AppModel: ObservableObject {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-fixture") {
             UserDefaults.standard.set("hant", forKey: "uiLanguage")
+            if ProcessInfo.processInfo.arguments.contains("--homophone-fixture"),
+               let root = Bundle.main.resourceURL?.appendingPathComponent("BundledTables"),
+               let data = try? Data(contentsOf: root.appendingPathComponent("catalog.json")),
+               let source = try? JSONDecoder().decode(TableCatalog.self, from: data),
+               let shanghai = source.tables.first(where: { $0.name == "上海" }) {
+                try? await repository.open(root.appendingPathComponent("bundled.db"))
+                catalog = source
+                installed = TableInstallation(catalogVersion: source.version, tables: [shanghai], databaseFile: nil)
+                languages = [shanghai.name]
+                selectLanguages([shanghai.name])
+                return
+            }
             let fixture = UITestFixtures.catalog
             catalog = fixture
             installed = TableInstallation(catalogVersion: "ui-test", tables: fixture.tables, databaseFile: nil)

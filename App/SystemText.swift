@@ -10,6 +10,11 @@ struct SystemText: UIViewRepresentable {
     var weight: UIFont.Weight = .regular
     var serif = false
     var parts: [ToneDisplay.Part]? = nil
+    private var styledText: NSAttributedString?
+    init(styledText: NSAttributedString) {
+        self.init(styledText.string)
+        self.styledText = styledText
+    }
     var boldPrefix: String? = nil
     var smallerPitch = false
     var detectLinks = false
@@ -62,6 +67,7 @@ struct SystemText: UIViewRepresentable {
         let weight: UIFont.Weight
         let serif: Bool
         let parts: [ToneDisplay.Part]?
+        let styledText: NSAttributedString?
         let prefix: String?
         let smallPitch, detectLinks: Bool
         let link: URL?
@@ -90,7 +96,7 @@ struct SystemText: UIViewRepresentable {
     }
     func updateUIView(_ view: UITextView, context: Context) {
         let key = RenderKey(text: text, color: color, size: pointSize, weight: weight, serif: serif,
-                            parts: parts, prefix: boldPrefix, smallPitch: smallerPitch, detectLinks: detectLinks,
+                            parts: parts, styledText: styledText, prefix: boldPrefix, smallPitch: smallerPitch, detectLinks: detectLinks,
                             link: linkURL, standard: glyphStandard, font: font, category: category,
                             appearance: context.environment.colorScheme, contrast: context.environment.colorSchemeContrast,
                             scale: context.environment.displayScale)
@@ -101,7 +107,7 @@ struct SystemText: UIViewRepresentable {
         view.dataDetectorTypes = detectLinks ? .link : []
         if detectLinks || linkURL != nil { view.linkTextAttributes = [.foregroundColor: AppAccent.uiColor] }
         let pitchFont: UIFont? = smallerPitch ? (pointSize.map { UIFont.systemFont(ofSize: $0 * 0.7) } ?? UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))) : nil
-        let content = parts.map { ToneAttributedText.make($0, font: resolvedFont, color: color, pitchFont: pitchFont) }
+        let content = styledText ?? parts.map { ToneAttributedText.make($0, font: resolvedFont, color: color, pitchFont: pitchFont) }
             ?? NSAttributedString(string: text, attributes: [.font: resolvedFont, .foregroundColor: color])
         let value = NSMutableAttributedString(attributedString: content)
         if let prefix = boldPrefix, text.hasPrefix(prefix) {

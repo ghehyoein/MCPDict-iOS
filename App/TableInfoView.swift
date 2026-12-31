@@ -39,7 +39,14 @@ struct TableInfoView: View {
                         }
                     }
                     ForEach(second, id: \.self) { field($0) }
-                    Color.clear.frame(height: 22)
+                    NavigationLink {
+                        HomophoneTableView(table: current)
+                    } label: {
+                        Label(ui("顯示同音字表"), systemImage: "text.book.closed")
+                            .frame(maxWidth: .infinity, minHeight: 32)
+                    }
+                    .buttonStyle(.bordered).tint(AppAccent.color).padding(.vertical, 10)
+                    .accessibilityIdentifier("openHomophoneTable")
                     SystemText(ui("解析日誌"), weight: .bold).font(.title2)
                     SystemText(value("解析日志"))
                 }.frame(maxWidth: .infinity, alignment: .leading).padding()

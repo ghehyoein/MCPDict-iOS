@@ -2034,3 +2034,18 @@ No results
 
 [顯示未查詢到結果的語言點]
 Show language points without results
+
+[顯示同音字表]
+Show homophone table
+
+[在同音字表中顯示]
+Show in homophone table
+
+[同音字表]
+Homophone table
+
+[請先在「設定」的「字表下載」中下載此語言點的字表。]
+Download this language point’s character table in Settings first.
+
+[此字表沒有可顯示的讀音。]
+No readings are available for this table.

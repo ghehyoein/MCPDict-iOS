@@ -42,6 +42,10 @@ enum InitialPlace: Int {
          retroflex, alveolopalatal, palatal, velar, uvular, pharyngeal, glottal,
          other, unidentified
 
+    static func rank(_ title: String, initial: Bool) -> (Int, String) {
+        (initial ? of(title).rawValue : 0, title)
+    }
+
     static func of(_ title: String) -> Self {
         // UIKit preserves the first and last labels when it compresses the
         // section index. Put the zero onset at the first addressable stop.
@@ -99,7 +103,7 @@ actor PhoneticSorter {
         let sound: String
     }
     private struct Match {
-        let group, final, base, tone: String
+        let group, final, base, tone, toneCode: String
     }
     private struct Bucket: Hashable {
         let title, base, tone: String
@@ -155,20 +159,21 @@ actor PhoneticSorter {
         return PhoneticOutput(groups: groups, blocks: blocks, key: key, items: items)
     }
 
-    func arrange(_ rows: [Reading], tables: [TablePackage], key: PhoneticKey) throws -> [PhoneticOutput.Item] {
+    // A full language table uses the same parser but never the dictionary query cache.
+    private func prepare(_ rows: [Reading], tables: [TablePackage], key: PhoneticKey?) throws {
         try Task.checkCancellation()
-        if !canReuse(key) {
+        if key.map(canReuse) != true {
             cachedKey = nil
             matches = []
             expanded = []
-            guard !rows.isEmpty else { return [] }
+            guard !rows.isEmpty else { return }
             let context = try NativeAnalysisEngine.makeContext()
             var configs = [String: String]()
             for table in tables { configs[table.name] = table.metadata?["聲調"] ?? "" }
             // analysisParts uses only formatKey and toneConfig. Intern those
             // exact values, but always keep the source language, note and ID.
             defer {
-                if cachedKey == nil { expanded = []; matches = [] }
+                if cachedKey == nil && key != nil { expanded = []; matches = [] }
             }
             var configurations = [Configuration: Int]()
             var configurationIDs = [String: Int]()
@@ -219,15 +224,32 @@ actor PhoneticSorter {
                     for (i, data) in parsed.enumerated() {
                         guard data["index"] as? Int == i, let initial = data["group"] as? String,
                               let final = data["final"] as? String, let base = data["base"] as? String,
-                              let tone = data["tone"] as? String else {
+                              let tone = data["tone"] as? String, let code = data["toneCode"] as? String else {
                             throw DictionaryFailure(message: "Invalid syllable analysis")
                         }
-                        matches.append(Match(group: initial, final: final, base: base, tone: tone))
+                        matches.append(Match(group: initial, final: final, base: base, tone: tone, toneCode: code))
                     }
                 }
             }
             cachedKey = key
         }
+    }
+
+    func homophones(_ rows: [Reading], table: TablePackage, target: Reading?) throws -> HomophoneTable {
+        defer { expanded = []; matches = [] }
+        try prepare(rows, tables: [table], key: nil)
+        var builder = HomophoneTable.Builder(target: target)
+        for (i, entry) in expanded.enumerated() {
+            if i.isMultiple(of: 256) { try Task.checkCancellation() }
+            let match = matches[entry.match]
+            builder.add(entry.reading, initial: match.group, final: match.final,
+                        base: match.base, tone: match.toneCode)
+        }
+        return try builder.finish()
+    }
+
+    func arrange(_ rows: [Reading], tables: [TablePackage], key: PhoneticKey) throws -> [PhoneticOutput.Item] {
+        try prepare(rows, tables: tables, key: key)
         try Task.checkCancellation()
         var groups = [Bucket: [Int]]()
         for (index, entry) in expanded.enumerated() {
@@ -240,7 +262,7 @@ actor PhoneticSorter {
         // order, and preserve source order within each bucket.
         let sections = Dictionary(grouping: groups.keys, by: \.title)
         let headings = sections.keys.map { title in
-            (key.initial ? InitialPlace.of(title).rawValue : 0, title)
+            InitialPlace.rank(title, initial: key.initial)
         }.sorted { $0 < $1 }
         let keys = headings.flatMap { _, title in
             (sections[title] ?? []).sorted { ($0.base, $0.tone) < ($1.base, $1.tone) }
