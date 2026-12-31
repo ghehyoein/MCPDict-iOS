@@ -48,6 +48,15 @@ enum AboutContent {
         return html
     }()
 
+    private static let divisionHTML: String = {
+        guard let url = Bundle.main.url(forResource: "AndroidDivision", withExtension: "html"),
+              let html = try? String(contentsOf: url, encoding: .utf8) else {
+            assertionFailure("Missing bundled Android classification guide")
+            return ""
+        }
+        return html
+    }()
+
     private static func escaped(_ text: String) -> String {
         text.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
@@ -75,6 +84,14 @@ enum AboutContent {
         .ios h1 { margin-top: 0; } p { margin: .8em 0; }
         a { color: \(link); text-decoration: underline; text-underline-offset: 3px; }
         .upstream { margin-top: 52px; padding-top: 26px; border-top: 1px solid \(border); }
+        .upstream article > :last-child { margin-bottom: 0; }
+        .division { padding-top: 2lh; }
+        .division > h1 { margin-top: 0; }
+        .division nav { display: flex; flex-wrap: wrap; gap: .25em 1.2em; }
+        .division ul { padding-inline-start: 1.4em; }
+        .division li + li { margin-top: .35em; }
+        .division th:first-child { width: 27%; }
+        .division .top { font-size: .9em; }
         .source { color: \(secondary); font-size: .9em; }
         .anchor { display: none; } table { border-collapse: collapse; width: 100%; }
         th, td { padding: 7px 10px; border: 1px solid \(border); text-align: left; }
@@ -84,7 +101,9 @@ enum AboutContent {
         <p>\(escaped(ui("iOS版介紹正文")).replacingOccurrences(of: "osfans/MCPDict", with: "<a href=\"https://github.com/osfans/MCPDict\">osfans/MCPDict</a>"))</p></section>
         <section class="upstream"><h1>\(escaped(ui("安卓版項目說明（原文）")))</h1>
         <p class="source"><a href="\(sourceURL)">osfans/MCPDict · README</a></p>
-        \(androidHTML)</section></body></html>
+        \(androidHTML)</section>
+        <section class="division" id="division-top" lang="zh-Hant">\(divisionHTML)</section>
+        </body></html>
         """
     }
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Refresh the bundled Android README before a release; --check never writes."""
+"""Refresh the bundled Android README and classification guide before a release; --check never writes."""
 import argparse
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -13,6 +14,8 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 HTML = ROOT / "App/AndroidAbout.html"
+DIVISION = ROOT / "App/AndroidDivision.html"
+DIVISION_PATH = "app/src/main/assets/help/division.htm"
 SOURCE = ROOT / "App/AndroidAboutSource.json"
 REPOSITORY = "osfans/MCPDict"
 
@@ -46,6 +49,18 @@ def api(path, *, rendered=False):
     return result.stdout if rendered else json.loads(result.stdout)
 
 
+def division_fragment(document):
+    # Keep the original body and anchors without importing Android-specific CSS.
+    match = re.search(r'<body\s+id="top"\s*>(.*?)</body>', document.decode("utf-8"), re.I | re.S)
+    if not match:
+        raise RuntimeError("Missing Android classification guide body")
+    body = match[1].strip()
+    if ("<h1>" not in body or "<table>" not in body or 'id="references"' not in body
+            or re.search(r"<(?:script|iframe|object|embed|style|link|base|form|meta)\b|\son\w+\s*=|javascript:", body, re.I)):
+        raise RuntimeError("Unexpected Android classification guide content")
+    return (body.replace('id="', 'id="division-').replace('href="#', 'href="#division-') + "\n").encode()
+
+
 def sync(*, check=False):
     branch = api("")["default_branch"]
     commit = api("commits/" + quote(branch, safe=""))["sha"]
@@ -56,24 +71,31 @@ def sync(*, check=False):
     current = HTML.read_bytes() if HTML.exists() else b""
     same_content = source.get("readme_blob_sha") == readme["sha"]
     intact = source.get("rendered_sha256") == hashlib.sha256(current).hexdigest()
-    if same_content and intact:
-        print("Android README is current; bundled description unchanged.")
+    guide = api(f"contents/{DIVISION_PATH}?ref={commit}")
+    cached = DIVISION.read_bytes() if DIVISION.exists() else b""
+    guide_current = (source.get("division_blob_sha") == guide["sha"]
+                     and source.get("division_sha256") == hashlib.sha256(cached).hexdigest())
+    if same_content and intact and guide_current:
+        print("Android README and classification guide are current.")
         return False
     if check:
-        raise RuntimeError("Android README needs syncing. Run python3 tools/sync_android_about.py, commit the update, and validate that commit before publishing.")
-    rendered = api("readme?ref=" + commit, rendered=True)
-    if b'<article' not in rendered or b'<script' in rendered.lower() or b'<iframe' in rendered.lower():
-        raise RuntimeError("Unexpected upstream README rendering; existing description retained")
-    metadata = {
-        "repository": REPOSITORY,
-        "source_commit": commit,
-        "readme_blob_sha": readme["sha"],
-        "source_url": f"https://github.com/{REPOSITORY}/blob/{commit}/{quote(readme['path'])}",
-        "rendered_sha256": hashlib.sha256(rendered).hexdigest(),
-    }
-    HTML.write_bytes(rendered)
-    SOURCE.write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n")
-    print(f"Updated the complete Android README from {commit[:7]}.")
+        raise RuntimeError("Android About needs syncing. Run python3 tools/sync_android_about.py, commit the update, and validate that commit before publishing.")
+    if not guide_current:
+        fragment = division_fragment(base64.b64decode(guide["content"]))
+        source.update(division_blob_sha=guide["sha"], division_sha256=hashlib.sha256(fragment).hexdigest(),
+                      division_url=f"https://github.com/{REPOSITORY}/blob/{commit}/{DIVISION_PATH}")
+    if not (same_content and intact):
+        rendered = api("readme?ref=" + commit, rendered=True)
+        if b'<article' not in rendered or b'<script' in rendered.lower() or b'<iframe' in rendered.lower():
+            raise RuntimeError("Unexpected upstream README rendering; existing description retained")
+        source.update(repository=REPOSITORY, source_commit=commit, readme_blob_sha=readme["sha"],
+                      source_url=f"https://github.com/{REPOSITORY}/blob/{commit}/{quote(readme['path'])}",
+                      rendered_sha256=hashlib.sha256(rendered).hexdigest())
+        HTML.write_bytes(rendered)
+    if not guide_current:
+        DIVISION.write_bytes(fragment)
+    SOURCE.write_text(json.dumps(source, ensure_ascii=False, indent=2) + "\n")
+    print(f"Updated bundled Android About content from {commit[:7]}.")
     return True
 
 

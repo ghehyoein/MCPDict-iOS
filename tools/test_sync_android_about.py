@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import json
 import io
@@ -24,22 +25,28 @@ class AndroidAboutSyncTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
+        self.division = root / "AndroidDivision.html"
+        self.division.write_bytes(b"Existing guide")
+        self.enterContext(patch.object(sync, "DIVISION", self.division))
         self.html = root / "AndroidAbout.html"
         self.source = root / "AndroidAboutSource.json"
         self.html.write_bytes(b"<article>Existing description</article>")
         self.source.write_text(json.dumps({
+            "division_blob_sha": "guide", "division_sha256": hashlib.sha256(self.division.read_bytes()).hexdigest(),
             "readme_blob_sha": "old", "rendered_sha256": hashlib.sha256(self.html.read_bytes()).hexdigest()
         }))
         self.before = (self.html.read_bytes(), self.source.read_bytes())
         self.enterContext(patch.object(sync, "HTML", self.html))
         self.enterContext(patch.object(sync, "SOURCE", self.source))
 
-    def upstream(self, blob, rendered=b"<article>Complete new description with an appendix</article>"):
+    def upstream(self, blob, rendered=b"<article>Complete new description with an appendix</article>", guide=None):
         def api(path, *, rendered=False):
             if path == "":
                 return {"default_branch": "master"}
             if path.startswith("commits/"):
                 return {"sha": "a" * 40}
+            if path.startswith("contents/"):
+                return {"sha": "guide"} if guide is None else {"sha": "changed", "content": base64.b64encode(guide)}
             if rendered:
                 return result
             return {"sha": blob, "path": "README.md"}
@@ -51,6 +58,33 @@ class AndroidAboutSyncTests(unittest.TestCase):
             self.assertFalse(sync.sync())
             self.assertFalse(any(call.kwargs.get("rendered") for call in api.call_args_list))
         self.assertEqual(self.before, (self.html.read_bytes(), self.source.read_bytes()))
+
+    def test_guide_update_preserves_readme_and_local_links(self):
+        guide = (b'<html><head><style>body{color:red}</style></head><body id="top"><h1>Guide</h1>'
+                 b'<table></table><section id="references"><a href="#top">Top</a>'
+                 b'<a href="https://example.org">Source</a></section></body></html>')
+        with self.upstream("old", guide=guide) as api:
+            with self.assertRaises(RuntimeError):
+                sync.sync(check=True)
+            self.assertEqual(self.division.read_bytes(), b"Existing guide")
+            self.assertTrue(sync.sync())
+            self.assertFalse(sync.sync(check=True))
+            self.assertFalse(any(call.kwargs.get("rendered") for call in api.call_args_list))
+        self.assertEqual(self.html.read_bytes(), self.before[0])
+        body = self.division.read_text()
+        self.assertIn('id="division-references"', body)
+        self.assertIn('href="#division-top"', body)
+        self.assertIn('href="https://example.org"', body)
+        self.assertNotIn("<style>", body)
+        self.division.write_bytes(b"Truncated")
+        with self.upstream("old", guide=guide), self.assertRaises(RuntimeError):
+            sync.sync(check=True)
+
+    def test_bad_guide_does_not_replace_either_document(self):
+        with self.upstream("new", guide=b'<body id="top"><script>bad()</script></body>'), self.assertRaises(RuntimeError):
+            sync.sync()
+        self.assertEqual(self.before, (self.html.read_bytes(), self.source.read_bytes()))
+        self.assertEqual(self.division.read_bytes(), b"Existing guide")
 
     def test_update_saves_full_rendering_and_matching_source(self):
         content = b'<article>New description<table><tr><td>Appendix</td></tr></table></article>'
