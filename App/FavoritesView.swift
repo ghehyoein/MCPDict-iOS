@@ -37,25 +37,18 @@ struct NotebookFilter {
     let keys: [String]
     let currentKey: String
     let shown: [SavedReading]
-    let tablesByReading: [String: String]
 
     init(entries: [SavedReading], category: NotebookCategory, selectedKey: String) {
         guard category != .hidden else {
-            keys = []; currentKey = ""; shown = entries; tablesByReading = [:]
+            keys = []; currentKey = ""; shown = entries
             return
         }
-        var unique = Set<String>(), tables = [String: String]()
-        for entry in entries {
-            let reading = entry.reading
-            for key in category.keys(reading) {
-                if unique.insert(key).inserted && category == .pronunciation { tables[key] = reading.language }
-            }
-        }
+        var unique = Set<String>()
+        for entry in entries { unique.formUnion(category.keys(entry.reading)) }
         let ordered = unique.sorted()
         let selected = unique.contains(selectedKey) ? selectedKey : (ordered.first ?? "")
         keys = ordered
         currentKey = selected
-        tablesByReading = tables
         shown = entries.filter { category.keys($0.reading).contains(selected) }
     }
 }
@@ -76,7 +69,7 @@ struct FavoritesView: View {
     private var category: NotebookCategory { NotebookCategory(rawValue: stored) ?? .hidden }
     @ViewBuilder private func choiceBar(_ filter: NotebookFilter) -> some View {
         if !filter.keys.isEmpty {
-            let keys = filter.keys, currentKey = filter.currentKey, tablesByReading = filter.tablesByReading
+            let keys = filter.keys, currentKey = filter.currentKey
             ScrollView(.horizontal) {
                 LazyHStack {
                     ForEach(keys, id: \.self) { key in
@@ -89,9 +82,6 @@ struct FavoritesView: View {
                                     TableColors.gradient(colors).clipShape(.buttonBorder)
                                 }
                             }
-                        if category == .pronunciation {
-                            IPAPlayButton(request: IPARequest(key, table: tablesByReading[key].flatMap { model.table(named: $0) }))
-                        }
                     }
                 }
             }.accessibilityIdentifier("notebookChoiceBar")

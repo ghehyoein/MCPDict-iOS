@@ -101,6 +101,11 @@ final class SearchPresentationUITests: XCTestCase {
         app.tabBars.buttons["生字本"].tap()
         let speaker = app.buttons.matching(NSPredicate(format: "label == %@", "播放模擬發音")).firstMatch
         XCTAssertTrue(speaker.waitForExistence(timeout: 10))
+        app.segmentedControls.buttons["發音"].tap()
+        let choices = app.scrollViews["notebookChoiceBar"]
+        XCTAssertTrue(choices.buttons["hæ3"].waitForExistence(timeout: 5))
+        XCTAssertFalse(choices.buttons["ipaPlay"].exists)
+        XCTAssertTrue(speaker.exists)
         app.tabBars.buttons["工具"].tap()
         app.buttons["長文注音"].tap()
         let input = app.textViews["longTextInput"]

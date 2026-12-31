@@ -33,13 +33,13 @@ final class Release112Tests: XCTestCase {
         XCTAssertEqual(index.selectedNames(for: ids), ["二", "四"])
     }
 
-    func testNotebookFilterKeepsOrderAndFirstTableForEachReading() {
+    func testNotebookFilterGroupsSharedReadingsAndKeepsEntryOrder() {
         let first = SavedReading(reading: Reading(id: 1, characters: "中 忠 中", language: "乙", pronunciation: "a1", note: ""))
         let second = SavedReading(reading: Reading(id: 2, characters: "中", language: "甲", pronunciation: "a1", note: ""))
         let entries = [first, second]
         let readings = NotebookFilter(entries: entries, category: .pronunciation, selectedKey: "removed")
         XCTAssertEqual(readings.currentKey, "a1")
-        XCTAssertEqual(readings.tablesByReading["a1"], "乙")
+        XCTAssertEqual(readings.keys, ["a1"])
         XCTAssertEqual(readings.shown.map(\.id), [first.id, second.id])
         let chars = NotebookFilter(entries: entries, category: .character, selectedKey: "忠")
         XCTAssertEqual(chars.keys, ["中", "忠"])
