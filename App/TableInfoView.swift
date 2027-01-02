@@ -1,5 +1,19 @@
 import SwiftUI
 
+struct LanguagePointFlagsView: View {
+    let table: TablePackage
+
+    var body: some View {
+        field("是否為方言島", marked: LanguageFlags.isDialectIsland(table))
+        field("是否為歷史音", marked: LanguageFlags.isHistoricalPoint(table))
+    }
+
+    private func field(_ key: String, marked: Bool) -> some View {
+        let prefix = ui(key) + "："
+        return SystemText(prefix + (marked ? "✓" : ""), boldPrefix: prefix)
+    }
+}
+
 struct TableInfoView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) var dismiss
@@ -20,14 +34,17 @@ struct TableInfoView: View {
         if ["字數", "□數", "音節數", "不帶調音節數"].contains(key) { return ui("下載字表後統計") }
         return ""
     }
-    private let first = ["名稱", "地點", "經緯度", "地圖集二分區", "音典分區", "音典分區過渡色", "字數", "□數", "音節數", "不帶調音節數"]
+    private let geography = ["名稱", "地點", "經緯度", "地圖集二分區", "音典分區", "音典分區過渡色"]
+    private let counts = ["字數", "□數", "音節數", "不帶調音節數"]
     private let second = ["錄入人", "維護人", "版本", "文件名", "字表來源", "參考文獻", "字表修改情況", "字表品質", "字表品質説明"]
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 5) {
                     SystemText(current.fullName).font(.title2).padding(.bottom, 12)
-                    ForEach(first, id: \.self) { field($0) }
+                    ForEach(geography, id: \.self) { field($0) }
+                    LanguagePointFlagsView(table: current)
+                    ForEach(counts, id: \.self) { field($0) }
                     if let text = current.metadata?["音系說明"], !text.isEmpty, text != "null" {
                         NavigationLink(ui("音系說明")) {
                             ScrollView {

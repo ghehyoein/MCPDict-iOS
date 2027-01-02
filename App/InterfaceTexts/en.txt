@@ -535,6 +535,12 @@ Longitude and latitude
 [音典分區過渡色]
 MCPDict transitional classification colors
 
+[是否為方言島]
+Dialect island
+
+[是否為歷史音]
+Historical pronunciation
+
 [字數]
 Character count
 

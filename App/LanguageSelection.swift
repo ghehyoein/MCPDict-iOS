@@ -27,16 +27,23 @@ struct LanguageFlags: Equatable {
         let r = number >> 16 & 255, g = number >> 8 & 255, b = number & 255
         return r == g && g == b && r > 0 && r < 255 ? "#" + rgb : nil
     }
+    private static func isHistoricalCategory(_ table: TablePackage) -> Bool {
+        table.atlas.first == "歷史音" || table.dictionary.first == "歷史音"
+    }
     static func dialectHistoryColor(_ table: TablePackage) -> String? {
-        guard table.atlas.first != "歷史音", table.dictionary.first != "歷史音" else { return nil }
-        return historicalMarker(table)
+        isHistoricalCategory(table) ? nil : historicalMarker(table)
+    }
+    // Details include historical books as well as gray-marked dialects.
+    // The selector and transition colors still refer to dialects only.
+    static func isHistoricalPoint(_ table: TablePackage) -> Bool {
+        isHistoricalCategory(table) || historicalMarker(table) != nil
+    }
+    static func isDialectIsland(_ table: TablePackage) -> Bool {
+        guard let value = table.metadata?["方言島"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else { return false }
+        return !["", "0", "false", "null", "否"].contains(value)
     }
     func matches(_ table: TablePackage) -> Bool {
-        func marked(_ key: String) -> Bool {
-            guard let value = table.metadata?[key]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else { return false }
-            return !["", "0", "false", "null", "否"].contains(value)
-        }
-        return (islandMode == .show || islandMode.accepts(marked("方言島")))
+        return (islandMode == .show || islandMode.accepts(Self.isDialectIsland(table)))
             && (historyMode == .show || historyMode.accepts(Self.dialectHistoryColor(table) != nil))
     }
 }

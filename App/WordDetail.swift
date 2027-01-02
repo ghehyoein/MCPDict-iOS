@@ -81,6 +81,7 @@ struct WordDetail: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(WordProfile.geography, id: \.self) { field($0, profile) }
+                    LanguagePointFlagsView(table: table)
                     if let count, count > 0 {
                         SystemText(ui("詞條數") + "：" + String(count), boldPrefix: ui("詞條數") + "：")
                             .accessibilityIdentifier("wordEntryCount")

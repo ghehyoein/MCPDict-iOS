@@ -40,6 +40,36 @@ final class LanguageSelectionTests: XCTestCase {
         XCTAssertEqual(tables.filter(LanguageFlags(island: true, history: true).matches).map(\.name), [])
         XCTAssertEqual(tables.filter(LanguageFlags(history: true).matches).map(\.name), ["丙"])
     }
+    func testPointInfoFlagsAreIndependentOfDialectOnlyFiltering() throws {
+        func point(_ metadata: [String: String], atlas: String = "吳語", dictionary: String = "兩浙") -> TablePackage {
+            TablePackage(id: "例", name: "例", fullName: "例", atlas: [atlas], dictionary: [dictionary],
+                         administrative: [], source: "", sourceCommit: "", recordCount: 0, size: 0, sha256: "",
+                         url: URL(fileURLWithPath: "/fixture"), metadata: metadata)
+        }
+        for book in [point([:], atlas: "歷史音"), point(["歷史音": "0"], dictionary: "歷史音")] {
+            XCTAssertTrue(LanguageFlags.isHistoricalPoint(book))
+            XCTAssertNil(LanguageFlags.dialectHistoryColor(book))
+            XCTAssertFalse(LanguageFlags(history: true).matches(book))
+        }
+        let both = point(["方言島": "1", "歷史音": "#4D4D4D"])
+        XCTAssertTrue(LanguageFlags.isDialectIsland(both))
+        XCTAssertTrue(LanguageFlags.isHistoricalPoint(both))
+        XCTAssertTrue(LanguageFlags(island: true, history: true).matches(both))
+        let island = point(["方言島": "true"])
+        XCTAssertTrue(LanguageFlags.isDialectIsland(island))
+        XCTAssertFalse(LanguageFlags.isHistoricalPoint(island))
+        for value in ["0", " false ", "否", "null", ""] {
+            let ordinary = point(["方言島": value, "歷史音": "#123456"])
+            XCTAssertFalse(LanguageFlags.isDialectIsland(ordinary))
+            XCTAssertFalse(LanguageFlags.isHistoricalPoint(ordinary))
+        }
+        let url = try XCTUnwrap(Bundle.main.resourceURL).appendingPathComponent("BundledTables/catalog.json")
+        let catalog = try JSONDecoder().decode(TableCatalog.self, from: Data(contentsOf: url))
+        let guangyun = try XCTUnwrap(catalog.tables.first { $0.name == "廣韻" })
+        XCTAssertTrue(LanguageFlags.isHistoricalPoint(guangyun))
+        XCTAssertFalse(LanguageFlags.isDialectIsland(guangyun))
+    }
+
     func testAdministrativeGroupsStopAtCountyEvenWhenCityIsMissing() throws {
         func table(_ name: String, _ metadata: [String:String]) throws -> TablePackage {
             var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(UITestFixtures.catalog.tables[0])) as? [String: Any])
