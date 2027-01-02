@@ -10,7 +10,7 @@ enum DictionaryPronunciations {
         }
     }
 
-    static func alternatives(of row: Reading) -> [Reading]? {
+    static func alternatives(of row: Reading, preserveSpellings: Bool = false) -> [Reading]? {
         let text = row.pronunciation
         guard text.unicodeScalars.contains(where: isSeparator) else { return nil }
         // In these tables slashes delimit fields for the format engine,
@@ -61,7 +61,7 @@ enum DictionaryPronunciations {
         }
         var seen = Set<String>()
         return forms.compactMap { form in
-            guard seen.insert(form).inserted else { return nil }
+            guard preserveSpellings || seen.insert(form).inserted else { return nil }
             return Reading(id: row.id, characters: row.characters, language: row.language,
                            pronunciation: form, note: row.note)
         }
@@ -78,7 +78,7 @@ enum DictionaryPronunciations {
         }
         for (i, row) in rows.enumerated() {
             if i.isMultiple(of: 512), Task.isCancelled { return [] }
-            guard let forms = alternatives(of: row) else { continue }
+            guard let forms = alternatives(of: row, preserveSpellings: !query.isEmpty) else { continue }
             if next == 0 { output.reserveCapacity(rows.count) }
             output.append(contentsOf: rows[next..<i])
             next = i + 1
@@ -96,7 +96,11 @@ enum DictionaryPronunciations {
                     }
                 }
                 let sourceIsPrefix = term.matches(row.pronunciation, prefix: true)
+                // Swift equates e.g. ã and a + combining tilde. Deduplicating
+                // before literal matching can drop the sole matching spelling.
+                var seen = Set<String>()
                 for form in matched.isEmpty ? forms : matched {
+                    guard seen.insert(form.pronunciation).inserted else { continue }
                     let isPrefix = term.matches(form.pronunciation, prefix: true)
                     if isPrefix == sourceIsPrefix { output.append(form) }
                     else if isPrefix { promoted.append(form) }

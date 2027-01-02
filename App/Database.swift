@@ -37,44 +37,61 @@ enum SearchMode: String, CaseIterable, Identifiable {
     }
 }
 
-// Keyboard g and IPA ɡ are interchangeable only in pronunciation searches.
-// Keep the stored spelling, combining marks and all other IPA symbols intact.
+// Match keyboard g and plain digits against IPA ɡ and raised digits.
+// Do not convert tone values to categories, normalize vowels or rewrite source data.
 struct PronunciationTerm {
+    static let pairs = [("ɡ", "g"), ("⁰", "0"), ("¹", "1"), ("²", "2"), ("³", "3"),
+                        ("⁴", "4"), ("⁵", "5"), ("⁶", "6"), ("⁷", "7"), ("⁸", "8"), ("⁹", "9")]
     let text: String
     private let alternate: String?
-    private let mixed: Bool
+    private let folds: [(String, String)]
 
     init(_ input: String) {
-        let plain = input.replacingOccurrences(of: "ɡ", with: "g", options: .literal)
-        let count = plain.utf8.reduce(0) { $0 + ($1 == 0x67 ? 1 : 0) }
+        var plain = input
+        var pairs = [(String, String)]()
+        for (ipa, keyboard) in Self.pairs {
+            if plain.range(of: ipa, options: .literal) != nil {
+                plain = plain.replacingOccurrences(of: ipa, with: keyboard, options: .literal)
+            }
+            if plain.range(of: keyboard, options: .literal) != nil { pairs.append((ipa, keyboard)) }
+        }
         text = plain
-        alternate = count == 1 ? plain.replacingOccurrences(of: "g", with: "ɡ", options: .literal) : nil
-        mixed = count > 1
-    }
-
-    private func comparable(_ value: String) -> String {
-        mixed ? value.replacingOccurrences(of: "ɡ", with: "g", options: .literal) : value
+        // A single occurrence only requires two literal probes. Mixed
+        // spellings use at most one replacement per distinct symbol.
+        if pairs.count == 1, let (ipa, keyboard) = pairs.first, let byte = keyboard.utf8.first,
+           plain.utf8.firstIndex(of: byte) == plain.utf8.lastIndex(of: byte) {
+            alternate = plain.replacingOccurrences(of: keyboard, with: ipa, options: .literal)
+            folds = []
+        } else {
+            alternate = nil
+            folds = pairs
+        }
     }
 
     func matches(_ value: String, prefix: Bool = false) -> Bool {
-        let bytes = comparable(value).utf8
-        func containsTerm(_ term: String) -> Bool {
-            prefix ? bytes.starts(with: term.utf8) : bytes.firstRange(of: term.utf8) != nil
+        func containsTerm(_ value: String, _ term: String) -> Bool {
+            prefix ? value.utf8.starts(with: term.utf8) : value.utf8.firstRange(of: term.utf8) != nil
         }
-        return containsTerm(text) || (alternate.map(containsTerm) ?? false)
+        if containsTerm(value, text) { return true }
+        if let alternate { return containsTerm(value, alternate) }
+        guard !folds.isEmpty else { return false }
+        let comparable = folds.reduce(value) { $0.replacingOccurrences(of: $1.0, with: $1.1, options: .literal) }
+        return containsTerm(comparable, text)
     }
 
-    // Two literal probes avoid rewriting millions of rows for a single g.
-    // Multiple g's can be mixed in one reading. Fold once instead of enumerating 2^n spellings.
-    func predicate(prefix: Bool = false, bindings: inout [String]) -> String {
+    // Only constants from pairs enter SQL. Query values remain bound.
+    static func foldedColumn(_ column: String, using pairs: [(String, String)]) -> String {
+        pairs.reduce(column) { "replace(\($0), '\($1.0)', '\($1.1)')" }
+    }
+
+    func predicate(column: String = "讀音", prefix: Bool = false, bindings: inout [String]) -> String {
         let comparison = prefix ? "= 1" : "> 0"
         bindings.append(text)
         if let alternate {
             bindings.append(alternate)
-            return "(instr(讀音, ?) \(comparison) OR instr(讀音, ?) \(comparison))"
+            return "(instr(\(column), ?) \(comparison) OR instr(\(column), ?) \(comparison))"
         }
-        let column = mixed ? "replace(讀音, 'ɡ', 'g')" : "讀音"
-        return "instr(\(column), ?) \(comparison)"
+        return "instr(\(Self.foldedColumn(column, using: folds)), ?) \(comparison)"
     }
 }
 
@@ -401,8 +418,13 @@ actor DictionaryRepository {
         let scope = languages ?? (language.isEmpty ? [] : [language])
         // Only use the language index when the schema confirms it is indexed.
         // Imported databases may declare 語言 UNINDEXED.
-        let scan = batched || mode != .character ? try connection.substringSource() : "langs"
-        let candidates = mode != .character && scan != "langs" ? languageCandidates(scope) : nil
+        // unicode61 does not index symbols such as □. Keep the exact
+        // character filter below, including when symbols and Han are mixed.
+        let literalGroup = mode == .character && terms.contains {
+            $0.rangeOfCharacter(from: .alphanumerics) == nil
+        }
+        let scan = batched || literalGroup || mode != .character ? try connection.substringSource() : "langs"
+        let candidates = (literalGroup || mode != .character) && scan != "langs" ? languageCandidates(scope) : nil
         let source = candidates == nil ? scan : "langs"
         let pronunciation = mode == .pronunciation ? PronunciationTerm(text) : nil
         let select = "SELECT rowid AS id, 字組, 語言, 讀音, 註釋 FROM " + source + " WHERE "
@@ -412,7 +434,19 @@ actor DictionaryRepository {
         }
         var sql = select + "langs MATCH ?"
         var bindings: [String]
-        if batched {
+        if literalGroup {
+            // Bound SQL work for long pasted input. readings() intersects
+            // each returned group with the term set before applying pagination.
+            if terms.count <= 8 {
+                sql = select + "(" + terms.map { _ in "instr(字組, ?) > 0" }.joined(separator: " OR ") + ")"
+                bindings = terms
+            } else {
+                // Most rows are a single scalar. Let SQLite discard those
+                // misses using one lookup set, and verify groups in Swift.
+                sql = select + "(length(字組) > 1 OR 字組 IN (SELECT value FROM json_each(?)))"
+                bindings = [String(decoding: try JSONEncoder().encode(terms), as: UTF8.self)]
+            }
+        } else if batched {
             // A long FTS5 OR chain checks every term for each hit. Bound
             // that work and merge row IDs before decoding multi-character rows.
             // For long text in one language, intersect its index before
@@ -478,7 +512,7 @@ actor DictionaryRepository {
 
     func toolLanguageRows(_ language: String) throws -> [Reading] {
         guard let connection else { throw DictionaryFailure(message: "請先在「字表」頁下載詞典") }
-        let candidates = languageCandidates([language])
+        let candidates = try connection.substringSource() == "langs" ? nil : languageCandidates([language])
         let sql = "SELECT rowid, 字組, 語言, 讀音, 註釋 FROM langs WHERE 語言 = ?" +
             (candidates == nil ? "" : " AND langs MATCH ?") + " ORDER BY rowid"
         return try connection.readings(sql, [language] + (candidates.map { [$0] } ?? []),
@@ -488,7 +522,7 @@ actor DictionaryRepository {
     func tableStatistics(_ language: String) throws -> [String: String] {
         guard let connection else { return [:] }
         if let cached = statisticsCache[language] { return cached }
-        let candidates = languageCandidates([language])
+        let candidates = try connection.substringSource() == "langs" ? nil : languageCandidates([language])
         let sql = "SELECT 字組, 讀音, 註釋 FROM langs WHERE 語言 = ?" + (candidates == nil ? "" : " AND langs MATCH ?")
         let rows = try connection.rows(sql, [language] + (candidates.map { [$0] } ?? []))
         guard !rows.isEmpty else { return [:] }

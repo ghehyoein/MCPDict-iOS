@@ -380,7 +380,12 @@ struct DialectMapView: View {
     }
     private var mapContent: some View {
         VStack(spacing: 8) {
-            if !showingPatterns, comparison == nil, result?.mode == .note { NoteVariantPicker(query: result?.query ?? "") { variant in Task { await query(queryOverride: variant, modeOverride: .note) } }.padding(.horizontal) }
+            if !showingPatterns, comparison == nil, let result, result.mode == .note {
+                NoteVariantPicker(query: result.query) { variant in
+                    let scope = submittedNames
+                    Task { await query(queryOverride: variant, modeOverride: .note, namesOverride: scope) }
+                }.padding(.horizontal)
+            }
             if let comparison {
                 Text(comparison.current + " · " + ui("\(layer.points.count) 個語言點"))
                     .font(.caption).foregroundStyle(.secondary)

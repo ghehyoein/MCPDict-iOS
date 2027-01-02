@@ -171,4 +171,52 @@ final class Search112Tests: XCTestCase {
         let repeated = try await repo.searchAllCharacters(String(repeating: "中 \n", count: 2_000), language: "")
         XCTAssertEqual(repeated.map(\.id), [1])
     }
+
+    func testUnknownHeadwordLiteralAndUnicodeLists() async throws {
+        let repo = try await fixture([
+            ["□", "甲", "a", ""], ["中 □", "甲", "b", ""],
+            ["忠", "甲", "c", "□"], ["𠀀", "乙", "d", ""], ["□", "乙", "e", ""]
+        ])
+        for input in ["□", "U+25A1"] {
+            let rows = try await repo.searchAllCharacters(input, language: "甲")
+            XCTAssertEqual(rows.map(\.characters), ["□", "□"])
+            let map = try await repo.mapSearch(input, mode: .character, names: ["甲"])
+            XCTAssertEqual(map.groups["□"]?["甲"]?.map(\.pronunciation), ["a", "b"])
+        }
+        let mixed = "中 U+25A1 u+20000 U+4E2D"
+        XCTAssertEqual(CharacterResults.characters(mixed), ["中", "□", "𠀀"])
+        let rows = try await repo.searchAllCharacters(mixed, language: "")
+        XCTAssertEqual(rows.map(\.characters), ["□", "中 □", "𠀀", "□"])
+        let page = try await repo.search(mixed, mode: .character, language: "", offset: 1, limit: 2)
+        XCTAssertEqual(page, Array(rows[1...2]))
+        XCTAssertEqual(CharacterResults.characters("U+D800 U+110000 U+0000 U+XYZ"), [])
+        let long = try await repo.searchAllCharacters("□中甲乙丙丁戊己庚辛", language: "甲")
+        XCTAssertEqual(long.map(\.characters), ["□", "中 □"])
+    }
+
+    func testRaisedDigitsAndCombiningMarksKeepOnlyMatchingForms() async throws {
+        let repo = try await fixture([
+            ["甲", "吳", "aɡe⁵⁵", ""], ["乙", "吳", "ge55", ""],
+            ["丙", "吳", "ti/ɡe5⁵", ""], ["丁", "吳", "kã1/kã1/ki2", ""]
+        ])
+        for input in ["ge55", "ɡe⁵⁵", "ɡe5⁵"] {
+            let rows = try await repo.searchAll(input, mode: .pronunciation, language: "", languages: nil)
+            XCTAssertEqual(rows.map(\.characters), ["乙", "甲", "丙"])
+            let page = try await repo.search(input, mode: .pronunciation, language: "", limit: 1)
+            XCTAssertEqual(page, Array(rows.prefix(1)))
+            let map = try await repo.mapSearch(input, mode: .pronunciation, names: ["吳"])
+            XCTAssertEqual(map.groups[""]?["吳"]?.map(\.pronunciation), ["ge55", "ɡe5⁵", "aɡe⁵⁵"])
+        }
+        for term in ["ka\u{303}1", "kã1"] {
+            let result = try await PreparedDictionarySearch.run((term, .pronunciation, "", nil),
+                tables: [], range: .all, repository: repo, previous: [])
+            XCTAssertEqual(result.rows.map { Data($0.pronunciation.utf8) }, [Data(term.utf8)])
+        }
+        let tools = try await fixture([["甲", "吳", "a", ""], ["乙", "外", "b", ""]],
+                                      layout: "字組, 語言 UNINDEXED, 讀音, 註釋")
+        let local = try await tools.toolLanguageRows("吳")
+        XCTAssertEqual(local.map(\.characters), ["甲"])
+        let stats = try await tools.tableStatistics("吳")
+        XCTAssertEqual(stats["字數"], "1")
+    }
 }

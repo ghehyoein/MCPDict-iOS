@@ -106,4 +106,29 @@ final class DictionaryCoverageTests: XCTestCase {
         XCTAssertEqual(coordinator.titles, ["∅"])
         XCTAssertEqual(coordinator.targets, [""])
     }
+
+    @MainActor func testPickerRefinesSubmittedScopeUntilExplicitSearch() async throws {
+        let url = try database()
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let model = AppModel(defaults: defaults)
+        try await model.repository.open(url)
+        model.languages = ["甲", "乙", "丙"]
+        model.selectLanguages(["甲"])
+        model.mode = .note
+        model.query = "甲註"
+        await model.search()
+        model.selectLanguages(["乙"])
+        await model.search(queryOverride: "註", modeOverride: .note)
+        XCTAssertEqual(model.resultCoverage?.names, ["甲"])
+        XCTAssertEqual(model.results.map(\.language), ["甲", "甲"])
+        XCTAssertEqual(model.query, "甲註")
+        XCTAssertEqual(model.selectedLanguageNames, ["乙"])
+        await model.search()
+        XCTAssertEqual(model.results.map(\.language), ["乙"])
+    }
 }

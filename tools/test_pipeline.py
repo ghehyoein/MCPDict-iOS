@@ -58,6 +58,15 @@ class DataContractTests(unittest.TestCase):
             rows = search(self.path, term, "pronunciation", language="吳")
             self.assertEqual([r["讀音"] for r in rows], ["ge", "ɡe", "aɡe"])
 
+    def test_mixed_codes_boxes_and_tone_digits(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("INSERT INTO langs VALUES ('□ 甲', '吳', 'ɡe⁵⁵', '原文')")
+            db.commit()
+        rows = search(self.path, "U+25A1 𰻞 U+4E2D U+D800")
+        self.assertEqual([r["字組"] for r in rows], ["中", "中", "中", "𰻞", "□"])
+        for term in ["ge55", "ɡe⁵⁵", "ge5⁵"]:
+            self.assertEqual(search(self.path, term, "pronunciation")[0]["讀音"], "ɡe⁵⁵")
+
     def test_fts_syntax_is_literal(self):
         self.assertEqual(search(self.path, 'x" OR "zhong1', mode="pronunciation"), [])
         self.assertEqual(len(search(self.path, "zhong1", mode="pronunciation")), 1)

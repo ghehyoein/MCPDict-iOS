@@ -315,12 +315,20 @@ final class AppModel: ObservableObject {
         searching = true
         defer { if token == generation { searching = false; searchTask = nil } }
         // Selecting a result variant must never overwrite the editable input.
-        let input = (queryOverride ?? query, modeOverride ?? mode, language, selectedLanguages)
-        let request = more ? (lastSearch ?? input) : input
+        // A picker action refines the submitted results. A selection still
+        // being edited must not silently become the new search scope.
+        let request: PreparedDictionarySearch.Request
+        if more, let lastSearch {
+            request = lastSearch
+        } else if let queryOverride, let lastSearch {
+            request = (queryOverride, modeOverride ?? lastSearch.1, lastSearch.2, lastSearch.3)
+        } else {
+            request = (queryOverride ?? query, modeOverride ?? mode, language, selectedLanguages)
+        }
         let characterRange = CharacterSearchRange(rawValue: UserDefaults.standard.string(forKey: CharacterSearchRange.preferenceKey) ?? "") ?? .all
         let previous = more ? results : []
         let tables = installed?.tables ?? []
-        let allLanguages = more ? resultCoverage?.names : (languages.isEmpty ? nil : languages)
+        let allLanguages = more || queryOverride != nil ? resultCoverage?.names : (languages.isEmpty ? nil : languages)
         let rankKey = RankKey(revision: tableRevision, kind: languageSelection.kind, grouping: languageSelection.grouping,
                               schemes: languageSelection.kind == .custom ? languageSelection.custom : nil)
         let cachedRanks = rankCache?.0 == rankKey ? rankCache?.1 : nil
@@ -852,7 +860,8 @@ struct SearchView: View {
             .toolbarColorScheme(resultHeaderPinned ? appearanceScheme : nil, for: .navigationBar)
             .onChange(of: showingGrid) { _, active in if !active { filteredGrid = nil } }
             .onChange(of: characterRange) { _, _ in
-                if !model.resultQuery.isEmpty { Task { await model.search(queryOverride: model.resultQuery, modeOverride: model.resultMode) } }
+                guard !model.resultQuery.isEmpty, model.resultMode != .note else { return }
+                Task { await model.search(queryOverride: model.resultQuery, modeOverride: model.resultMode) }
             }
             .navigationTitle(ui("漢字音典"))
             .toolbar { ToolbarItem(placement: .topBarTrailing) {

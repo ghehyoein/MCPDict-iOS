@@ -36,12 +36,19 @@ enum CharacterResults {
         characters(input, key: { $0 })
     }
     static func characters<Key: Hashable>(_ input: String, key: (String) -> Key) -> [String] {
-        var value = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.prefix(2).uppercased() == "U+", let code = UInt32(value.dropFirst(2), radix: 16), let scalar = UnicodeScalar(code) { value = String(scalar) }
         var seen = Set<Key>(), terms = [String]()
-        for character in value where !character.isWhitespace && character != "\0" {
-            let term = String(character)
-            if seen.insert(key(term)).inserted { terms.append(term) }
+        for token in input.split(whereSeparator: { $0.isWhitespace }) {
+            var value = String(token)
+            if token.prefix(2).uppercased() == "U+" {
+                let hex = token.dropFirst(2)
+                guard !hex.isEmpty, hex.allSatisfy({ $0.isHexDigit }),
+                      let code = UInt32(hex, radix: 16), let scalar = UnicodeScalar(code) else { continue }
+                value = String(scalar)
+            }
+            for character in value where !character.isWhitespace && character != "\0" {
+                let term = String(character)
+                if seen.insert(key(term)).inserted { terms.append(term) }
+            }
         }
         return terms
     }

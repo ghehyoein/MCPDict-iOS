@@ -426,6 +426,7 @@ actor WordStore {
 
     private func lookup(_ query: WordQuery, offset: Int, limit: Int, includeMapNotes: Bool,
                         afterID: Int64?, export: ((WordEntry) -> Void)? = nil) throws -> WordMatches {
+        guard !query.text.utf8.contains(0), query.exact?.utf8.contains(0) != true else { return WordMatches() }
         let db = try database()
         db.enableCancellation()
         var matches = WordMatches()
@@ -478,9 +479,23 @@ actor WordStore {
             clauses.append("head=?")
             args.append(exact)
         }
-        for part in query.text.split(whereSeparator: { $0.isWhitespace }) {
-            clauses.append("instr(searchable,?)>0")
-            args.append(normalized(String(part)))
+        // The merged search field includes IPA in spellings and definitions
+        // as well as the IPA column. Keep existing downloads searchable as-is.
+        var seen = Set<Data>()
+        let parts = query.text.split(whereSeparator: { $0.isWhitespace })
+            .map { normalized(String($0)) }.filter { seen.insert(Data($0.utf8)).inserted }
+        if parts.count <= 32 {
+            for part in parts {
+                clauses.append(PronunciationTerm(part).predicate(column: "searchable", bindings: &args))
+            }
+        } else {
+            // Bound expression depth and variable count, including the
+            // duplicated filters for single and overlapping archives.
+            let terms = parts.map { PronunciationTerm($0).text }
+            let pairs = PronunciationTerm.pairs.filter { _, plain in terms.contains { $0.contains(plain) } }
+            let column = PronunciationTerm.foldedColumn("searchable", using: pairs)
+            clauses.append("NOT EXISTS (SELECT 1 FROM json_each(?) term WHERE instr(\(column),term.value)=0)")
+            args.append(String(decoding: try JSONEncoder().encode(terms), as: UTF8.self))
         }
         // Only overlapping archives need a grouping sort. Start with the small
         // selection so SQLite can seek each archive via word_source.
