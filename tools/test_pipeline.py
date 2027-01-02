@@ -58,6 +58,19 @@ class DataContractTests(unittest.TestCase):
             rows = search(self.path, term, "pronunciation", language="吳")
             self.assertEqual([r["讀音"] for r in rows], ["ge", "ɡe", "aɡe"])
 
+    def test_historical_annotations_and_canonical_accents(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.executemany("INSERT INTO langs VALUES (?, ?, ?, ?)", [
+                ("手", "鄭張上古", "hljuʔ〚書九{切}手{聲}幽2〛", "手足"),
+                ("甲", "西儒耳目資", "ma\u0306", "異讀"),
+                ("乙", "白－沙上古", "mə．rˤək (dialect)", ""),
+            ])
+            db.commit()
+        self.assertEqual(search(self.path, "幽2 足", "note")[0]["字組"], "手")
+        self.assertEqual(search(self.path, "dialect", "note")[0]["字組"], "乙")
+        self.assertEqual(search(self.path, "hljuʔ", "note"), [])
+        self.assertEqual(search(self.path, "mă", "pronunciation")[0]["字組"], "甲")
+
     def test_mixed_codes_boxes_and_tone_digits(self):
         with closing(sqlite3.connect(self.path)) as db:
             db.execute("INSERT INTO langs VALUES ('□ 甲', '吳', 'ɡe⁵⁵', '原文')")

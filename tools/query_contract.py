@@ -2,10 +2,16 @@
 """Reference query helpers for automated data contract tests. No application entry point."""
 from contextlib import closing
 from pathlib import Path
-import json
+import unicodedata
 from data_pipeline import readonly
 
 PRONUNCIATION_KEYS = str.maketrans("ɡ⁰¹²³⁴⁵⁶⁷⁸⁹", "g0123456789")
+
+
+def spellings(term):
+    if any(0xF900 <= ord(c) <= 0xFAFF or 0x2F800 <= ord(c) <= 0x2FA1F for c in term):
+        return {term}
+    return {term, unicodedata.normalize("NFC", term), unicodedata.normalize("NFD", term)}
 
 
 def characters(text: str) -> set[str]:
@@ -29,12 +35,29 @@ def search(database: Path, text: str, mode="character", language="", offset=0):
         return []
     sql = "SELECT rowid AS id, 字組, 語言, 讀音, 註釋 FROM langs WHERE "
     if mode == "note":
-        sql += "NOT EXISTS (SELECT 1 FROM json_each(?) WHERE instr(coalesce(註釋, ''), value) = 0)"
-        parameters = [json.dumps(text.split())]
+        terms = [spellings(part) for part in text.split()]
+
+        def matches_note(note, language, reading):
+            inline = ""
+            if reading.endswith("〛") and "〚" in reading:
+                inline = reading[reading.index("〚"):]
+            elif language == "白－沙上古" and " (" in reading:
+                inline = reading[reading.index(" (") + 1:]
+            return all(any(form in (note or "") or form in inline for form in term) for term in terms)
+
+        sql += "matches_note(註釋, 語言, 讀音)"
+        parameters = []
     elif mode == "pronunciation":
-        text = text.translate(PRONUNCIATION_KEYS)
-        sql += "instr(pronunciation_key(讀音), ?) > 0"
-        parameters = [text]
+        variants = spellings(text.translate(PRONUNCIATION_KEYS))
+
+        def position(reading):
+            value = reading.translate(PRONUNCIATION_KEYS)
+            if value.startswith(tuple(variants)):
+                return 1
+            return 2 if any(form in value for form in variants) else 0
+
+        sql += "position_of_reading(讀音) > 0"
+        parameters = []
     elif mode == "character":
         requested = characters(text)
         sql += "has_character(字組)"
@@ -46,8 +69,7 @@ def search(database: Path, text: str, mode="character", language="", offset=0):
         parameters.append(language)
     sql += " ORDER BY "
     if mode == "pronunciation":
-        sql += "(instr(pronunciation_key(讀音), ?) = 1) DESC, "
-        parameters.append(text)
+        sql += "position_of_reading(讀音), "
     sql += "rowid LIMIT 100 OFFSET ?"
     parameters.append(max(0, offset))
     with closing(readonly(database)) as db:
@@ -55,7 +77,9 @@ def search(database: Path, text: str, mode="character", language="", offset=0):
         if mode == "character":
             db.create_function("has_character", 1, lambda group: not requested.isdisjoint(group.split()))
         elif mode == "pronunciation":
-            db.create_function("pronunciation_key", 1, lambda value: value.translate(PRONUNCIATION_KEYS))
+            db.create_function("position_of_reading", 1, position)
+        elif mode == "note":
+            db.create_function("matches_note", 3, matches_note)
         cursor = db.execute(sql, parameters)
         columns = [item[0] for item in cursor.description]
         rows = [dict(zip(columns, row)) for row in cursor]

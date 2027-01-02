@@ -129,8 +129,8 @@ enum ToneDisplay {
         return input.map { c in c.wholeNumberValue.flatMap { (1...5).contains($0) ? String(levels[$0-1]) : nil } ?? String(c) }.joined()
     }
     // Only recognized tone tokens are changed. Unknown readings remain verbatim.
-    static func parts(_ raw: String, table: TablePackage?, style: String, pitchStyle: String) -> [Part] {
-        ReadingFormatEngine.shared.parts(raw, table: table, style: style, pitch: pitchStyle) ?? rawParts(raw, table: table, style: style, pitchStyle: pitchStyle)
+    static func parts(_ raw: String, table: TablePackage?, style: String, pitchStyle: String, matching query: String? = nil) -> [Part] {
+        ReadingFormatEngine.shared.parts(raw, table: table, style: style, pitch: pitchStyle, matching: query) ?? rawParts(raw, table: table, style: style, pitchStyle: pitchStyle)
     }
     static func rawParts(_ raw: String, table: TablePackage?, style: String, pitchStyle: String) -> [Part] {
         let map = mapping(table)
@@ -173,6 +173,7 @@ struct PronunciationView: View {
     var scrollable = true
     var wrapReadings = false
     var showsPlayback = false
+    var matching: String? = nil
     @Environment(\.ipaPlaybackEnabled) private var ipaPlaybackEnabled
     @AppStorage(ReadingFormatPreferences.key) private var formats = ""
     @AppStorage("toneStyle") private var style = "baSheng"
@@ -197,7 +198,7 @@ struct PronunciationView: View {
     }
     private func content(for raw: String) -> some View {
         let _ = formats
-        let parts = ToneDisplay.parts(raw, table: table, style: style, pitchStyle: pitch)
+        let parts = ToneDisplay.parts(raw, table: table, style: style, pitchStyle: pitch, matching: matching)
         return HStack(spacing: 3) {
             if showsPlayback && ipaPlaybackEnabled && parts.contains(where: { $0.spokenForm != nil }) {
                 // Keep a distinct playback target for each displayed reconstruction.

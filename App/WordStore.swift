@@ -494,8 +494,11 @@ actor WordStore {
             let terms = parts.map { PronunciationTerm($0).text }
             let pairs = PronunciationTerm.pairs.filter { _, plain in terms.contains { $0.contains(plain) } }
             let column = PronunciationTerm.foldedColumn("searchable", using: pairs)
-            clauses.append("NOT EXISTS (SELECT 1 FROM json_each(?) term WHERE instr(\(column),term.value)=0)")
-            args.append(String(decoding: try JSONEncoder().encode(terms), as: UTF8.self))
+            clauses.append("""
+                NOT EXISTS (SELECT 1 FROM json_each(?) part WHERE NOT EXISTS (
+                    SELECT 1 FROM json_each(part.value) term WHERE instr(\(column),term.value)>0))
+                """)
+            args.append(String(decoding: try JSONEncoder().encode(terms.map(SearchSpellings.forms)), as: UTF8.self))
         }
         // Only overlapping archives need a grouping sort. Start with the small
         // selection so SQLite can seek each archive via word_source.

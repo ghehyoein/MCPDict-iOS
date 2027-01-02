@@ -37,13 +37,31 @@ enum SearchMode: String, CaseIterable, Identifiable {
     }
 }
 
+// SQLite instr compares bytes. Keep literal matches and probe the NFC/NFD
+// spellings of accented letters, without folding compatibility ideographs.
+enum SearchSpellings {
+    static func forms(_ text: String) -> [String] {
+        guard !text.utf8.allSatisfy({ $0 < 128 }) else { return [text] }
+        var forms = [text]
+        for normalized in [text.precomposedStringWithCanonicalMapping, text.decomposedStringWithCanonicalMapping] {
+            guard !forms.contains(where: { $0.utf8.elementsEqual(normalized.utf8) }) else { continue }
+            // Canonical decomposition also maps some CJK glyphs to other code points.
+            if text.unicodeScalars.contains(where: {
+                (0xF900...0xFAFF).contains($0.value) || (0x2F800...0x2FA1F).contains($0.value)
+            }) { break }
+            forms.append(normalized)
+        }
+        return forms
+    }
+}
+
 // Match keyboard g and plain digits against IPA ɡ and raised digits.
-// Do not convert tone values to categories, normalize vowels or rewrite source data.
+// Preserve vowel distinctions, combining marks, tone values and source data.
 struct PronunciationTerm {
     static let pairs = [("ɡ", "g"), ("⁰", "0"), ("¹", "1"), ("²", "2"), ("³", "3"),
                         ("⁴", "4"), ("⁵", "5"), ("⁶", "6"), ("⁷", "7"), ("⁸", "8"), ("⁹", "9")]
     let text: String
-    private let alternate: String?
+    private let spellings: [String]
     private let folds: [(String, String)]
 
     init(_ input: String) {
@@ -60,10 +78,11 @@ struct PronunciationTerm {
         // spellings use at most one replacement per distinct symbol.
         if pairs.count == 1, let (ipa, keyboard) = pairs.first, let byte = keyboard.utf8.first,
            plain.utf8.firstIndex(of: byte) == plain.utf8.lastIndex(of: byte) {
-            alternate = plain.replacingOccurrences(of: keyboard, with: ipa, options: .literal)
+            let alternate = plain.replacingOccurrences(of: keyboard, with: ipa, options: .literal)
+            spellings = SearchSpellings.forms(plain) + SearchSpellings.forms(alternate)
             folds = []
         } else {
-            alternate = nil
+            spellings = SearchSpellings.forms(plain)
             folds = pairs
         }
     }
@@ -73,10 +92,9 @@ struct PronunciationTerm {
             prefix ? value.utf8.starts(with: term.utf8) : value.utf8.firstRange(of: term.utf8) != nil
         }
         if containsTerm(value, text) { return true }
-        if let alternate { return containsTerm(value, alternate) }
-        guard !folds.isEmpty else { return false }
+        if folds.isEmpty { return spellings.dropFirst().contains { containsTerm(value, $0) } }
         let comparable = folds.reduce(value) { $0.replacingOccurrences(of: $1.0, with: $1.1, options: .literal) }
-        return containsTerm(comparable, text)
+        return spellings.contains { containsTerm(comparable, $0) }
     }
 
     // Only constants from pairs enter SQL. Query values remain bound.
@@ -86,12 +104,9 @@ struct PronunciationTerm {
 
     func predicate(column: String = "讀音", prefix: Bool = false, bindings: inout [String]) -> String {
         let comparison = prefix ? "= 1" : "> 0"
-        bindings.append(text)
-        if let alternate {
-            bindings.append(alternate)
-            return "(instr(\(column), ?) \(comparison) OR instr(\(column), ?) \(comparison))"
-        }
-        return "instr(\(Self.foldedColumn(column, using: folds)), ?) \(comparison)"
+        bindings += spellings
+        let field = Self.foldedColumn(column, using: folds)
+        return "(" + spellings.map { _ in "instr(\(field), ?) \(comparison)" }.joined(separator: " OR ") + ")"
     }
 }
 
@@ -470,14 +485,33 @@ actor DictionaryRepository {
             }
             sql = select + "(" + predicates.joined(separator: " OR ") + ")"
         } else if mode == .note {
-            // unicode61 treats unbroken Han text as a token. Search each
-            // literal fragment anywhere in the original note, in any order.
-            let fragments = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            // Some historical tables keep editorial annotations at the end
+            // of the reading. Never scan the IPA itself as if it were a note.
+            let inline = """
+                CASE WHEN instr(讀音, '〚') > 0 AND substr(讀音, -1) = '〛'
+                     THEN substr(讀音, instr(讀音, '〚'))
+                     WHEN 語言 = '白－沙上古' AND instr(讀音, ' (') > 0
+                     THEN substr(讀音, instr(讀音, ' (') + 1)
+                     ELSE '' END
+                """
+            let fragments = text.split(whereSeparator: { $0.isWhitespace }).map { SearchSpellings.forms(String($0)) }
             if fragments.count <= 64 {
-                sql = select + fragments.map { _ in "instr(註釋, ?) > 0" }.joined(separator: " AND ")
-                bindings = fragments
+                bindings = []
+                let conditions = fragments.map { forms in
+                    let probes = forms.map { form in
+                        bindings.append(form)
+                        let parameter = "?\(bindings.count)"
+                        return "instr(註釋, \(parameter)) > 0 OR instr(\(inline), \(parameter)) > 0"
+                    }
+                    return "(" + probes.joined(separator: " OR ") + ")"
+                }
+                sql = select + conditions.joined(separator: " AND ")
             } else {
-                sql = select + "NOT EXISTS (SELECT 1 FROM json_each(?) term WHERE instr(coalesce(註釋, ''), term.value) = 0)"
+                sql = select + """
+                    NOT EXISTS (SELECT 1 FROM json_each(?) part WHERE NOT EXISTS (
+                        SELECT 1 FROM json_each(part.value) term
+                        WHERE instr(註釋, term.value) > 0 OR instr(\(inline), term.value) > 0))
+                    """
                 bindings = [String(decoding: try JSONEncoder().encode(fragments), as: UTF8.self)]
             }
         } else {

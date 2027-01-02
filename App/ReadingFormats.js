@@ -82,6 +82,7 @@ function formatOne(s,key,system){
 function readingFormat(raw,key,selected){
   const spec=FORMAT_DATA.specs.find(x=>x.id===key);if(!spec)return null;
   const choices=spec.options.filter(x=>selected.includes(x.id));
+  if(key==='zyyy_display' && raw.startsWith('**') && raw.endsWith('**')) raw=raw.slice(2,-2);
   if(spec.multiple){
     // Composite upstream records carry precomputed reconstructions separated by '/'.
     const brace=raw.indexOf('{'),body=brace<0?raw:raw.slice(0,brace),suffix=brace<0?'':raw.slice(brace);
@@ -129,8 +130,10 @@ function canonicalInput(text, key) {
   const input = text.normalize('NFC').toLowerCase();
   if (key === 'baxter-sagart') {
     const fullwidth = {'.':'．','-':'－','(':'（',')':'）','[':'［',']':'］','<':'〈','>':'〉'};
-    return input.replace(/[*~]/g, '').replace(/[.()[\]<>-]/g, ch => fullwidth[ch])
-      .replace(/ .*$/, '').replace(/（[^（）]*）$/, '');
+    // C, N and S are distinct reconstruction symbols. Only a space
+    // followed by an editorial parenthesis marks the end of the form.
+    return text.normalize('NFC').replace(/ +\(.*$/, '').replace(/^[*~]+/, '')
+      .replace(/[.()[\]<>-]/g, ch => fullwidth[ch]);
   }
   if (key === 'mandarin_display') {
     if (/[ㄅ-ㄩ]/.test(input)) {

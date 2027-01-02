@@ -39,7 +39,8 @@ final class WordPaginationTests: XCTestCase {
         try await store.replace(table, rows: [
             ["牙头齿", "ɡe⁵⁵⁻¹¹ tʰau⁵⁵⁻¹¹ kʰi⁵²", "槽牙", ""],
             ["八哥", "pa⁵⁵ kə⁰", "鳥", "bā •ɡe"],
-            ["牙", "ge5⁵", long, ""]
+            ["牙", "ge5⁵", long, ""],
+            ["馬", "ma\u{306}", long, ""]
         ])
         let reopened = WordStore(url: url)
         for term in ["ge", "ɡe"] {
@@ -56,6 +57,13 @@ final class WordPaginationTests: XCTestCase {
             XCTAssertEqual(result.total, 2)
             let data = try await reopened.exportWords(query)
             XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("ɡe⁵⁵⁻¹¹"))
+        }
+        for input in ["mă", long + " mă"] {
+            let query = WordQuery(text: input)
+            let page = try await reopened.search(query)
+            let map = try await reopened.search(query, limit: 0, includeMapNotes: true)
+            XCTAssertEqual(page.entries.map(\.head), ["馬"])
+            XCTAssertEqual(page.counts, map.counts)
         }
         let many = try await reopened.search(WordQuery(text: long + " ge55"))
         XCTAssertEqual(many.entries.map(\.head), ["牙"])

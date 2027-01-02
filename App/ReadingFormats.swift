@@ -46,12 +46,25 @@ final class ReadingFormatEngine {
         default: return nil
         }
     }
-    func parts(_ raw: String, table: TablePackage?, style: String, pitch: String, preferences: ReadingFormatPreferences? = nil) -> [ToneDisplay.Part]? {
+    func parts(_ raw: String, table: TablePackage?, style: String, pitch: String, preferences: ReadingFormatPreferences? = nil, matching query: String? = nil) -> [ToneDisplay.Part]? {
         guard let table, let key = Self.key(for: table.name), let spec = specs.first(where: { $0.id == key }) else { return nil }
         let settings = preferences ?? .load(UserDefaults.standard.string(forKey: ReadingFormatPreferences.key) ?? "")
+        var choices = settings.selected(spec)
+        // Do not leave a hit invisible when only a non-selected transcription
+        // matched. This local list never changes the saved reading preferences.
+        if spec.multiple, let input = query?.trimmingCharacters(in: .whitespacesAndNewlines), !input.isEmpty {
+            let fields = raw.split(separator: "/", omittingEmptySubsequences: false)
+            if fields.count == spec.options.count {
+                let term = PronunciationTerm(input)
+                let hits = zip(spec.options, fields).compactMap { option, field in
+                    term.matches(String(field)) ? option.id : nil
+                }
+                if !hits.contains(where: choices.contains) { choices += hits }
+            }
+        }
         lock.lock(); defer { lock.unlock() }
         context?.exception = nil
-        guard let segments = context?.objectForKeyedSubscript("readingFormat")?.call(withArguments: [raw, key, settings.selected(spec)])?.toArray() as? [[String: Any]], context?.exception == nil else { return nil }
+        guard let segments = context?.objectForKeyedSubscript("readingFormat")?.call(withArguments: [raw, key, choices])?.toArray() as? [[String: Any]], context?.exception == nil else { return nil }
         var result = [ToneDisplay.Part]()
         for segment in segments {
             guard let text = segment["text"] as? String else { continue }

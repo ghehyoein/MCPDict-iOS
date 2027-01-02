@@ -229,7 +229,8 @@ struct DictionaryResultTable: View {
                 HStack(alignment: .top) {
                     DictionaryReadingActions(reading: reading, cellCharacter: character)
                     FavoriteButton(reading: reading)
-                    PronunciationView(raw: reading.pronunciation, table: model.table(named: language), wrapReadings: true, showsPlayback: true)
+                    PronunciationView(raw: reading.pronunciation, table: model.table(named: language), wrapReadings: true, showsPlayback: true,
+                                      matching: model.resultMode == .pronunciation ? model.resultQuery : nil)
                 }
                 if !reading.displayNote.isEmpty { SystemText(reading.displayNote, color: .secondaryLabel)
                         .fixedSize(horizontal: false, vertical: true) }

@@ -10,6 +10,24 @@ enum DictionaryPronunciations {
         }
     }
 
+    // The annotation belongs to the headword, not to the syllable.
+    // Keep it in the reading for display, copying and saved items.
+    static func homophoneKey(_ raw: String, language: String) -> String {
+        var key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.hasSuffix("〛"), let annotation = key.firstIndex(of: "〚") {
+            key = String(key[..<annotation])
+        } else if language == "白－沙上古", let annotation = key.range(of: " (") {
+            key = String(key[..<annotation.lowerBound])
+        } else if language == "廣韻" {
+            let fields = key.split(separator: "/", omittingEmptySubsequences: false)
+            if fields.count == 24 { key = fields.prefix(18).joined(separator: "/") }
+        }
+        if key.count > 4 && key.hasPrefix("**") && key.hasSuffix("**") {
+            key = String(key.dropFirst(2).dropLast(2))
+        }
+        return key.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func alternatives(of row: Reading, preserveSpellings: Bool = false) -> [Reading]? {
         let text = row.pronunciation
         guard text.unicodeScalars.contains(where: isSeparator) else { return nil }
@@ -96,11 +114,20 @@ enum DictionaryPronunciations {
                     }
                 }
                 let sourceIsPrefix = term.matches(row.pronunciation, prefix: true)
-                // Swift equates e.g. ã and a + combining tilde. Deduplicating
-                // before literal matching can drop the sole matching spelling.
-                var seen = Set<String>()
+                // Prefer a literal spelling when the same syllable occurs
+                // twice in NFC/NFD. Keep other distinct forms in source order.
+                var unique = [Reading](), positions = [String: Int]()
                 for form in matched.isEmpty ? forms : matched {
-                    guard seen.insert(form.pronunciation).inserted else { continue }
+                    if let position = positions[form.pronunciation] {
+                        if form.pronunciation.utf8.firstRange(of: query.utf8) != nil {
+                            unique[position] = form
+                        }
+                    } else {
+                        positions[form.pronunciation] = unique.count
+                        unique.append(form)
+                    }
+                }
+                for form in unique {
                     let isPrefix = term.matches(form.pronunciation, prefix: true)
                     if isPrefix == sourceIsPrefix { output.append(form) }
                     else if isPrefix { promoted.append(form) }

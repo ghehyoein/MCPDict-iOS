@@ -328,7 +328,8 @@ struct PhoneticRow: View {
                 }.buttonStyle(.borderless)
                 VStack(alignment: .leading) {
                     if model.resultMode == .pronunciation { SystemText(reading.characters) }
-                    PronunciationView(raw: reading.pronunciation, table: table, wrapReadings: true, showsPlayback: true)
+                    PronunciationView(raw: reading.pronunciation, table: table, wrapReadings: true, showsPlayback: true,
+                                      matching: model.resultMode == .pronunciation ? model.resultQuery : nil)
                     if !reading.displayNote.isEmpty { SystemText(reading.displayNote, color: .secondaryLabel) }
                 }
                 Spacer()

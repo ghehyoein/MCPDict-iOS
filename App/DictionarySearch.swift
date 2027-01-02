@@ -73,7 +73,7 @@ struct PreparedDictionarySearch {
     static func run(_ request: Request, tables: [TablePackage], range: CharacterSearchRange,
                     repository: DictionaryRepository, previous: [Reading], cachedRanks: [String: Int]? = nil,
                     allLanguages: [String]? = nil, grouping: TableGrouping = .atlas,
-                    schemes: CustomLanguageSchemes? = nil) async throws -> Self {
+                    schemes: CustomLanguageSchemes? = nil, homophonesOnly: Bool = false) async throws -> Self {
         let (input, mode, language, selection) = request
         try Task.checkCancellation()
         var choices = [String]()
@@ -98,7 +98,15 @@ struct PreparedDictionarySearch {
         }
         try Task.checkCancellation()
         let ranks = cachedRanks ?? ResultOrdering.ranks(tables, grouping: grouping, schemes: schemes)
-        let readings = DictionaryPronunciations.expanded(matches, pronunciationQuery: mode == .pronunciation ? input : nil)
+        var readings = DictionaryPronunciations.expanded(matches, pronunciationQuery: mode == .pronunciation ? input : nil)
+        if homophonesOnly && mode == .pronunciation {
+            let target = PronunciationTerm(input).text
+            readings = try readings.filter { row in
+                try Task.checkCancellation()
+                let key = DictionaryPronunciations.homophoneKey(row.pronunciation, language: row.language)
+                return key == input || PronunciationTerm(key).text == target
+            }
+        }
         let sorted = ResultOrdering.sorted(readings, ranks: ranks)
         let rows = previous.isEmpty ? sorted : previous + sorted
         try Task.checkCancellation()

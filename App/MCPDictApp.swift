@@ -135,6 +135,7 @@ final class AppModel: ObservableObject {
     @Published var updating = false
     @Published var searching = false
     @Published var hasMore = false
+    private var lastSearchWasHomophone = false
     private var lastSearch: (String, SearchMode, String, [String]?)?
     func readingsForCopy(_ characters: [String], language: String?, submittedNames: Set<String>? = nil) async throws -> [Reading] {
         // Map results keep their own submitted scope even after the shared selector changes.
@@ -309,7 +310,8 @@ final class AppModel: ObservableObject {
             }
         } catch { self.error = error.localizedDescription }
     }
-    func search(more: Bool = false, queryOverride: String? = nil, modeOverride: SearchMode? = nil) async {
+    func search(more: Bool = false, queryOverride: String? = nil, modeOverride: SearchMode? = nil,
+                homophonesOnly: Bool = false) async {
         generation += 1
         let token = generation
         searching = true
@@ -326,6 +328,7 @@ final class AppModel: ObservableObject {
             request = (queryOverride ?? query, modeOverride ?? mode, language, selectedLanguages)
         }
         let characterRange = CharacterSearchRange(rawValue: UserDefaults.standard.string(forKey: CharacterSearchRange.preferenceKey) ?? "") ?? .all
+        let exact = request.1 == .pronunciation && ((more || queryOverride != nil) ? lastSearchWasHomophone : homophonesOnly)
         let previous = more ? results : []
         let tables = installed?.tables ?? []
         let allLanguages = more || queryOverride != nil ? resultCoverage?.names : (languages.isEmpty ? nil : languages)
@@ -335,7 +338,8 @@ final class AppModel: ObservableObject {
         let task = Task.detached(priority: .userInitiated) { [repository] in
             try await PreparedDictionarySearch.run(request, tables: tables, range: characterRange,
                                                    repository: repository, previous: previous, cachedRanks: cachedRanks,
-                                                   allLanguages: allLanguages, grouping: rankKey.grouping, schemes: rankKey.schemes)
+                                                   allLanguages: allLanguages, grouping: rankKey.grouping, schemes: rankKey.schemes,
+                                                   homophonesOnly: exact)
         }
         searchTask = task
         do {
@@ -350,6 +354,7 @@ final class AppModel: ObservableObject {
             completeCharacterIndex = request.1 != .pronunciation
             homophoneCache = prepared.homophones
             lastSearch = request
+            lastSearchWasHomophone = exact
             resultMode = request.1; resultQuery = prepared.coverage == nil ? "" : request.0
             resultCharacters = prepared.characters
             selectedResultCharacter = (request.1 == .character ? prepared.characters.first { prepared.groups[$0] != nil } : nil) ?? resultCharacters.first ?? ""

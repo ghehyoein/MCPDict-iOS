@@ -40,6 +40,23 @@ final class ReadingFormatTests: XCTestCase {
         XCTAssertEqual(selected.compactMap(\.spokenForm), ["b1", "e1"])
         XCTAssertEqual(selected.map(\.base).joined(), "b(寧繼福) e(unt) ")
     }
+    func testHiddenReconstructionIsShownOnlyForTheMatchingQuery() throws {
+        var prefs = ReadingFormatPreferences()
+        prefs.values["zyyy_display"] = ["1"]
+        let raw = "**tʃʰau3/tʂʰau3/tʂʰow3/tʂʰwaw3/tʂʰwaw3**"
+        func forms(_ input: String?) throws -> [String] {
+            let parts = try XCTUnwrap(ReadingFormatEngine.shared.parts(raw, table: table("中原音韻"),
+                style: "hidden", pitch: "hidden", preferences: prefs, matching: input))
+            return parts.compactMap(\.spokenForm)
+        }
+        XCTAssertEqual(try forms("tʂʰow"), ["tʂʰau3", "tʂʰow3"])
+        XCTAssertEqual(try forms("tʂʰ"), ["tʂʰau3"])
+        XCTAssertEqual(try forms(nil), ["tʂʰau3"])
+        XCTAssertEqual(ReadingMarkers.keys(raw), [])
+        XCTAssertEqual(ReadingMarkers.keys("**itu** ta1*"), ["俗字"])
+        XCTAssertEqual(ReadingMarkers.keys("mə．rˤək (with *s- prefix)"), [])
+    }
+
     func testLongTextPreservesPunctuationAndIndependentOccurrences() {
         let rows = [Reading(id: 1, characters: "中", language: "例", pronunciation: "a1", note: ""), Reading(id: 2, characters: "中", language: "例", pronunciation: "b2", note: ""), Reading(id: 3, characters: "衆", language: "例", pronunciation: "c3", note: "")]
         var result = LongTextAnnotation.build("中，中\n众!", rows: rows, variants: { $0 == "众" ? ["众", "衆"] : [$0] })

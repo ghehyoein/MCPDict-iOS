@@ -64,7 +64,7 @@ final class Search112Tests: XCTestCase {
         XCTAssertEqual(prepared.groups["A"]?.map(\.language), ["乙", "丙"])
     }
 
-    func testSplitIPAAlternativesMatchTheOriginalSQLiteSubstring() async throws {
+    func testSplitIPAMatchesCanonicalSpellingsWithoutDroppingDiacritics() async throws {
         let repo = try await fixture([
             ["甲", "乙", "ka\u{303}1/ki2", ""],
             ["乙", "乙", "ku2/a\u{303}3", ""],
@@ -73,12 +73,60 @@ final class Search112Tests: XCTestCase {
         for (input, expected) in [
             ("a", ["a\u{303}3", "ka\u{303}1", "ka\u{303}4"]),
             ("\u{303}", ["ka\u{303}1", "a\u{303}3", "ka\u{303}4"]),
-            ("ã", ["kã5"])
+            ("ã", ["a\u{303}3", "ka\u{303}1", "ka\u{303}4", "kã5"]),
+            ("a\u{303}", ["a\u{303}3", "ka\u{303}1", "ka\u{303}4", "kã5"])
         ] {
             let result = try await PreparedDictionarySearch.run((input, .pronunciation, "", nil),
                 tables: [], range: .all, repository: repo, previous: [])
             XCTAssertEqual(result.rows.map(\.pronunciation), expected)
         }
+    }
+
+    func testHistoricalNotesInReadingAndCommentAreSearchableTogether() async throws {
+        let name = "鄭張上古"
+        let repo = try await fixture([
+            ["手", name, "hljuʔ〚書九{切}手{聲}幽2〛", "手足"],
+            ["守", name, "hljuʔ〚書九{切}守{聲}幽2〛", ""],
+            ["來", "白－沙上古", "mə．rˤək (dialect)", "來到"],
+            ["甲", "其他", "a (dialect)", "ma\u{306}"],
+            ["乙", "其他", "hljuʔ", "幽2"]
+        ])
+        for input in ["手足 書九", "幽2 足", Array(repeating: "手足 幽2", count: 33).joined(separator: " ")] {
+            let result = try await PreparedDictionarySearch.run((input, .note, "", [name]),
+                tables: [], range: .all, repository: repo, previous: [])
+            XCTAssertEqual(result.rows.map(\.characters), ["手"])
+            let map = try await repo.mapSearch(input, mode: .note, names: [name])
+            XCTAssertEqual(map.choices, ["手"])
+            XCTAssertEqual(map.groups["手"]?[name]?.first?.note, "手足")
+        }
+        for (offset, character) in ["手", "守"].enumerated() {
+            let page = try await repo.search("書九", mode: .note, language: name, offset: offset, limit: 1)
+            XCTAssertEqual(page.map(\.characters), [character])
+        }
+        for (term, expected) in [("dialect", ["來"]), ("mă", ["甲"]), ("hljuʔ", [])] {
+            let rows = try await repo.search(term, mode: .note, language: "")
+            XCTAssertEqual(rows.map(\.characters), expected)
+        }
+    }
+
+    func testHistoricalReverseLookupSkipsSharedAnnotationButNotToneOrOtherSyllables() async throws {
+        let name = "鄭張上古"
+        let repo = try await fixture([
+            ["事", name, "zrɯs/zrɯʔ〚鉏吏{切}史{聲}之〛", "原注"],
+            ["甲", name, "azrɯs", ""], ["乙", name, "zrɯs〚別注〛", ""],
+            ["乞", "白－沙上古", "C．qʰət", ""], ["丙", "其他", "C．qʰət", ""]
+        ])
+        let key = DictionaryPronunciations.homophoneKey("zrɯs〚鉏吏{切}史{聲}之〛", language: name)
+        XCTAssertEqual(key, "zrɯs")
+        let exact = try await PreparedDictionarySearch.run((key, .pronunciation, "", [name]),
+            tables: [], range: .all, repository: repo, previous: [], homophonesOnly: true)
+        XCTAssertEqual(exact.rows.map(\.characters), ["事", "乙"])
+        XCTAssertEqual(exact.rows.first?.note, "原注")
+        XCTAssertEqual(exact.rows.first?.pronunciation, "zrɯs〚鉏吏{切}史{聲}之〛")
+        let partial = try await repo.search(key, mode: .pronunciation, language: name)
+        XCTAssertEqual(partial.map(\.characters), ["事", "乙", "甲"])
+        let aliases = try await repo.search("*C.qʰət", mode: .pronunciation, language: "")
+        XCTAssertEqual(aliases.map(\.characters), ["乞"])
     }
 
     func testNotesMatchInsideWordsInDictionaryAndMap() async throws {

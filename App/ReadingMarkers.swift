@@ -6,7 +6,11 @@ enum ReadingMarkers {
     static func keys(_ pronunciation: String) -> [String] {
         let symbols = Set(meanings.map(\.0))
         var found = Set<Character>()
-        for token in pronunciation.split(whereSeparator: { $0.isWhitespace }) {
+        // Paired emphasis in 中原音韻 and the Japanese tables is not the
+        // single trailing 俗字 marker. Ignore markers inside editorial prose.
+        let body = pronunciation.range(of: " (").map { pronunciation[..<$0.lowerBound] } ?? pronunciation[...]
+        for token in body.split(whereSeparator: { $0.isWhitespace }) {
+            if token.hasPrefix("**") && token.hasSuffix("**") { continue }
             // Only trailing annotation markers count, never medial hyphens or reconstruction prefixes.
             let suffix = token.reversed().prefix { symbols.contains($0) }
             if suffix.count < token.count { found.formUnion(suffix) }

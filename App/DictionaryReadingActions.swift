@@ -79,9 +79,10 @@ struct DictionaryReadingActions: View {
         model.languageSelection.kind = .language
         model.selectLanguages([reading.language])
         LanguageSelectionCache().save([reading.language], for: model.languageSelection.key)
-        model.mode = .pronunciation; model.query = value
-        QueryHistory.record(value, mode: .pronunciation, namespace: "dictionary")
-        Task { await model.search() }
+        let key = DictionaryPronunciations.homophoneKey(value, language: reading.language)
+        model.mode = .pronunciation; model.query = key
+        QueryHistory.record(key, mode: .pronunciation, namespace: "dictionary")
+        Task { await model.search(homophonesOnly: true) }
     }
 }
 

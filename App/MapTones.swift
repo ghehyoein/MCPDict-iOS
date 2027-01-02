@@ -222,7 +222,8 @@ struct MapReadingSheet: View {
     }
 
     private func reading(_ line: Reading, at i: Int) -> some View {
-        let parts = ToneDisplay.parts(line.pronunciation, table: context.table, style: toneStyle, pitchStyle: pitchStyle)
+        let parts = ToneDisplay.parts(line.pronunciation, table: context.table, style: toneStyle, pitchStyle: pitchStyle,
+                                      matching: context.mode == .pronunciation ? context.character : nil)
         let categories = context.toneLabels(for: line.pronunciation)
         return VStack(alignment: .leading, spacing: 3) {
             HStack {
