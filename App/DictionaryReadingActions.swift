@@ -29,10 +29,10 @@ struct DictionaryReadingActions: View {
             Button(ui("在同音字表中顯示")) {
                 homophoneTable = model.table(named: reading.language)
             }.accessibilityIdentifier("showInHomophoneTable")
-            let readings = reading.pronunciation.components(separatedBy: "\t").filter { !$0.isEmpty }
+            let readings = lookupTargets
             if readings.count == 1, let first = readings.first {
                 Button(ui("反查同音字")) { lookup(first) }
-            } else {
+            } else if !readings.isEmpty {
                 Menu(ui("反查同音字")) {
                     ForEach(Array(readings.enumerated()), id: \.offset) { _, value in Button(value) { lookup(value) } }
                 }
@@ -70,6 +70,16 @@ struct DictionaryReadingActions: View {
         UIPasteboard.general.string = ReadingCopy.render(rows, plain: plain, references: references,
                                                         style: toneStyle, pitch: pitchStyle, table: model.table(named:))
     }
+    private var lookupTargets: [String] {
+        let raw = reading.pronunciation
+        if ReadingFormatEngine.key(for: reading.language) != nil,
+           let fields = SelectedReadingFields().values(raw, language: reading.language, phoneticOnly: true) {
+            var seen = Set<String>()
+            return fields.filter { seen.insert($0).inserted }
+        }
+        return raw.components(separatedBy: "\t").filter { !$0.isEmpty }
+    }
+
     private func lookup(_ value: String) {
         if mapSubmission != nil {
             dismiss()

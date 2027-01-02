@@ -230,7 +230,7 @@ struct DictionaryResultTable: View {
                     DictionaryReadingActions(reading: reading, cellCharacter: character)
                     FavoriteButton(reading: reading)
                     PronunciationView(raw: reading.pronunciation, table: model.table(named: language), wrapReadings: true, showsPlayback: true,
-                                      matching: model.resultMode == .pronunciation ? model.resultQuery : nil)
+                                      matching: model.resultMode == .character ? nil : model.resultQuery)
                 }
                 if !reading.displayNote.isEmpty { SystemText(reading.displayNote, color: .secondaryLabel)
                         .fixedSize(horizontal: false, vertical: true) }

@@ -3,6 +3,8 @@
 from contextlib import closing
 from pathlib import Path
 import unicodedata
+import re
+from itertools import product
 from data_pipeline import readonly
 
 PRONUNCIATION_KEYS = str.maketrans("ɡ⁰¹²³⁴⁵⁶⁷⁸⁹", "g0123456789")
@@ -11,7 +13,14 @@ PRONUNCIATION_KEYS = str.maketrans("ɡ⁰¹²³⁴⁵⁶⁷⁸⁹", "g0123456789
 def spellings(term):
     if any(0xF900 <= ord(c) <= 0xFAFF or 0x2F800 <= ord(c) <= 0x2FA1F for c in term):
         return {term}
-    return {term, unicodedata.normalize("NFC", term), unicodedata.normalize("NFD", term)}
+    nfd = unicodedata.normalize("NFD", term)
+    nfc = unicodedata.normalize("NFC", term)
+    variants = {term, nfc, nfd}
+    if len(nfc.encode()) <= 128 and nfd != nfc:
+        pieces = [{s, unicodedata.normalize("NFC", s)} for s in re.findall(r"[^\u0300-\u036f][\u0300-\u036f]*|[\u0300-\u036f]+", nfd)]
+        if sum(len(piece) > 1 for piece in pieces) <= 3:
+            variants.update("".join(seq) for seq in product(*pieces))
+    return variants
 
 
 def characters(text: str) -> set[str]:
@@ -41,6 +50,8 @@ def search(database: Path, text: str, mode="character", language="", offset=0):
             inline = ""
             if reading.endswith("〛") and "〚" in reading:
                 inline = reading[reading.index("〚"):]
+            elif language == "廣韻" and len(reading.split("/")) == 24:
+                inline = "/".join(reading.split("/")[18:])
             elif language == "白－沙上古" and " (" in reading:
                 inline = reading[reading.index(" (") + 1:]
             return all(any(form in (note or "") or form in inline for form in term) for term in terms)
@@ -50,13 +61,23 @@ def search(database: Path, text: str, mode="character", language="", offset=0):
     elif mode == "pronunciation":
         variants = spellings(text.translate(PRONUNCIATION_KEYS))
 
-        def position(reading):
+        def position(language, reading):
             value = reading.translate(PRONUNCIATION_KEYS)
-            if value.startswith(tuple(variants)):
+            # Default transcription choices, plus the textual description fields.
+            fields = value.strip("*").split("/")
+            if language == "廣韻" and len(fields) == 24:
+                targets = [fields[i] for i in (0, 13, 14)] + fields[18:]
+            elif language == "中原音韻" and len(fields) == 5:
+                targets = fields[4:]
+            elif language == "中唐" and len(fields) == 2:
+                targets = fields[:1]
+            else:
+                targets = [value]
+            if any(field.startswith(tuple(variants)) for field in targets):
                 return 1
-            return 2 if any(form in value for form in variants) else 0
+            return 2 if any(form in field for field in targets for form in variants) else 0
 
-        sql += "position_of_reading(讀音) > 0"
+        sql += "position_of_reading(語言, 讀音) > 0"
         parameters = []
     elif mode == "character":
         requested = characters(text)
@@ -69,7 +90,7 @@ def search(database: Path, text: str, mode="character", language="", offset=0):
         parameters.append(language)
     sql += " ORDER BY "
     if mode == "pronunciation":
-        sql += "position_of_reading(讀音), "
+        sql += "position_of_reading(語言, 讀音), "
     sql += "rowid LIMIT 100 OFFSET ?"
     parameters.append(max(0, offset))
     with closing(readonly(database)) as db:
@@ -77,7 +98,7 @@ def search(database: Path, text: str, mode="character", language="", offset=0):
         if mode == "character":
             db.create_function("has_character", 1, lambda group: not requested.isdisjoint(group.split()))
         elif mode == "pronunciation":
-            db.create_function("position_of_reading", 1, position)
+            db.create_function("position_of_reading", 2, position)
         elif mode == "note":
             db.create_function("matches_note", 3, matches_note)
         cursor = db.execute(sql, parameters)

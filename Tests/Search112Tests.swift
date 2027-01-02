@@ -109,6 +109,51 @@ final class Search112Tests: XCTestCase {
         }
     }
 
+    func testSelectedSchemesFilterBeforePagingButTextDescriptionsRemainSearchable() async throws {
+        let defaults = UserDefaults.standard
+        let key = ReadingFormatPreferences.key
+        let saved = defaults.object(forKey: key)
+        defer { defaults.set(saved, forKey: key) }
+        var prefs = ReadingFormatPreferences()
+        prefs.values["zyyy_display"] = ["1"]
+        prefs.values["mc_display"] = ["0"]
+        defaults.set(prefs.encoded, forKey: key)
+        let name = "中原音韻"
+        let mc = (["thomh", "thomH"] + Array(repeating: "other", count: 16)
+            + ["透開一覃去", "咸攝", "咸開一去勘透", "去聲53勘", "去声28勘", "他紺切"]).joined(separator: "/")
+        let repo = try await fixture([
+            ["甲", name, "pa1/ki1/ku1/ko1/ke1", "注"],
+            ["乙", name, "ka1/spa1/ku1/ko1/ke1", ""],
+            ["丙", name, "**ka1/pa1/ku1/ko1/ke1**", ""],
+            ["㐁", "廣韻", mc, "無光又舌出皃又吐念切"],
+            ["㔃", "西儒耳目資", "tsyɛʔ7", "çiu\u{65}\u{306}"]
+        ])
+        for (offset, expected) in ["丙", "乙"].enumerated() {
+            let page = try await repo.search("pa", mode: .pronunciation, language: name, offset: offset, limit: 1)
+            XCTAssertEqual(page.map(\.characters), [expected])
+        }
+        let map = try await repo.mapSearch("pa", mode: .pronunciation, names: [name])
+        XCTAssertEqual(map.groups[""]?[name]?.map(\.text), ["丙", "乙"])
+        let hidden = try await repo.search("other", mode: .pronunciation, language: "廣韻")
+        XCTAssertTrue(hidden.isEmpty)
+        for mode in [SearchMode.note, .pronunciation] {
+            for input in ["開一去", "他紺", "透開一", "去声28"] {
+                let rows = try await repo.search(input, mode: mode, language: "廣韻")
+                XCTAssertEqual(rows.map(\.characters), ["㐁"])
+                let map = try await repo.mapSearch(input, mode: mode, names: ["廣韻"])
+                XCTAssertEqual(map.groups[mode == .note ? "㐁" : ""]?["廣韻"]?.first?.pronunciation, mc)
+            }
+        }
+        for (term, expected) in [("開一去 舌", ["㐁"]), ("thomh", []), ("çiuĕ", ["㔃"])] {
+            let result = try await repo.search(term, mode: .note, language: "")
+            XCTAssertEqual(result.map(\.characters), expected)
+        }
+        prefs.values["zyyy_display"] = ["0"]
+        defaults.set(prefs.encoded, forKey: key)
+        let changed = try await repo.search("pa", mode: .pronunciation, language: name)
+        XCTAssertEqual(changed.map(\.characters), ["甲"])
+    }
+
     func testHistoricalReverseLookupSkipsSharedAnnotationButNotToneOrOtherSyllables() async throws {
         let name = "鄭張上古"
         let repo = try await fixture([

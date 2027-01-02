@@ -92,7 +92,7 @@ struct DialectMapView: View {
         let group: [String: [MapSearchResult.Line]] = exploring || comparison != nil ? [:] : (result?.groups[activeCharacter] ?? [:])
         let input = MapProjection(group: group, mode: result?.mode, tableByName: tableByName,
                                   colorGrouping: colorGrouping, colors: customPalette.colors,
-                                  toneStyle: toneStyle, pitchStyle: pitchStyle, noteMode: noteMode)
+                                  toneStyle: toneStyle, pitchStyle: pitchStyle, noteMode: noteMode, searchText: result?.query)
         let value = try? await cache.layer(input: input, tables: tables, orderKey: key, names: selected,
                                            search: search, display: exploring ? pattern : nil,
                                            options: exploring ? MapToneOptions.load(toneSettings) : MapToneOptions(),
@@ -371,7 +371,8 @@ struct DialectMapView: View {
         inputFocused = false
         let title = result.mode == .pronunciation ? result.query : activeCharacter
         readingContext = MapReadingContext(table: table, character: comparing ?? title,
-                                           lines: lines, comparing: comparing, mode: result.mode, submittedNames: submittedNames)
+                                           lines: lines, comparing: comparing, mode: result.mode, submittedNames: submittedNames,
+                                           searchText: result.mode == .character ? nil : result.query)
     }
 
     private var menu: some View {
@@ -539,6 +540,7 @@ struct MapProjection {
     let toneStyle, pitchStyle: String
 
     var noteMode: MapNoteMode = .onTap
+    var searchText: String? = nil
 
     func project(_ ordered: [String], pitches: [String: String]? = nil,
                  patterns: [String: MapTonePattern]? = nil, display: ToneMapDisplay = ToneMapDisplay(),
@@ -594,7 +596,8 @@ struct MapProjection {
                 for line in lines {
                     try Task.checkCancellation()
                     if !parts.isEmpty { parts.append(.init(id: parts.count, base: "\n", pitch: "", tone: "", stacked: false)) }
-                    parts += ToneDisplay.parts(line.pronunciation, table: table, style: toneStyle, pitchStyle: pitchStyle)
+                    parts += ToneDisplay.parts(line.pronunciation, table: table, style: toneStyle, pitchStyle: pitchStyle,
+                                               matching: mode == .note ? searchText : nil)
                     let note = mode == .note ? line.displayNote : line.note
                     if !note.isEmpty {
                         if mode == .character { noteParts.insert(parts.count) }

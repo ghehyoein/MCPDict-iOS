@@ -16,6 +16,53 @@ struct ReadingFormatPreferences: Codable {
     var encoded: String { String(data: (try? JSONEncoder().encode(self)) ?? Data(), encoding: .utf8) ?? "" }
     func selected(_ spec: ReadingFormatSpec) -> [String] { values[spec.id] ?? spec.defaults }
 }
+// The same field order and preferences as readingFormat in ReadingFormats.js.
+// Take one snapshot per search, without invoking JavaScript for each row.
+struct SelectedReadingFields {
+    private struct Layout {
+        let count: Int
+        let selected: [Int]
+        let phonetic: [Int]
+    }
+    private var layouts = [String: Layout]()
+
+    init(_ preferences: ReadingFormatPreferences = .load(UserDefaults.standard.string(forKey: ReadingFormatPreferences.key) ?? "")) {
+        for spec in ReadingFormatEngine.shared.specs where spec.multiple {
+            let ids = Set(preferences.selected(spec))
+            // Descriptions (position, rhyme heading, fanqie) are text,
+            // independent of the user's choice of reconstruction systems.
+            let selected = spec.options.indices.filter {
+                ids.contains(spec.options[$0].id) || Self.isDescription(spec, $0)
+            }
+            let phonetic = selected.filter { !Self.isDescription(spec, $0) }
+            layouts[spec.id] = Layout(count: spec.options.count, selected: selected, phonetic: phonetic)
+        }
+    }
+
+    static func isDescription(_ spec: ReadingFormatSpec, _ index: Int) -> Bool {
+        spec.id == "mc_display" && (Int(spec.options[index].id) ?? 0) >= 200
+    }
+
+    // nil means an ordinary reading (or an older, unstructured table).
+    // An empty array means the user disabled every applicable scheme.
+    func values(_ raw: String, language: String, phoneticOnly: Bool = false) -> [String]? {
+        guard let key = ReadingFormatEngine.key(for: language), let layout = layouts[key] else { return nil }
+        var values = [String]()
+        for record in raw.split(separator: "\t") {
+            var body = record
+            if key == "zyyy_display", body.hasPrefix("**"), body.hasSuffix("**") {
+                body = body.dropFirst(2).dropLast(2)
+            }
+            let fields = body.prefix { $0 != "{" }.split(separator: "/", omittingEmptySubsequences: false)
+            guard fields.count >= layout.count else { return nil }
+            for index in phoneticOnly ? layout.phonetic : layout.selected where !fields[index].isEmpty {
+                values.append(String(fields[index]))
+            }
+        }
+        return values
+    }
+}
+
 final class ReadingFormatEngine {
     static let shared = ReadingFormatEngine()
     let specs: [ReadingFormatSpec]
@@ -50,16 +97,18 @@ final class ReadingFormatEngine {
         guard let table, let key = Self.key(for: table.name), let spec = specs.first(where: { $0.id == key }) else { return nil }
         let settings = preferences ?? .load(UserDefaults.standard.string(forKey: ReadingFormatPreferences.key) ?? "")
         var choices = settings.selected(spec)
-        // Do not leave a hit invisible when only a non-selected transcription
-        // matched. This local list never changes the saved reading preferences.
-        if spec.multiple, let input = query?.trimmingCharacters(in: .whitespacesAndNewlines), !input.isEmpty {
+        // Only reveal matched textual descriptions. Never enable an
+        // unselected romanization or reconstruction for a query.
+        if key == "mc_display", let query, !query.isEmpty {
             let fields = raw.split(separator: "/", omittingEmptySubsequences: false)
             if fields.count == spec.options.count {
-                let term = PronunciationTerm(input)
-                let hits = zip(spec.options, fields).compactMap { option, field in
-                    term.matches(String(field)) ? option.id : nil
+                let terms = query.split(whereSeparator: { $0.isWhitespace }).map { PronunciationTerm(String($0)) }
+                for index in spec.options.indices where SelectedReadingFields.isDescription(spec, index) {
+                    let id = spec.options[index].id
+                    if !choices.contains(id), terms.contains(where: { $0.matches(String(fields[index])) }) {
+                        choices.append(id)
+                    }
                 }
-                if !hits.contains(where: choices.contains) { choices += hits }
             }
         }
         lock.lock(); defer { lock.unlock() }

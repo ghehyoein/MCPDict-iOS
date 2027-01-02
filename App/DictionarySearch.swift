@@ -101,10 +101,12 @@ struct PreparedDictionarySearch {
         var readings = DictionaryPronunciations.expanded(matches, pronunciationQuery: mode == .pronunciation ? input : nil)
         if homophonesOnly && mode == .pronunciation {
             let target = PronunciationTerm(input).text
+            let formats = SelectedReadingFields()
             readings = try readings.filter { row in
                 try Task.checkCancellation()
-                let key = DictionaryPronunciations.homophoneKey(row.pronunciation, language: row.language)
-                return key == input || PronunciationTerm(key).text == target
+                let keys = formats.values(row.pronunciation, language: row.language, phoneticOnly: true)
+                    ?? [DictionaryPronunciations.homophoneKey(row.pronunciation, language: row.language)]
+                return keys.contains { $0 == input || PronunciationTerm($0).text == target }
             }
         }
         let sorted = ResultOrdering.sorted(readings, ranks: ranks)

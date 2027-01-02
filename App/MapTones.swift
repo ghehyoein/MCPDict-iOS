@@ -108,9 +108,10 @@ struct MapReadingContext: Identifiable {
     let comparing: String?
     let mode: SearchMode
     let submittedNames: Set<String>
+    let searchText: String?
 
     init(table: TablePackage, character: String, lines: [MapSearchResult.Line],
-         comparing: String?, mode: SearchMode = .character, submittedNames: Set<String> = []) {
+         comparing: String?, mode: SearchMode = .character, submittedNames: Set<String> = [], searchText: String? = nil) {
         self.table = table
         self.character = character
         let inventory = MapTone.inventory(table)
@@ -119,6 +120,7 @@ struct MapReadingContext: Identifiable {
         self.comparing = comparing
         self.mode = mode
         self.submittedNames = submittedNames
+        self.searchText = searchText
         // Expand only the tapped character's readings. Pronunciation queries
         // already match individual forms in the repository.
         if mode == .pronunciation {
@@ -223,7 +225,7 @@ struct MapReadingSheet: View {
 
     private func reading(_ line: Reading, at i: Int) -> some View {
         let parts = ToneDisplay.parts(line.pronunciation, table: context.table, style: toneStyle, pitchStyle: pitchStyle,
-                                      matching: context.mode == .pronunciation ? context.character : nil)
+                                      matching: context.searchText)
         let categories = context.toneLabels(for: line.pronunciation)
         return VStack(alignment: .leading, spacing: 3) {
             HStack {

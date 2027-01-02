@@ -42,14 +42,33 @@ enum SearchMode: String, CaseIterable, Identifiable {
 enum SearchSpellings {
     static func forms(_ text: String) -> [String] {
         guard !text.utf8.allSatisfy({ $0 < 128 }) else { return [text] }
+        let composed = text.precomposedStringWithCanonicalMapping
+        let decomposed = text.decomposedStringWithCanonicalMapping
+        guard !text.utf8.elementsEqual(composed.utf8) || !text.utf8.elementsEqual(decomposed.utf8),
+              !text.unicodeScalars.contains(where: {
+                  (0xF900...0xFAFF).contains($0.value) || (0x2F800...0x2FA1F).contains($0.value)
+              }) else { return [text] }
         var forms = [text]
-        for normalized in [text.precomposedStringWithCanonicalMapping, text.decomposedStringWithCanonicalMapping] {
-            guard !forms.contains(where: { $0.utf8.elementsEqual(normalized.utf8) }) else { continue }
-            // Canonical decomposition also maps some CJK glyphs to other code points.
-            if text.unicodeScalars.contains(where: {
-                (0xF900...0xFAFF).contains($0.value) || (0x2F800...0x2FA1F).contains($0.value)
-            }) { break }
-            forms.append(normalized)
+        func add(_ form: String) {
+            if !forms.contains(where: { $0.utf8.elementsEqual(form.utf8) }) { forms.append(form) }
+        }
+        add(composed)
+        add(decomposed)
+        // 西儒耳目資 combines a precomposed ç with a decomposed tone
+        // mark in the same word. Bound SQL parameters for long pasted text.
+        if composed.utf8.count <= 128 {
+            var mixed = [""]
+            for ch in composed {
+                let letter = String(ch)
+                let expanded = letter.decomposedStringWithCanonicalMapping
+                if !letter.utf8.elementsEqual(expanded.utf8) {
+                    guard mixed.count < 8 else { return forms }
+                    mixed = mixed.map { $0 + letter } + mixed.map { $0 + expanded }
+                } else {
+                    for index in mixed.indices { mixed[index] += letter }
+                }
+            }
+            mixed.forEach(add)
         }
         return forms
     }
@@ -102,11 +121,10 @@ struct PronunciationTerm {
         pairs.reduce(column) { "replace(\($0), '\($1.0)', '\($1.1)')" }
     }
 
-    func predicate(column: String = "讀音", prefix: Bool = false, bindings: inout [String]) -> String {
-        let comparison = prefix ? "= 1" : "> 0"
+    func predicate(column: String = "讀音", bindings: inout [String]) -> String {
         bindings += spellings
         let field = Self.foldedColumn(column, using: folds)
-        return "(" + spellings.map { _ in "instr(\(field), ?) \(comparison)" }.joined(separator: " OR ") + ")"
+        return "(" + spellings.map { _ in "instr(\(field), ?) > 0" }.joined(separator: " OR ") + ")"
     }
 }
 
@@ -121,6 +139,26 @@ final class SQLiteConnection {
             db = nil
             throw DictionaryFailure(message: message)
         }
+        // Called only for 廣韻 rows. Never expose the preceding 18
+        // romanizations and reconstructions as annotation text.
+        let rc = sqlite3_create_function_v2(db, "guangyun_notes", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC, nil, { context, _, args in
+            guard let value = args?[0], let raw = sqlite3_value_text(value) else {
+                sqlite3_result_null(context)
+                return
+            }
+            // Scan delimiters in the SQLite buffer instead of decoding and
+            // allocating a 24-element Swift array for every dictionary entry.
+            let bytes = UnsafeBufferPointer(start: raw, count: Int(sqlite3_value_bytes(value)))
+            var count = 0, start = 0
+            for i in bytes.indices where bytes[i] == 0x2F {
+                count += 1
+                if count == 18 { start = i + 1 }
+            }
+            guard count == 23 else { sqlite3_result_null(context); return }
+            sqlite3_result_text(context, raw.advanced(by: start), Int32(bytes.count - start),
+                                unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        }, nil, nil, nil)
+        guard rc == SQLITE_OK else { throw DictionaryFailure(message: String(cString: sqlite3_errmsg(db))) }
     }
     deinit { sqlite3_close(db) }
 
@@ -159,7 +197,7 @@ final class SQLiteConnection {
     // Decode the five fixed columns directly, without a dictionary and a
     // decimal conversion of the row ID for every match.
     func readings(_ sql: String, _ values: [String], characters: Set<String>?, prefix: PronunciationTerm?,
-                  offset: Int = 0, limit: Int = -1) throws -> [Reading] {
+                  offset: Int = 0, limit: Int = -1, formats: SelectedReadingFields? = nil) throws -> [Reading] {
         enableCancellation()
         defer { sqlite3_progress_handler(db, 0, nil, nil) }
         return try withStatement(sql, values) { stmt in
@@ -169,7 +207,8 @@ final class SQLiteConnection {
             var results = [Reading](), suffix = [Reading]()
             var skip = max(0, offset)
             let pageSize = limit < 0 ? Int.max : max(1, limit)
-            while results.count < pageSize {
+            let end = pageSize > Int.max - skip ? Int.max : skip + pageSize
+            while results.count < (prefix == nil ? pageSize : end) {
                 let code = sqlite3_step(stmt)
                 try Task.checkCancellation()
                 if code == SQLITE_DONE { break }
@@ -186,10 +225,19 @@ final class SQLiteConnection {
                 }
                 let row = Reading(id: sqlite3_column_int64(stmt, 0), characters: group,
                                   language: text(2), pronunciation: text(3), note: text(4))
-                if let prefix, !prefix.matches(row.pronunciation, prefix: true) { suffix.append(row) }
-                else { results.append(row) }
+                guard let prefix else { results.append(row); continue }
+                let startsWithTerm: Bool
+                if let fields = formats?.values(row.pronunciation, language: row.language) {
+                    startsWithTerm = fields.contains { prefix.matches($0, prefix: true) }
+                    guard startsWithTerm || fields.contains(where: { prefix.matches($0) }) else { continue }
+                } else {
+                    startsWithTerm = prefix.matches(row.pronunciation, prefix: true)
+                }
+                if startsWithTerm { results.append(row) }
+                else if suffix.count < end { suffix.append(row) }
             }
-            results.append(contentsOf: suffix)
+            results.append(contentsOf: suffix.prefix(end - results.count))
+            if prefix != nil && skip > 0 { results.removeFirst(min(skip, results.count)) }
             return results
         }
     }
@@ -490,6 +538,7 @@ actor DictionaryRepository {
             let inline = """
                 CASE WHEN instr(讀音, '〚') > 0 AND substr(讀音, -1) = '〛'
                      THEN substr(讀音, instr(讀音, '〚'))
+                     WHEN 語言 = '廣韻' THEN guangyun_notes(讀音)
                      WHEN 語言 = '白－沙上古' AND instr(讀音, ' (') > 0
                      THEN substr(讀音, instr(讀音, ' (') + 1)
                      ELSE '' END
@@ -529,16 +578,15 @@ actor DictionaryRepository {
             return try connection.readings(sql + " ORDER BY rowid", bindings, characters: Set(terms),
                                            prefix: nil, offset: offset, limit: limit)
         }
-        // Paginated pronunciation requests require SQL ordering before LIMIT.
-        // Full searches can partition as they stream, avoiding a temporary sort.
-        let partition = mode == .pronunciation && limit < 0 && offset == 0
-        if let pronunciation, !partition {
-            let prefix = pronunciation.predicate(prefix: true, bindings: &bindings)
-            sql += " ORDER BY CASE WHEN " + prefix + " THEN 0 ELSE 1 END, rowid LIMIT ? OFFSET ?"
-        } else { sql += " ORDER BY rowid LIMIT ? OFFSET ?" }
+        if let pronunciation {
+            // Filter composite readings before counting, prefix ordering and
+            // pagination. A hidden field must not consume a result slot.
+            return try connection.readings(sql + " ORDER BY rowid", bindings, characters: nil,
+                prefix: pronunciation, offset: offset, limit: limit, formats: SelectedReadingFields())
+        }
         bindings.append(String(limit < 0 ? -1 : max(1, limit)))
         bindings.append(String(max(0, offset)))
-        return try connection.readings(sql, bindings, characters: nil, prefix: partition ? pronunciation : nil)
+        return try connection.readings(sql + " ORDER BY rowid LIMIT ? OFFSET ?", bindings, characters: nil, prefix: nil)
     }
     func searchAllCharacters(_ input: String, language: String, languages: [String]? = nil) throws -> [Reading] {
         try search(input, mode: .character, language: language, languages: languages, limit: -1)

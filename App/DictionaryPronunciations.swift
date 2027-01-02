@@ -18,9 +18,6 @@ enum DictionaryPronunciations {
             key = String(key[..<annotation])
         } else if language == "白－沙上古", let annotation = key.range(of: " (") {
             key = String(key[..<annotation.lowerBound])
-        } else if language == "廣韻" {
-            let fields = key.split(separator: "/", omittingEmptySubsequences: false)
-            if fields.count == 24 { key = fields.prefix(18).joined(separator: "/") }
         }
         if key.count > 4 && key.hasPrefix("**") && key.hasSuffix("**") {
             key = String(key.dropFirst(2).dropLast(2))

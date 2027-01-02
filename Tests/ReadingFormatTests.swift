@@ -40,7 +40,7 @@ final class ReadingFormatTests: XCTestCase {
         XCTAssertEqual(selected.compactMap(\.spokenForm), ["b1", "e1"])
         XCTAssertEqual(selected.map(\.base).joined(), "b(寧繼福) e(unt) ")
     }
-    func testHiddenReconstructionIsShownOnlyForTheMatchingQuery() throws {
+    func testOnlySelectedReconstructionsAndMatchedDescriptionsAreShown() throws {
         var prefs = ReadingFormatPreferences()
         prefs.values["zyyy_display"] = ["1"]
         let raw = "**tʃʰau3/tʂʰau3/tʂʰow3/tʂʰwaw3/tʂʰwaw3**"
@@ -49,7 +49,17 @@ final class ReadingFormatTests: XCTestCase {
                 style: "hidden", pitch: "hidden", preferences: prefs, matching: input))
             return parts.compactMap(\.spokenForm)
         }
-        XCTAssertEqual(try forms("tʂʰow"), ["tʂʰau3", "tʂʰow3"])
+        XCTAssertEqual(try forms("tʂʰow"), ["tʂʰau3"])
+        XCTAssertEqual(SelectedReadingFields(prefs).values(raw, language: "中原音韻"), ["tʂʰau3"])
+        prefs.values["mc_display"] = ["0"]
+        let mc = (["thomh", "thomH"] + Array(repeating: "other", count: 16)
+            + ["透開一覃去", "咸攝", "咸開一去勘透", "去聲53勘", "去声28勘", "他紺切"]).joined(separator: "/")
+        let visible = try XCTUnwrap(ReadingFormatEngine.shared.parts(mc, table: table("廣韻"),
+            style: "hidden", pitch: "hidden", preferences: prefs, matching: "開一去 舌"))
+        let title = visible.map(\.base).joined()
+        XCTAssertTrue(title.contains("咸開一去勘透"))
+        XCTAssertFalse(title.contains("other"))
+        XCTAssertFalse(title.contains("咸攝"))
         XCTAssertEqual(try forms("tʂʰ"), ["tʂʰau3"])
         XCTAssertEqual(try forms(nil), ["tʂʰau3"])
         XCTAssertEqual(ReadingMarkers.keys(raw), [])

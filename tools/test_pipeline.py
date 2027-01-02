@@ -61,11 +61,18 @@ class DataContractTests(unittest.TestCase):
     def test_historical_annotations_and_canonical_accents(self):
         with closing(sqlite3.connect(self.path)) as db:
             db.executemany("INSERT INTO langs VALUES (?, ?, ?, ?)", [
+                ("㔃", "西儒耳目資", "tsyɛʔ7", "çiue\u0306"),
+                ("㐁", "廣韻", "/".join(["thomh", "thomH"] + ["x"] * 16 +
+                                    ["透開一覃去", "咸攝", "咸開一去勘透", "去聲53勘", "去声28勘", "他紺切"]), "舌出"),
                 ("手", "鄭張上古", "hljuʔ〚書九{切}手{聲}幽2〛", "手足"),
                 ("甲", "西儒耳目資", "ma\u0306", "異讀"),
                 ("乙", "白－沙上古", "mə．rˤək (dialect)", ""),
             ])
             db.commit()
+        self.assertEqual(search(self.path, "çiuĕ", "note")[0]["字組"], "㔃")
+        self.assertEqual(search(self.path, "開一去 舌", "note")[0]["字組"], "㐁")
+        self.assertEqual(search(self.path, "他紺", "pronunciation")[0]["字組"], "㐁")
+        self.assertEqual(search(self.path, "thomH", "pronunciation"), [])
         self.assertEqual(search(self.path, "幽2 足", "note")[0]["字組"], "手")
         self.assertEqual(search(self.path, "dialect", "note")[0]["字組"], "乙")
         self.assertEqual(search(self.path, "hljuʔ", "note"), [])
