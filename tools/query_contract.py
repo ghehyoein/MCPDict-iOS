@@ -2,6 +2,7 @@
 """Reference query helpers for automated data contract tests. No application entry point."""
 from contextlib import closing
 from pathlib import Path
+import json
 from data_pipeline import readonly
 
 FIELDS = {"character": "字組", "pronunciation": "讀音", "note": "註釋"}
@@ -24,12 +25,28 @@ def expression(text: str, mode: str = "character") -> str:
 
 
 def search(database: Path, text: str, mode="character", language="", offset=0):
-    sql = "SELECT rowid AS id, 字組, 語言, 讀音, 註釋 FROM langs WHERE langs MATCH ?"
-    parameters = [expression(text, mode)]
+    text = text.strip()
+    if not text or "\0" in text:
+        return []
+    sql = "SELECT rowid AS id, 字組, 語言, 讀音, 註釋 FROM langs WHERE "
+    if mode == "note":
+        sql += "NOT EXISTS (SELECT 1 FROM json_each(?) WHERE instr(coalesce(註釋, ''), value) = 0)"
+        parameters = [json.dumps(text.split())]
+    elif mode == "pronunciation":
+        text = text.replace("ɡ", "g")
+        sql += "instr(replace(讀音, 'ɡ', 'g'), ?) > 0"
+        parameters = [text]
+    else:
+        sql += "langs MATCH ?"
+        parameters = [expression(text, mode)]
     if language:
         sql += " AND 語言 = ?"
         parameters.append(language)
-    sql += " ORDER BY rowid LIMIT 100 OFFSET ?"
+    sql += " ORDER BY "
+    if mode == "pronunciation":
+        sql += "(instr(replace(讀音, 'ɡ', 'g'), ?) = 1) DESC, "
+        parameters.append(text)
+    sql += "rowid LIMIT 100 OFFSET ?"
     parameters.append(max(0, offset))
     with closing(readonly(database)) as db:
         cursor = db.execute(sql, parameters)

@@ -81,6 +81,81 @@ final class Search112Tests: XCTestCase {
         }
     }
 
+    func testNotesMatchInsideWordsInDictionaryAndMap() async throws {
+        let name = "蘇州東村"
+        let source = [
+            ["崗", name, "kɑ̃1", "站~;花~岩"],
+            ["徛", name, "dʑi4", "~桶:供幼儿站立的高木桶;~稻:站立的稻子"],
+            ["立", name, "lieʔ8", "站;~春/~夏/~秋/~冬"],
+            ["站", name, "dzɛ4", "~头:车站"],
+            ["糧", name, "liã2", "~站"]
+        ]
+        let repo = try await fixture(source + [["站", name, "dzɛ4", "無"], ["甲", "其他", "x", "車站"]])
+        for size in [1, 64, 65, 316] {
+            let scope = [name] + (1..<size).map { "點\($0)" }
+            let query = try await PreparedDictionarySearch.run(("站", .note, "", scope),
+                tables: [], range: .all, repository: repo, previous: [])
+            XCTAssertEqual(query.rows.map(\.note), source.map { $0[3] })
+            XCTAssertEqual(query.coverage?.matches(for: query.groups["徛"] ?? []).count, 1)
+            let map = try await repo.mapSearch("站", mode: .note, names: Set(scope))
+            XCTAssertEqual(map.choices, source.map { $0[0] })
+            for row in source {
+                XCTAssertEqual(map.groups[row[0]]?[name]?.map(\.note), [row[3]])
+            }
+        }
+        for term in ["站立", "幼儿站", "木桶 站", "稻  供", "站立的高木桶;~稻"] {
+            let rows = try await repo.search(term, mode: .note, language: name)
+            XCTAssertEqual(rows.map(\.characters), ["徛"], term)
+        }
+    }
+
+    func testLiteralNotesAndUnindexedLanguageFallback() async throws {
+        let repo = try await fixture([
+            ["甲", "吳", "ɡe", "a%_b\t𰻞\" OR 沒有"],
+            ["乙", "吳", "de", "a12b"],
+            ["丙", "外", "ge", "a%_b"]
+        ], layout: "語言 UNINDEXED, 字組, 讀音, 註釋")
+        for term in ["%_", "𰻞\"", " \" OR ", Array(repeating: "%_", count: 66).joined(separator: " ")] {
+            let rows = try await repo.search(term, mode: .note, language: "吳")
+            XCTAssertEqual(rows.map(\.characters), ["甲"])
+        }
+        for term in ["", "  ", "x\" OR \"a", "\0", "𰻞不存在"] {
+            let rows = try await repo.search(term, mode: .note, language: "")
+            XCTAssertTrue(rows.isEmpty)
+        }
+        let sounds = try await repo.search("ge", mode: .pronunciation, language: "吳")
+        XCTAssertEqual(sounds.map(\.characters), ["甲"])
+    }
+
+    func testKeyboardAndIPAGAgreeForPagingSplittingAndMap() async throws {
+        let name = "吳"
+        let repo = try await fixture([
+            ["甲", name, "aɡe1", ""], ["乙", name, "ɡe2", ""], ["丙", name, "ge3", ""],
+            ["丁", name, "de/ɡe4", ""], ["戊", name, "gɡe5", ""], ["己", "外", "ge6", ""],
+            ["庚", name, "ŋe", ""], ["辛", name, "ɡ̊e", ""]
+        ])
+        for term in ["ge", "ɡe"] {
+            let all = try await repo.searchAll(term, mode: .pronunciation, language: name, languages: nil)
+            XCTAssertEqual(all.map(\.characters), ["乙", "丙", "甲", "丁", "戊"])
+            let page = try await repo.search(term, mode: .pronunciation, language: name, offset: 1, limit: 2)
+            XCTAssertEqual(page, Array(all[1...2]))
+            let result = try await PreparedDictionarySearch.run((term, .pronunciation, "", [name]),
+                tables: [], range: .all, repository: repo, previous: [])
+            let expected = ["ɡe2", "ge3", "ɡe4", "aɡe1", "gɡe5"]
+            XCTAssertEqual(result.rows.map(\.pronunciation), expected)
+            let map = try await repo.mapSearch(term, mode: .pronunciation, names: [name])
+            XCTAssertEqual(map.groups[""]?[name]?.map(\.pronunciation), expected)
+        }
+        for term in ["g", "ɡ"] {
+            let rows = try await repo.searchAll(term, mode: .pronunciation, language: name, languages: nil)
+            XCTAssertEqual(rows.map(\.characters), ["乙", "丙", "戊", "辛", "甲", "丁"])
+        }
+        for term in ["gge", "ɡɡe", "ɡge"] {
+            let rows = try await repo.search(term, mode: .pronunciation, language: name)
+            XCTAssertEqual(rows.map(\.pronunciation), ["gɡe5"])
+        }
+    }
+
     func testEquivalentIdeographsKeepBothIndexedSpellings() async throws {
         let repo = try await fixture([["\u{F900}", "甲", "a", ""], ["\u{8C48}", "乙", "b", ""]])
         let rows = try await repo.searchAllCharacters("\u{F900}\u{8C48}", language: "")

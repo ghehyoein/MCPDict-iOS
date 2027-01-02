@@ -42,6 +42,22 @@ class DataContractTests(unittest.TestCase):
         self.assertEqual(len(search(self.path, "中𰻞")), 4)
         self.assertEqual(len(search(self.path, "𰻞")), 1)
 
+    def test_literal_notes_and_keyboard_g(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.executemany("INSERT INTO langs VALUES (?, ?, ?, ?)", [
+                ("徛", "蘇州東村", "dʑi4", "供幼儿站立的高木桶"),
+                ("甲", "吳", "aɡe", "車站"),
+                ("乙", "吳", "ge", "a%_b"),
+                ("丙", "吳", "ɡe", "a12b"),
+            ])
+            db.commit()
+        self.assertEqual([r["字組"] for r in search(self.path, "站", "note")], ["徛", "甲"])
+        self.assertEqual(search(self.path, "站 供", "note")[0]["字組"], "徛")
+        self.assertEqual([r["字組"] for r in search(self.path, "%_", "note")], ["乙"])
+        for term in ["g", "ge", "ɡ", "ɡe"]:
+            rows = search(self.path, term, "pronunciation", language="吳")
+            self.assertEqual([r["讀音"] for r in rows], ["ge", "ɡe", "aɡe"])
+
     def test_fts_syntax_is_literal(self):
         self.assertEqual(search(self.path, 'x" OR "zhong1', mode="pronunciation"), [])
         self.assertEqual(len(search(self.path, "zhong1", mode="pronunciation")), 1)

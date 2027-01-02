@@ -72,7 +72,10 @@ enum DictionaryPronunciations {
         var output = [Reading](), promoted = [Reading](), deferred = [Reading]()
         var next = 0
         let query = pronunciationQuery?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        lazy var aliases = ReadingFormatEngine.shared.searchAlternatives(for: query)
+        let term = PronunciationTerm(query)
+        lazy var aliases = ReadingFormatEngine.shared.searchAlternatives(for: term.text).map {
+            (languages: $0.languages, term: PronunciationTerm($0.text))
+        }
         for (i, row) in rows.enumerated() {
             if i.isMultiple(of: 512), Task.isCancelled { return [] }
             guard let forms = alternatives(of: row) else { continue }
@@ -88,14 +91,13 @@ enum DictionaryPronunciations {
                 // combining mark or a mark searched on its own. String.contains
                 // compares graphemes and can discard a hit or admit unrelated forms.
                 let matched = forms.filter { form in
-                    let bytes = form.pronunciation.utf8
-                    return bytes.firstRange(of: query.utf8) != nil || aliases.contains {
-                        $0.languages.contains(row.language) && bytes.firstRange(of: $0.text.utf8) != nil
+                    term.matches(form.pronunciation) || aliases.contains {
+                        $0.languages.contains(row.language) && $0.term.matches(form.pronunciation)
                     }
                 }
-                let sourceIsPrefix = row.pronunciation.utf8.starts(with: query.utf8)
+                let sourceIsPrefix = term.matches(row.pronunciation, prefix: true)
                 for form in matched.isEmpty ? forms : matched {
-                    let isPrefix = form.pronunciation.utf8.starts(with: query.utf8)
+                    let isPrefix = term.matches(form.pronunciation, prefix: true)
                     if isPrefix == sourceIsPrefix { output.append(form) }
                     else if isPrefix { promoted.append(form) }
                     else { deferred.append(form) }
@@ -107,7 +109,7 @@ enum DictionaryPronunciations {
         // Full pronunciation queries are already partitioned prefix-first by
         // SQLiteConnection. Only a newly separated form can change partitions.
         if !promoted.isEmpty || !deferred.isEmpty {
-            let boundary = output.firstIndex { !$0.pronunciation.utf8.starts(with: query.utf8) } ?? output.endIndex
+            let boundary = output.firstIndex { !term.matches($0.pronunciation, prefix: true) } ?? output.endIndex
             output.insert(contentsOf: promoted + deferred, at: boundary)
         }
         return output
